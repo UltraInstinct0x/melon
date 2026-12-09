@@ -94,7 +94,8 @@ def handle(line):
         x1, y1, x2, y2 = map(float, p[1:5]); move(x1, y1); time.sleep(0.1); button("left", True)
         for i in range(1, 11): move(x1 + (x2 - x1) * i / 10, y1 + (y2 - y1) * i / 10); time.sleep(0.03)
         button("left", False)
-    elif c == "scroll": move(p[1], p[2]); call("NotifyPointerAxis", 0.0, float(p[3]), 0)
+    elif c == "scroll": move(p[1], p[2]); call("NotifyPointerAxis", float(p[4]) if len(p) > 4 else 0.0, float(p[3]), 0)  # touchpad: dy [dx]
+    elif c == "wheel": move(p[1], p[2]); call("NotifyPointerAxisDiscrete", int(p[4]) if len(p) > 4 else 0, int(p[3]))  # notches [axis 1 = sideways]
     elif c == "key": key(p[1], p[2] if len(p) > 2 else "")
     elif c == "type":
         for ch in line.strip()[5:]:
