@@ -29,6 +29,11 @@ std::unique_ptr<views::FrameView> CreateClientDecoratedFrameView(views::Widget* 
                                                                  gfx::Size min_client_size);
 #endif
 
+#if BUILDFLAG(IS_WIN)
+// Gives the window about to be made from `params` a host that maximizes it to the work area exactly.
+void UseShellWindowHost(views::Widget* widget, views::Widget::InitParams& params);
+#endif
+
 // The pointer's button is held on a part of the UI that moves the window (the sidebar's blank space): the system's own
 // window move takes over from here, with its snapping.
 void StartWindowMove(views::Widget* widget);

@@ -3835,6 +3835,9 @@ void OpenWindow(Profile* profile, WindowRole role, const GURL& open, const gfx::
                                             .work_area());
   }
   params.remove_standard_frame = true;
+#if BUILDFLAG(IS_WIN)
+  UseShellWindowHost(window->widget.get(), params);
+#endif
 #if !BUILDFLAG(IS_WIN)
   // Not on Windows: Views gives a translucent window no sizing frame and no maximize there.
   params.opacity = views::Widget::InitParams::WindowOpacity::kTranslucent;
