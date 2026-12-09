@@ -24,11 +24,9 @@ using FrameHitTest = base::RepeatingCallback<int(const gfx::Point& point)>;
 #if BUILDFLAG(IS_LINUX)
 // A frame for a window with no standard frame: a shadow and rounded corners around the client area (square when maximized,
 // fullscreen or tiled), resize edges in the shadow, `hit_test` inside.
-// `tiled_changed` runs when the compositor tiles or untiles the window.
 std::unique_ptr<views::FrameView> CreateClientDecoratedFrameView(views::Widget* widget,
                                                                  FrameHitTest hit_test,
-                                                                 gfx::Size min_client_size,
-                                                                 base::RepeatingCallback<void(bool tiled)> tiled_changed);
+                                                                 gfx::Size min_client_size);
 #endif
 
 }  // namespace melon

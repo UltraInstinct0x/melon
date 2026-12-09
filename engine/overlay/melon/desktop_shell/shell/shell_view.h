@@ -92,8 +92,6 @@ class ShellView : public views::View,
   static ShellView* ForPage(content::WebContents* contents);
   // Every open window, the most recently active first.
   static const std::vector<ShellView*>& All();
-  // Linux: the compositor tiled or untiled the window.
-  void SetTiled(bool tiled);
   WindowRole role() const { return role_; }
   // Addresses from other apps or a second start of the program: opened as tabs, or in Little Melon (the UI decides).
   // `launch`: the addresses Melon was started with, which open as tabs (a Little Melon card would lose to the window
@@ -332,9 +330,8 @@ class ShellView : public views::View,
   std::unique_ptr<Capture> capture_;
   // The wallpaper is looked at again now and then, as people change it (Linux): the identity it was sent for.
   std::string wallpaper_identity_;
-  // Linux: where the desktop puts the window buttons (WindowButtonLayout), and whether the window is tiled.
+  // Linux: where the desktop puts the window buttons (WindowButtonLayout).
   std::string button_layout_;
-  bool tiled_ = false;
   gfx::Size backdrop_monitor_pixels_;
   base::RepeatingTimer wallpaper_timer_;
   void CheckWallpaper();

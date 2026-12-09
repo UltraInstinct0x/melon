@@ -63,11 +63,8 @@ class ShellLayout : public views::FrameViewLayoutLinux {
 
 class Frame : public views::FrameViewLinux {
  public:
-  Frame(views::Widget* widget, FrameHitTest hit_test, gfx::Size min_client_size, base::RepeatingCallback<void(bool)> tiled_changed)
-      : views::FrameViewLinux(widget, new ShellLayout()),
-        hit_test_(std::move(hit_test)),
-        min_client_(min_client_size),
-        tiled_changed_(std::move(tiled_changed)) {}
+  Frame(views::Widget* widget, FrameHitTest hit_test, gfx::Size min_client_size)
+      : views::FrameViewLinux(widget, new ShellLayout()), hit_test_(std::move(hit_test)), min_client_(min_client_size) {}
 
   gfx::Size GetMinimumSize() const override {
     return GetWindowBoundsForClientBounds(gfx::Rect(min_client_)).size();
@@ -114,10 +111,6 @@ class Frame : public views::FrameViewLinux {
   void OnThemeOrButtonOrderChanged() override {
     views::FrameViewLinux::OnThemeOrButtonOrderChanged();
     UpdateCorners();
-    if (IsTiled() != tiled_) {
-      tiled_ = IsTiled();
-      tiled_changed_.Run(tiled_);
-    }
   }
 
  private:
@@ -145,17 +138,14 @@ class Frame : public views::FrameViewLinux {
 
   FrameHitTest hit_test_;
   gfx::Size min_client_;
-  base::RepeatingCallback<void(bool)> tiled_changed_;
-  bool tiled_ = false;
 };
 
 }  // namespace
 
 std::unique_ptr<views::FrameView> CreateClientDecoratedFrameView(views::Widget* widget,
                                                                  FrameHitTest hit_test,
-                                                                 gfx::Size min_client_size,
-                                                                 base::RepeatingCallback<void(bool tiled)> tiled_changed) {
-  auto frame = std::make_unique<Frame>(widget, std::move(hit_test), min_client_size, std::move(tiled_changed));
+                                                                 gfx::Size min_client_size) {
+  auto frame = std::make_unique<Frame>(widget, std::move(hit_test), min_client_size);
   // As Chromium's own frame decides it: the compositor must take decoration insets (a shadow around the window geometry).
   bool can_decorate = false;
   if (aura::Window* window = widget->GetNativeWindow()) {

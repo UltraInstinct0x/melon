@@ -99,7 +99,7 @@ const HEADER_GAP = 0;
 // The window's own buttons at the title strip's right end, which a top pane's header stops before.
 /** Set to true to turn a maximized window flat (opaque) on Windows too, as it still is on Linux. */
 const FLAT_WHEN_MAXIMIZED_WINDOWS = false;
-/** The same for Linux: glass stays when maximized (owner decision, for now); tiled and fullscreen windows stay flat. */
+/** The same for Linux: glass stays when maximized and tiled (owner decision, for now); fullscreen windows stay flat. */
 const FLAT_WHEN_MAXIMIZED_LINUX = false;
 const WINDOW_BUTTONS = 3 * 36 + 8;
 
@@ -222,8 +222,8 @@ export function App({ host }: { host: Host }) {
   const shownSpaces = bar?.target === "space" && bar.id && preview?.icon ? spaces.map((s) => (s.id === bar.id ? { ...s, icon: preview.icon! } : s)) : spaces;
   // The Space's own background (as macOS's SpaceBackground), else the one chosen before Spaces had their own.
   // Under Reduce Transparency Glass renders as Flat in the same tone (Accessibility.swift:143-149).
-  // A maximized, fullscreen or tiled window has no desktop around it to see through: it is opaque (the Space's Flat tone, as
-  // macOS's Noise look) and glass comes back when it is restored. Windows keeps its glass when maximized for now.
+  // A fullscreen window has no desktop around it to see through: it is opaque (the Space's Flat tone, as macOS's Noise look)
+  // and glass comes back when it leaves. Maximized and tiled windows keep their glass.
   const reducedTransparency =
     useReducedTransparency() ||
     windowState?.transparency === false ||
@@ -233,8 +233,7 @@ export function App({ host }: { host: Host }) {
         : windowState?.platform === "linux"
           ? FLAT_WHEN_MAXIMIZED_LINUX
           : true)) ||
-    !!windowState?.fullscreen ||
-    !!windowState?.tiled;
+    !!windowState?.fullscreen;
   const background = effectiveBackground(
     parseBackground(preview ? preview.background : space?.background) ?? parseBackground(settings.look) ?? DEFAULT_BACKGROUND,
     reducedTransparency,

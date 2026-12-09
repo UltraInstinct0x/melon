@@ -3278,7 +3278,6 @@ void ShellView::SendWindowState() {
                 .Set("height", height())
                 .Set("maximized", widget->IsMaximized())
                 .Set("fullscreen", widget->IsFullscreen())
-                .Set("tiled", tiled_)
 #if BUILDFLAG(IS_LINUX)
                 .Set("platform", "linux")
 #else
@@ -3401,13 +3400,6 @@ void ShellView::SetGuideMode(bool guide) {
   widget->SetBounds(bounds);
   if (browser_maximized_) {
     widget->Maximize();
-  }
-}
-
-void ShellView::SetTiled(bool tiled) {
-  if (tiled_ != tiled) {
-    tiled_ = tiled;
-    SendWindowState();
   }
 }
 
@@ -3692,16 +3684,7 @@ class ShellDelegate : public views::WidgetDelegate {
               return CaptionOrClient(widget, p, view ? view->width() : 0);
             },
             base::Unretained(widget)),
-        gfx::Size(740, 500),
-        base::BindRepeating(
-            [](views::Widget* widget, bool tiled) {
-              for (ShellView* v : ShellView::All()) {
-                if (v->GetWidget() == widget) {
-                  v->SetTiled(tiled);
-                }
-              }
-            },
-            base::Unretained(widget)));
+        gfx::Size(740, 500));
 #else
     return std::make_unique<ShellFrameView>();
 #endif
