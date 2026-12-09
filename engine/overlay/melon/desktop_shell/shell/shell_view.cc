@@ -415,11 +415,37 @@ bool InNoDrag(const std::vector<gfx::Rect>& rects, const gfx::Point& point) {
   return false;
 }
 
-// The shell UI covers the title strip but must not take the mouse there: the click has to reach the window, which
-// drags and maximizes from it. The window buttons the UI draws at its right end stay the UI's.
-class TitleStripTargeter : public aura::WindowTargeter {
+// The resize edge or corner (an HT code) `p` falls on in a resizable window of `size`, else HTNOWHERE.
+int ResizeEdgeAt(const views::Widget* widget, const gfx::Point& p, const gfx::Size& size) {
+  if (!widget || widget->IsMaximized() || widget->IsFullscreen() || !widget->widget_delegate()->CanResize()) {
+    return HTNOWHERE;
+  }
+  const bool left = p.x() < kResizeBorder;
+  const bool right = p.x() >= size.width() - kResizeBorder;
+  const bool top = p.y() < kResizeBorder;
+  const bool bottom = p.y() >= size.height() - kResizeBorder;
+  if (!left && !right && !top && !bottom) {
+    return HTNOWHERE;
+  }
+  const bool near_left = p.x() < kCornerGrip;
+  const bool near_right = p.x() >= size.width() - kCornerGrip;
+  const bool near_top = p.y() < kCornerGrip;
+  const bool near_bottom = p.y() >= size.height() - kCornerGrip;
+  if (near_top && near_left) return HTTOPLEFT;
+  if (near_top && near_right) return HTTOPRIGHT;
+  if (near_bottom && near_left) return HTBOTTOMLEFT;
+  if (near_bottom && near_right) return HTBOTTOMRIGHT;
+  if (left) return HTLEFT;
+  if (right) return HTRIGHT;
+  return top ? HTTOP : HTBOTTOM;
+}
+
+// Where a web view must not take the mouse: the window's resize edges (Windows) and, for the shell UI, the title strip,
+// so the press reaches the window, which resizes, drags and maximizes from there. The window buttons the UI draws at the
+// strip's right end stay the UI's.
+class FrameTargeter : public aura::WindowTargeter {
  public:
-  explicit TitleStripTargeter(const ShellView* view) : view_(view) {}
+  FrameTargeter(const ShellView* view, bool title_strip) : view_(view), title_strip_(title_strip) {}
   bool SubtreeShouldBeExploredForEvent(
       aura::Window* window,
       const ui::LocatedEvent& event) override {
@@ -427,8 +453,17 @@ class TitleStripTargeter : public aura::WindowTargeter {
     if (window->parent()) {
       aura::Window::ConvertPointToTarget(window->parent(), window, &point);
     }
+#if !BUILDFLAG(IS_LINUX)
+    if (const views::Widget* widget = view_->GetWidget()) {
+      gfx::Point in_window = point;
+      aura::Window::ConvertPointToTarget(window, widget->GetNativeWindow(), &in_window);
+      if (ResizeEdgeAt(widget, in_window, widget->GetNativeWindow()->bounds().size()) != HTNOWHERE) {
+        return false;
+      }
+    }
+#endif
     const std::vector<gfx::Rect>& rects = view_->no_drag();
-    if (point.y() < kTitleBar && !InNoDrag(rects, point) &&
+    if (title_strip_ && point.y() < kTitleBar && !InNoDrag(rects, point) &&
         (!rects.empty() ||
          (point.x() >= kLeadingButtons &&
           point.x() < window->bounds().width() - kWindowButtons))) {
@@ -439,6 +474,7 @@ class TitleStripTargeter : public aura::WindowTargeter {
 
  private:
   raw_ptr<const ShellView> view_;
+  const bool title_strip_;
 };
 
 // The shell UI is the window's chrome, not a page: no Back / Save as / Inspect menu on it. Text fields keep theirs
@@ -971,7 +1007,7 @@ void ShellView::Populate() {
   ui_contents_->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
   ui_contents_->GetNativeView()->SetTransparent(true);
   ui_contents_->GetNativeView()->SetEventTargeter(
-      std::make_unique<TitleStripTargeter>(this));
+      std::make_unique<FrameTargeter>(this, /*title_strip=*/true));
 
   // The Core's events the shell shows (connections, sign-in prompts, approvals, pairing, the account, updates), pushed
   // as they happen rather than polled.
@@ -1059,6 +1095,8 @@ void ShellView::AddPage(const std::string& id, content::WebContents* contents) {
   view->SetPaintToLayer();
   view->layer()->SetFillsBoundsOpaquely(false);
   pages_[id] = std::make_unique<Page>(this, id, contents, view);
+  // With no margin around the pages (Settings > Appearance) they reach the window's resize edges.
+  contents->GetNativeView()->SetEventTargeter(std::make_unique<FrameTargeter>(this, /*title_strip=*/false));
   if (side_panel_) {
     ReorderChildView(side_panel_, children().size());
   }
@@ -3644,20 +3682,8 @@ class ShellFrameView : public views::FrameView {
     return client_bounds;
   }
   int NonClientHitTest(const gfx::Point& p) override {
-    if (!GetWidget()->IsMaximized() &&
-        GetWidget()->widget_delegate()->CanResize()) {
-      const bool left = p.x() < kResizeBorder;
-      const bool right = p.x() >= width() - kResizeBorder;
-      const bool top = p.y() < kResizeBorder;
-      const bool bottom = p.y() >= height() - kResizeBorder;
-      if (top && left) return HTTOPLEFT;
-      if (top && right) return HTTOPRIGHT;
-      if (bottom && left) return HTBOTTOMLEFT;
-      if (bottom && right) return HTBOTTOMRIGHT;
-      if (left) return HTLEFT;
-      if (right) return HTRIGHT;
-      if (top) return HTTOP;
-      if (bottom) return HTBOTTOM;
+    if (const int edge = ResizeEdgeAt(GetWidget(), p, size()); edge != HTNOWHERE) {
+      return edge;
     }
     return CaptionOrClient(GetWidget(), p, width());
   }

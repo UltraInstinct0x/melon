@@ -55,9 +55,11 @@ class WebView;
 
 namespace melon {
 
-// The shell UI draws this far in from the window's edges: a web view's own child window takes the mouse where it is,
-// and an edge under one stops resizing.
-inline constexpr int kResizeBorder = 4;
+// This far in from the window's edges the pointer resizes it (Windows; Linux resizes in the shadow around it). The web
+// views under the edges are left out of event targeting there, or they would take the press.
+inline constexpr int kResizeBorder = 6;
+// How far along an edge from a corner the pointer still resizes both ways.
+inline constexpr int kCornerGrip = 16;
 // The first-run guide's window, as macOS's.
 inline constexpr int kGuideWidth = 920;
 inline constexpr int kGuideHeight = 640;

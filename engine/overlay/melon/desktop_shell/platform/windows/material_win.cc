@@ -110,6 +110,12 @@ const char* MessageName(UINT m) {
   }
 }
 
+void ExtendFrame(HWND hwnd, bool whole) {
+  const int edge = whole ? -1 : 0;
+  const MARGINS margins = {edge, edge, edge, edge};
+  ::DwmExtendFrameIntoClientArea(hwnd, &margins);
+}
+
 // Views answers WM_NCACTIVATE itself for a window without a system frame, so DWM never hears that the window is active
 // and paints the backdrop's flat fallback. This tells it, without letting it repaint a frame (lParam -1).
 LRESULT CALLBACK TellDwmAboutActivation(HWND hwnd,
@@ -134,12 +140,12 @@ LRESULT CALLBACK TellDwmAboutActivation(HWND hwnd,
       TraceState(hwnd, name);
     }
   }
-  // Glass: the backdrop only shows in the client area where the frame is extended over all of it. Views puts its own
-  // one-pixel extension back on activation and resizes, so it is extended again after each.
-  if (glass == 1 && (message == WM_ACTIVATE || message == WM_NCACTIVATE || message == WM_SIZE ||
-                message == WM_WINDOWPOSCHANGED || message == WM_DWMCOMPOSITIONCHANGED)) {
-    const MARGINS all = {-1, -1, -1, -1};
-    ::DwmExtendFrameIntoClientArea(hwnd, &all);
+  // A system backdrop (1) only shows in the client area where the frame is extended over all of it. Otherwise it is
+  // extended nowhere: the one-pixel extension Views makes for the shadow shows as a white line along the top, and rounded
+  // corners and shadow come from the corner preference. Views puts its own back on activation and resizes, so again.
+  if (message == WM_ACTIVATE || message == WM_NCACTIVATE || message == WM_SIZE || message == WM_STYLECHANGED ||
+      message == WM_WINDOWPOSCHANGED || message == WM_DWMCOMPOSITIONCHANGED || message == WM_SETTINGCHANGE) {
+    ExtendFrame(hwnd, glass == 1);
   }
   return result;
 }
@@ -173,12 +179,15 @@ void SetAccent(HWND hwnd, int state) {
             << " err=" << ::GetLastError() << " hwnd=" << hwnd;
 }
 
-// Windows 11 outlines a window whose frame is extended over the client area in a one-pixel border; the Space's own edge is the
-// window's edge.
-void RemoveBorder(HWND hwnd) {
+// Windows 11 outlines a window in a one-pixel border; the Space's own edge is the window's edge. The rounded corners are
+// asked for, as a window with no frame extended into it gets none by itself.
+void ShapeBorder(HWND hwnd) {
   constexpr DWORD kBorderColor = 34;  // DWMWA_BORDER_COLOR
   const COLORREF none = 0xFFFFFFFE;   // DWMWA_COLOR_NONE
   ::DwmSetWindowAttribute(hwnd, kBorderColor, &none, sizeof(none));
+  constexpr DWORD kCornerPreference = 33;  // DWMWA_WINDOW_CORNER_PREFERENCE
+  const int round = 2;                     // DWMWCP_ROUND
+  ::DwmSetWindowAttribute(hwnd, kCornerPreference, &round, sizeof(round));
 }
 
 }  // namespace
@@ -298,7 +307,7 @@ bool ApplyWindowMaterial(views::Widget* widget, Material material) {
           base::Milliseconds(ms));
     }
   }
-  RemoveBorder(hwnd);
+  ShapeBorder(hwnd);
   if (material == Material::kNone) {
     const DWM_SYSTEMBACKDROP_TYPE none = DWMSBT_NONE;
     ::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &none,
@@ -306,8 +315,7 @@ bool ApplyWindowMaterial(views::Widget* widget, Material material) {
     SetAccent(hwnd, 0);
     ::SetWindowSubclass(hwnd, &TellDwmAboutActivation, 1, /*glass=*/0);
     ::SetWindowLongPtrW(hwnd, GWL_STYLE, ::GetWindowLongPtrW(hwnd, GWL_STYLE) | WS_SYSMENU);
-    const MARGINS one = {0, 0, 1, 0};
-    ::DwmExtendFrameIntoClientArea(hwnd, &one);
+    ExtendFrame(hwnd, false);
     return false;
   }
   const DWM_SYSTEMBACKDROP_TYPE type =
@@ -328,9 +336,8 @@ bool ApplyWindowMaterial(views::Widget* widget, Material material) {
     applied = true;
     // The accent acrylic is drawn under whatever is transparent in the client area, and a frame extended over all of it
     // (what the system backdrops need) replaces it with the glass frame, flat where DWM has no effects (measured with
-    // tooling/win/probe: accent+extend -1 on a captioned window is FLAT, accent+{0,0,1,0} blurs). Back to Views' own.
-    const MARGINS top = {0, 0, 1, 0};
-    ::DwmExtendFrameIntoClientArea(hwnd, &top);
+    // tooling/win/probe: accent+extend -1 on a captioned window is FLAT). So no extension.
+    ExtendFrame(hwnd, false);
     TraceState(hwnd, "apply-material-end(accent)");
     return applied;
   } else if (route && *route == "system") {
@@ -341,8 +348,7 @@ bool ApplyWindowMaterial(views::Widget* widget, Material material) {
     applied = SUCCEEDED(::DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &type, sizeof(type)));
   }
   // The whole client area is frame, so the backdrop shows wherever the shell draws nothing.
-  const MARGINS all = {-1, -1, -1, -1};
-  ::DwmExtendFrameIntoClientArea(hwnd, &all);
+  ExtendFrame(hwnd, true);
   TraceState(hwnd, "apply-material-end");
   return applied;
 }
