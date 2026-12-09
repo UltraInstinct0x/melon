@@ -10,10 +10,10 @@
 #include "build/build_config.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/size.h"
+#include "ui/views/widget/widget.h"
 
 namespace views {
 class FrameView;
-class Widget;
 }  // namespace views
 
 namespace melon {
@@ -28,6 +28,10 @@ std::unique_ptr<views::FrameView> CreateClientDecoratedFrameView(views::Widget* 
                                                                  FrameHitTest hit_test,
                                                                  gfx::Size min_client_size);
 #endif
+
+// The pointer's button is held on a part of the UI that moves the window (the sidebar's blank space): the system's own
+// window move takes over from here, with its snapping.
+void StartWindowMove(views::Widget* widget);
 
 }  // namespace melon
 

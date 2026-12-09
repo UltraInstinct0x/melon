@@ -861,6 +861,7 @@ const PAGE_RADIUS = settings.pageCorners;
           }
           unfloat={() => setPeek(false)}
           tabs={tabs}
+          windowCommand={(type) => command({ type })}
           spaces={shownSpaces}
           space={shownSpaces.find((s) => s.id === tabs.space)}
           connection={connection}

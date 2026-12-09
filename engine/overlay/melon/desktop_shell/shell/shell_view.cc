@@ -2308,6 +2308,10 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     widget->Minimize();
   } else if (type == "window.toggleMaximize") {
     widget->IsMaximized() ? widget->Restore() : widget->Maximize();
+  } else if (type == "window.startDrag") {
+    if (!widget->IsFullscreen() && !guide_) {
+      StartWindowMove(widget);
+    }
   } else if (type == "window.material") {
     const std::string name = String(command, "material");
     const Material material = name == "mica"       ? Material::kMica

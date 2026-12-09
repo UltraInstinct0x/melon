@@ -21,6 +21,8 @@ import "./sidebar-looks.css";
 import "./sidebar.css";
 
 interface Props {
+  /** The sidebar's blank space acts on the window as its title bar does. */
+  windowCommand(type: "window.startDrag" | "window.toggleMaximize"): void;
   /** Where the back/forward buttons, address and extensions go: the toolbar over the page. */
   slot?: HTMLElement | null;
   addressBar?: "top" | "sidebar";
@@ -774,6 +776,26 @@ export function Sidebar(props: Props) {
     for (const a of el.getAnimations()) if (!(a instanceof CSSAnimation || a instanceof CSSTransition) && a.effect?.getTiming().fill === "forwards") a.cancel();
   }, [props.hidden, props.floating]);
   const shownSpace = useRef(tabs.space);
+  // The blank space under the list moves the window when dragged and maximizes it on a double-click, as a title bar does
+  // (SidebarView.swift's WindowDragArea). A press that doesn't move stays a click, and a right press the sidebar's menu.
+  const dragWindow = (e: React.MouseEvent) => {
+    const at = e.target as HTMLElement;
+    if (e.button !== 0 || e.ctrlKey || e.shiftKey || (at !== e.currentTarget && !at.classList.contains("sb-end"))) return;
+    if (e.detail === 2) return props.windowCommand("window.toggleMaximize");
+    const from = { x: e.screenX, y: e.screenY };
+    const move = (m: MouseEvent) => {
+      if (!(m.buttons & 1)) return done();
+      if (Math.hypot(m.screenX - from.x, m.screenY - from.y) < 3) return;
+      done();
+      props.windowCommand("window.startDrag");
+    };
+    const done = () => {
+      window.removeEventListener("mousemove", move);
+      window.removeEventListener("mouseup", done);
+    };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", done);
+  };
   const ghost = useRef<{ node: HTMLElement; forward: boolean; scroll: number } | null>(null);
   if (shownSpace.current !== tabs.space) {
     // Copied before React changes it (render runs before the commit).
@@ -1123,6 +1145,7 @@ export function Sidebar(props: Props) {
             <ul
               className="sb-list"
               ref={list}
+              onMouseDown={dragWindow}
               onScroll={() => {
                 readScroll();
                 setScrolling(true);

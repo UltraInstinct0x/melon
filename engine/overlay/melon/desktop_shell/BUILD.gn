@@ -161,6 +161,7 @@ source_set("melon_desktop") {
       "../embedder/core_pipe_client_win.cc",
       "shell/capture_recorder_win.cc",
       "../embedder/core_pipe_client_win.h",
+      "platform/windows/frame_win.cc",
       "platform/windows/material_win.cc",
       "platform/windows/secret_win.cc",
       "platform/windows/crash_watch_win.cc",
@@ -188,6 +189,7 @@ source_set("melon_desktop") {
       "//dbus",
       "//ui/gfx/x",
       "//ui/ozone",
+      "//ui/platform_window/wm",
     ]
   }
 }

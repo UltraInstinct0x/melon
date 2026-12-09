@@ -177,6 +177,8 @@ export type Command =
   /** Where the UI has buttons in the title strip; the rest of the strip drags the window. */
   | { type: "window.noDrag"; rects: { x: number; y: number; width: number; height: number }[] }
   | { type: "window.minimize" | "window.taskManager" | "window.toggleMaximize" | "window.close" }
+  /** The pointer is dragging a part of the UI that moves the window (the sidebar's blank space), the button still held. */
+  | { type: "window.startDrag" }
   /** The first-run guide is a window of its own (a fixed card); "browser" gives the window back its bounds. */
   | { type: "window.mode"; mode: "guide" | "browser" }
   /** The browsers Chrome's importer finds here (answered by "import.sources"), and an import from one of them. */

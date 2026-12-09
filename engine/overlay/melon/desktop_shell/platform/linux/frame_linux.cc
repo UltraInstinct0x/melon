@@ -13,8 +13,11 @@
 #include "ui/aura/window_tree_host_platform.h"
 #include "ui/base/hit_test.h"
 #include "ui/compositor/layer.h"
+#include "ui/display/screen.h"
 #include "ui/gfx/canvas.h"
 #include "ui/platform_window/platform_window.h"
+#include "ui/platform_window/wm/wm_move_resize_handler.h"
+#include "ui/gfx/geometry/point_conversions.h"
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
@@ -156,6 +159,20 @@ std::unique_ptr<views::FrameView> CreateClientDecoratedFrameView(views::Widget* 
   frame->SetSupportsClientFrameShadow(can_decorate && views::Widget::IsWindowCompositingSupported());
   frame->InitViews();
   return frame;
+}
+
+void StartWindowMove(views::Widget* widget) {
+  aura::Window* window = widget->GetNativeWindow();
+  auto* host = window ? static_cast<aura::WindowTreeHostPlatform*>(window->GetHost()) : nullptr;
+  if (!host || !host->platform_window()) {
+    return;
+  }
+  if (auto* handler = ui::GetWmMoveResizeHandler(*host->platform_window())) {
+    // Wayland moves with the serial of the press still held; X11 wants where the pointer is, in pixels.
+    const gfx::Point at = display::Screen::Get()->GetCursorScreenPoint();
+    handler->DispatchHostWindowDragMovement(
+        HTCAPTION, gfx::ScaleToRoundedPoint(at, window->GetHost()->device_scale_factor()));
+  }
 }
 
 }  // namespace melon
