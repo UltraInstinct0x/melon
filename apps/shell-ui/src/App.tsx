@@ -219,6 +219,8 @@ export function App({ host }: { host: Host }) {
 
   const appUpdate = useUpdate(host);
   const space = spaces.find((s) => s.id === tabs.space);
+  // The edited Space wears the icon being chosen, in the sidebar's title and switcher; Cancel puts the saved one back.
+  const shownSpaces = bar?.target === "space" && bar.id && preview?.icon ? spaces.map((s) => (s.id === bar.id ? { ...s, icon: preview.icon! } : s)) : spaces;
   // The Space's own background (as macOS's SpaceBackground), else the one chosen before Spaces had their own.
   // Under Reduce Transparency Glass renders as Flat in the same tone (Accessibility.swift:143-149).
   // A maximized, fullscreen or tiled window has no desktop around it to see through: it is opaque (the Space's Flat tone, as
@@ -881,8 +883,8 @@ const PAGE_RADIUS = settings.pageCorners;
           }
           unfloat={() => setPeek(false)}
           tabs={tabs}
-          spaces={spaces}
-          space={space}
+          spaces={shownSpaces}
+          space={shownSpaces.find((s) => s.id === tabs.space)}
           connection={connection}
           update={appUpdate.status?.phase === "ready" ? appUpdate.status.release?.version : undefined}
           restartToUpdate={() => void appUpdate.apply(true).then(() => command({ type: "window.close" }))}

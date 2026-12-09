@@ -35,6 +35,8 @@ export interface SpaceLook {
   accent: string;
   accent2: string | null;
   background: string;
+  /** The chosen icon, worn at once by the sidebar's title and switcher (macOS AppModel.previewIcon). */
+  icon?: string;
 }
 
 interface Props {
@@ -201,7 +203,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
   }, []);
 
   // The window behind wears the choices as they're made (a new Space from the start).
-  const look = `${accentHex}|${hex2}|${backgroundString(bg)}`;
+  const look = `${accentHex}|${hex2}|${backgroundString(bg)}|${icon}`;
   const first = useRef(true);
   useEffect(() => {
     if (first.current && space) {
@@ -209,7 +211,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
       return;
     }
     first.current = false;
-    props.preview(accentHex, { accent: accentHex, accent2: hex2, background: backgroundString(bg) });
+    props.preview(accentHex, { accent: accentHex, accent2: hex2, background: backgroundString(bg), icon });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [look]);
 
