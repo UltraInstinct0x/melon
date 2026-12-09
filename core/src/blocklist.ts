@@ -37,7 +37,7 @@ const NEVER_BLOCK = new Set([
  * third parties. Domain lists (the data, downloaded at run time, not shipped): HaGeZi's Light list and Peter Lowe's.
  */
 export const ADBLOCK_FEEDS = [
-  "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/domains/light.txt",
+  "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/light-onlydomains.txt",
   "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=nohtml&showintro=0&mimetype=plaintext",
 ];
 
