@@ -63,6 +63,21 @@ export function SpaceSwitcher(props: Props) {
     return () => ro.disconnect();
   }, []);
 
+  // A mouse wheel turns vertically and a touchpad sideways: both move the row. Native, since React's wheel listener is
+  // passive and the row's own horizontal scrolling must not add to this.
+  useEffect(() => {
+    const el = box.current!;
+    const wheel = (e: WheelEvent) => {
+      const s = scroller.current;
+      if (!s || e.ctrlKey) return;
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      e.preventDefault();
+      s.scrollLeft += delta * (e.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 1 : SLOT);
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, []);
+
   // The Mac's layout arithmetic (SidebarView.swift:1499-1511).
   const n = spaces.length;
   const avail = Math.max(SLOT, full - 12);
