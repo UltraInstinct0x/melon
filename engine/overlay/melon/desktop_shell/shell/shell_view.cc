@@ -973,12 +973,6 @@ void ShellView::Populate() {
   ui_contents_->GetNativeView()->SetEventTargeter(
       std::make_unique<TitleStripTargeter>(this));
 
-  glass_ = AddChildView(std::make_unique<views::View>());
-  glass_->SetPaintToLayer();
-  glass_->layer()->SetFillsBoundsOpaquely(false);
-  glass_->layer()->SetBackgroundBlur(30);
-  glass_->SetVisible(false);
-
   // The Core's events the shell shows (connections, sign-in prompts, approvals, pairing, the account, updates), pushed
   // as they happen rather than polled.
   ListenToCore(base::BindRepeating(
@@ -3073,7 +3067,7 @@ void ShellView::SetFrames(const base::DictValue& command) {
   }
   // A page that has just come on screen alone takes the keyboard.
   const std::string only = shown.size() == 1 ? *shown.begin() : std::string();
-  if (!only.empty() && only != focused_page_ && !glass_->GetVisible()) {
+  if (!only.empty() && only != focused_page_ && !overlay_) {
     pages_[only]->contents()->Focus();
     Activate(pages_[only]->contents());
   }
@@ -3086,29 +3080,22 @@ void ShellView::SetFrames(const base::DictValue& command) {
   SendWindowState();
 }
 
-// While the overlay is up the UI is drawn above the pages (its page is clear where they are), with the pages blurred
-// behind the overlay's rect by a layer between the two.
+// While the overlay is up the UI is drawn above the pages (its page is clear where they are). Nothing blurs the pages:
+// a layer under the UI could only soften them and not the gaps and sidebar the UI itself draws, so the UI's floating
+// surfaces are opaque instead (floating.css).
 void ShellView::SetOverlay(const base::DictValue& command) {
-  const base::DictValue* rect = command.FindDict("rect");
+  const bool up = command.FindBool("up").value_or(false);
   // `passthrough: true` lifts the UI to draw over the pages without taking their clicks or the keyboard (the hovered
   // link's address pill): the UI's window is left out of event targeting while it is up.
-  const bool passthrough = rect && command.FindBool("passthrough").value_or(false);
+  const bool passthrough = up && command.FindBool("passthrough").value_or(false);
   ui_->SetCanProcessEventsWithinSubtree(!passthrough);
   if (aura::Window* window = ui_contents_->GetNativeView()) {
     window->SetEventTargetingPolicy(passthrough ? aura::EventTargetingPolicy::kNone
                                                 : aura::EventTargetingPolicy::kTargetAndDescendants);
   }
-  if (rect) {
-    // `blur: false` lifts the UI without the frosted glass under it (the hover-revealed sidebar has its own surface);
+  if (up) {
     // `focus: false` leaves the keyboard with the page.
-    const bool blur = command.FindBool("blur").value_or(true);
-    glass_->SetBoundsRect(RectFrom(*rect));
-    glass_->layer()->SetRoundedCornerRadius(
-        gfx::RoundedCornersF(rect->FindInt("radius").value_or(0)));
-    glass_->layer()->SetBackgroundBlur(blur ? 30 : 0);
-    glass_->SetVisible(true);
     overlay_ = true;
-    ReorderChildView(glass_, children().size());
     ReorderChildView(ui_, children().size());
     if (!passthrough && command.FindBool("focus").value_or(true)) {
       ui_contents_->Focus();
@@ -3119,7 +3106,6 @@ void ShellView::SetOverlay(const base::DictValue& command) {
     return;
   }
   overlay_ = false;
-  glass_->SetVisible(false);
   ReorderChildView(ui_, 0);
   auto it = pages_.find(focused_page_);
   if (it != pages_.end()) {

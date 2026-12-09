@@ -171,11 +171,9 @@ export type Command =
   | { type: "extension.sidepanel"; page: PageId; id: string }
   /** The pages on screen, all of them: a page not listed is hidden. */
   | { type: "layout.set"; frames: (Rect & { page: PageId; radius: number; /** `#rrggbb`: fills the page's place until it has painted. */ color?: string })[] }
-  /** The UI draws above the pages inside `rect`, with the pages blurred behind it; null takes it down. */
-  /** Lifts the UI over the pages; `rect` gets the frosted glass unless `blur` is false; the UI takes the keyboard unless
-   * `focus` is false (a hover-revealed sidebar); `passthrough` leaves the mouse with the pages too (the hovered-link pill;
-   * not handled by the engine yet). null puts the pages back on top. */
-  | { type: "overlay.set"; rect: (Rect & { radius: number }) | null; blur?: boolean; focus?: boolean; passthrough?: boolean }
+  /** Lifts the UI over the pages (`up`), or puts the pages back on top. The UI takes the keyboard unless `focus` is false
+   * (a hover-revealed sidebar); `passthrough` leaves the mouse with the pages too (the hovered-link pill). */
+  | { type: "overlay.set"; up: boolean; focus?: boolean; passthrough?: boolean }
   /** Where the UI has buttons in the title strip; the rest of the strip drags the window. */
   | { type: "window.noDrag"; rects: { x: number; y: number; width: number; height: number }[] }
   | { type: "window.minimize" | "window.taskManager" | "window.toggleMaximize" | "window.close" }

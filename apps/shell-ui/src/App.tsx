@@ -102,7 +102,6 @@ const FLAT_WHEN_MAXIMIZED_WINDOWS = false;
 /** The same for Linux: glass stays when maximized (owner decision, for now); tiled and fullscreen windows stay flat. */
 const FLAT_WHEN_MAXIMIZED_LINUX = false;
 const WINDOW_BUTTONS = 3 * 36 + 8;
-const BAR_RADIUS = 12;
 
 /** What the command bar does with its text: open a new tab, or take the current one elsewhere. */
 type Bar = { target: "new" | "current"; text: string } | { target: "space"; id?: string } | null;
@@ -502,42 +501,22 @@ const PAGE_RADIUS = settings.pageCorners;
   }, []);
   useLayoutEffect(() => {
     // The region overlay is over the whole window, the page clear beneath it (RegionSelectWindow).
-    if (capture === "region")
-      return command({ type: "overlay.set", rect: { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight, radius: 0 }, blur: false });
+    if (capture === "region") return command({ type: "overlay.set", up: true });
     const hud = quitHud ? document.querySelector<HTMLElement>(".quit-hud") : null;
     const box = hud ?? (welcome || picker || feedback || checkIn ? card.current : barOpen ? (barBox.current ?? barPanel.current) : dragTab ? content.current : (card.current ?? (peek ? document.querySelector<HTMLElement>(".sidebar.floating") : (document.getElementById(CONNECTION_TIP) ?? hoverPill.current))));
-    if (!box) return command({ type: "overlay.set", rect: null });
-    const place = () => {
-      const { x, y, width, height } = box.getBoundingClientRect();
-      command({
-        type: "overlay.set",
-        rect: {
-          x: Math.round(x),
-          y: Math.round(y),
-          width: Math.round(width),
-          height: Math.round(height),
-          // The blur behind follows the card's own corners (14 for panels, 18 for the command bar, 16 for dialogs…).
-          radius: Math.round(parseFloat(getComputedStyle(box).borderTopLeftRadius) || parseFloat(getComputedStyle(box).borderTopRightRadius) || BAR_RADIUS),
-        },
-        // The page keeps the keyboard under the quit notice: letting go of the keys must reach it.
-        ...(hud ? { focus: false } : {}),
-        // A download arriving never takes the keyboard from the page; the flying icon has no glass under it.
-        ...(arrivalUp ? { focus: false, blur: arrivalUp !== "fly" } : {}),
-        // The link pill is only shown: the page under it keeps the mouse and the keyboard.
-        ...(box === hoverPill.current ? { focus: false, blur: false, passthrough: true } : {}),
-        // So is the connection card under the sidebar's pill (a tooltip).
-        ...(box.id === CONNECTION_TIP ? { focus: false, passthrough: true } : {}),
-      });
-    };
-    place();
-    // Again once it has settled: it appears with a small drop, and grows with its content.
-    const observer = new ResizeObserver(place);
-    observer.observe(box);
-    const settled = setTimeout(place, 220);
-    return () => {
-      observer.disconnect();
-      clearTimeout(settled);
-    };
+    if (!box) return command({ type: "overlay.set", up: false });
+    command({
+      type: "overlay.set",
+      up: true,
+      // The page keeps the keyboard under the quit notice: letting go of the keys must reach it.
+      ...(hud ? { focus: false } : {}),
+      // A download arriving never takes the keyboard from the page.
+      ...(arrivalUp ? { focus: false } : {}),
+      // The link pill is only shown: the page under it keeps the mouse and the keyboard.
+      ...(box === hoverPill.current ? { focus: false, passthrough: true } : {}),
+      // So is the connection card under the sidebar's pill (a tooltip).
+      ...(box.id === CONNECTION_TIP ? { focus: false, passthrough: true } : {}),
+    });
   }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, !!appAsk, prompts.active, hoverURL, overlayTick, askDelete]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.

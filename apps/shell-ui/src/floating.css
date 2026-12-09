@@ -1,0 +1,64 @@
+/*
+ * Surfaces floating over the window are opaque on Windows and Linux. The pages are native layers under this UI: a CSS blur
+ * only sees what the UI itself draws, and blends the result over the sharp original wherever that is see-through, so behind
+ * a dialog a page came out blurred and the gap or sidebar beside it sharp. macOS blurs everything behind its glass; here
+ * nothing is blurred, uniformly, and nothing shows through. Only the colour layer under each surface's own veil changes.
+ */
+.glass,
+.panel-glass,
+.card-glass,
+.switcher,
+.sd,
+.se,
+.se-sub,
+.acct-dialog,
+.acct-alert,
+.approval-card,
+.ssh-alert,
+.conn-tip,
+.cw .cw-pop,
+.cw .cw-alert,
+.sidebar.floating {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+.glass {
+  background-color: var(--frost-bar) !important;
+}
+.panel-glass {
+  background-color: var(--panel-color, var(--frost-panel)) !important;
+}
+.card-glass {
+  background-color: var(--frost-panel) !important;
+}
+.switcher {
+  background-color: var(--m-color-tab-switcher-tint) !important;
+}
+.sd,
+.se,
+.se-sub,
+.acct-dialog,
+.approval-card {
+  background-color: var(--m-color-dialog-bg) !important;
+}
+.acct-alert,
+.conn-tip {
+  background-color: rgb(58 58 60) !important;
+}
+.ssh-alert {
+  background-color: rgb(78 84 84) !important;
+}
+/* The page alerts and Delete Space turn light with a Light Space (remote-approvals.css). */
+.shell.light .ssh-alert.ns-alert,
+.shell.light .ssh-alert.sdd {
+  background-color: rgb(246 246 246) !important;
+}
+.cw .cw-pop {
+  background-color: rgb(40 40 42) !important;
+}
+.cw .cw-alert {
+  background-color: rgb(44 44 46) !important;
+}
+.sidebar.floating {
+  background-color: var(--surface-solid) !important;
+}

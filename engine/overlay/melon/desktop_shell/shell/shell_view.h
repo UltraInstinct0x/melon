@@ -282,7 +282,6 @@ class ShellView : public views::View,
   bool browser_maximized_ = false;
   std::unique_ptr<content::WebContents> ui_contents_;
   raw_ptr<views::WebView> ui_ = nullptr;
-  raw_ptr<views::View> glass_ = nullptr;
   std::map<std::string, std::unique_ptr<Page>> pages_;
   std::string focused_page_;
   // Developer tools docked under a page, and where each page was last put.

@@ -6,8 +6,8 @@
  * dim (WindowScrim.swift). Values come from tokens.css (design/tokens.json); see design/README.md.
  *
  * macOS's Liquid Glass is a blur of what's behind with a veil of the surface colour over it. Here the veil is a
- * translucent fill; what's behind is blurred twice over: the native layer under the overlay's rectangle blurs the pages
- * (shell_view.cc SetOverlay), and backdrop-filter blurs the shell's own sidebar and frame.
+ * translucent fill with a backdrop-filter over what this UI draws; surfaces floating over the window are opaque instead
+ * (floating.css).
  */
 
 /* Muted and faint text on Windows and Linux: translucent ink instead of the Mac's fixed greys (design/tokens.json keeps those
