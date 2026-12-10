@@ -957,6 +957,8 @@ export function Sidebar(props: Props) {
       className={`sidebar${props.hidden ? " hidden" : ""}${props.floating ? " floating" : ""}${dragging ? " dragging" : ""}`}
       onPointerLeave={(e) => {
         if (!props.floating || e.buttons) return;
+        // The window's resize strip lies over the floating sidebar's left edge: pointing at it is still being on the sidebar.
+        if (e.relatedTarget instanceof Element && e.relatedTarget.classList.contains("sb-window-edge")) return;
         // Out over 0.15s, back to the window's edge.
         const nav = e.currentTarget;
         if (reduceMotion()) return props.unfloat?.();

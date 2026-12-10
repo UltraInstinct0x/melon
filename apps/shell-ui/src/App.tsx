@@ -195,7 +195,15 @@ export function App({ host }: { host: Host }) {
   // sidebar and pressing it resizes (macOS has both on the same pixels).
   const ownsLeftEdge = collapsed && windowState?.platform === "windows" && !maximized && !windowState.fullscreen;
   useEffect(() => command({ type: "window.leftEdge", ui: ownsLeftEdge }), [command, ownsLeftEdge]);
-  const resizeStrip = <div className="sb-window-edge" onPointerEnter={() => setPeek(true)} onPointerDown={(e) => e.button === 0 && command({ type: "window.startResize" })} />;
+  const resizeStrip = (
+    <div
+      className="sb-window-edge"
+      onPointerEnter={() => setPeek(true)}
+      // Out of the window by its left side (moving onto the sidebar is not leaving: the sidebar looks after itself).
+      onPointerLeave={(e) => (!e.relatedTarget || e.relatedTarget === window) && !e.buttons && setPeek(false)}
+      onPointerDown={(e) => e.button === 0 && command({ type: "window.startResize" })}
+    />
+  );
   useEffect(() => {
     const report = () => {
       const rects = [...document.querySelectorAll<HTMLElement>(".titlebar button, .titlebar .address, .toggle, .pane-header button, .window-buttons button, .sb-edge, .sb-window-edge")].map((el) => {
@@ -862,7 +870,7 @@ const PAGE_RADIUS = settings.pageCorners;
       </header>
       <WindowButtons host={host} maximized={maximized} platform={windowState?.platform} buttons={windowState?.buttons} side="left" />
       {collapsed && !peek && !welcome && <div className="sb-edge" onPointerEnter={() => setPeek(true)} />}
-      {ownsLeftEdge && !peek && !welcome && resizeStrip}
+      {ownsLeftEdge && !welcome && resizeStrip}
       <ToolbarContext.Provider
         value={{
           asking: !!ask,
@@ -879,9 +887,7 @@ const PAGE_RADIUS = settings.pageCorners;
           floating={collapsed && peek}
           floatButtons={
             // The floating sidebar's own pair, sliding in with it; the window's (hidden meanwhile, as on macOS) never move.
-            // The resize strip goes inside it while it floats, so pointing at the strip is not leaving the sidebar.
             <>
-              {ownsLeftEdge && resizeStrip}
               <button className="toggle menu-button own" aria-label="Menu" title="Menu (Alt+F)" onClick={openMenu}>
                 <MenuFace />
               </button>

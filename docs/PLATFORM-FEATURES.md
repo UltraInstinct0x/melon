@@ -25,7 +25,7 @@ How to read the evidence:
 | Chromium browsing, tabs, reopen closed, MRU switcher, session and lazy restore | ✅¹ | ✅ | ✅ | |
 | Pinned tabs, Favorites, nested folders, archive and auto-archive | ✅¹ | ✅ | ✅ | |
 | Tab memory (sleep, Memory Saver, freezing, discard) | ✅¹ | ◐ | ◐ | W/L: Unload Tab, pinned sleep and Chrome's Memory Saver switch; discard behaviour not checked |
-| Sidebar: layout, drag and drop, hide, float at the left edge | ✅¹ | ✅ | ✅ | W: pressing the left edge while the sidebar is still sliding in moves the window instead of resizing it |
+| Sidebar: layout, drag and drop, hide, float at the left edge | ✅¹ | ✅ | ✅ | |
 | Sidebar: multi-select | ✅¹ | ◐ | ◐ | W/L: select and drag; no bulk context menu |
 | Address bar in the sidebar | ✅¹ | ◐ | ◐ | W/L: a lone page does not run to the top edge; split panes have no small labels |
 | Splits (2-D grid, header drag, resize, persistence) | ✅¹ | ✅ | ✅ | W: header drag and split-row drag were not re-driven in the latest passes |
