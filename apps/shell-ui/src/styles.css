@@ -141,6 +141,13 @@ input:focus-visible {
   background: #c42b1c;
   color: white;
 }
+/* The page's controls sit close to the window's: their own insets already make the gap. */
+.titlebar:has(> .window-buttons) .toolbar {
+  padding-right: 2px;
+}
+.titlebar .window-buttons.gnome.right {
+  padding-left: 4px;
+}
 /* Linux: GNOME's round window controls (libadwaita: 24 px circles, a tint of the text colour, 6 px apart; Yaru alike). They
    sit where the desktop's button layout puts them: the titlebar's right end, or the sidebar's top-left. */
 .window-buttons.gnome {
