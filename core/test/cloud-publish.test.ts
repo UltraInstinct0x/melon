@@ -263,7 +263,8 @@ test("Melon Cloud down: publishing is retried with backoff and lands as soon as 
   await until(() => cloud.puts.filter((p) => p.status === 503).length >= failedBefore + 3, 15_000, "several retries");
   assert.equal(r.discoveryStatus().state, "retrying");
   assert.ok(r.discoveryStatus().lastError?.message);
-  assert.ok(r.discoveryStatus().nextRetryAt);
+  // Unset while an attempt is on the wire: wait for the next one to be scheduled.
+  await until(() => !!r.discoveryStatus().nextRetryAt, 5000, "a retry to be scheduled");
   const st = JSON.parse(readFileSync(join(S.home, "environment", "discovery-status.json"), "utf8"));
   assert.equal(st.state, "retrying");
   cloud.mode = "ok";
@@ -406,8 +407,9 @@ test("a server set up with credentials (SSH-style enrollment) gets linked with n
 
     // It publishes by itself, sealed with the lease key this device derives from the account's discovery key.
     await srv.runtime.configure({ tunnel: true });
-    await until(() => cloud.okPuts(sid).length >= 1, 10_000, "the server's first lease");
+    // Direct addresses may be published a moment before the tunnel is up: wait for the tunnel's.
     const k = leaseKey(dk, sid);
+    await until(() => !!tunnelUrlOf(cloud.okPuts(sid).at(-1)?.lease ?? ({} as SignedServerEndpoint), k), 10_000, "the first tunnel address in the cloud");
     assert.match(tunnelUrlOf(cloud.okPuts(sid).at(-1)!.lease, k)!, /^wss:\/\/pub-tunnel-\d+\.trycloudflare\.com$/);
     // The sealed lease names the server for a device holding the keyring (and only for it).
     assert.equal(sealedLeaseName(cloud.okPuts(sid).at(-1)!.lease, k), srv.runtime.identity.file.name);
