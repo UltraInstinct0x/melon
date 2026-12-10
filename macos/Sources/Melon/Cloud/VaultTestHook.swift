@@ -46,6 +46,7 @@ enum VaultTestHook {
         }
         let status: [String: Any] = [
             "phase": "\(v.phase)", "epoch": v.keyring?.epoch ?? 0, "sync": "\(CloudSync.shared.status)",
+            "account": "\(CloudAccount.shared.phase) \(CloudAccount.shared.error ?? "")",
             "spaces": (m?.spaces ?? []).map { ["id": $0.id, "name": $0.name] },
             "tabs": (b?.tabs ?? []).filter { $0.kind == .web }.map { ["url": $0.url, "spaceId": $0.spaceId ?? "", "title": $0.title] },
             "history": (b?.history?.items ?? []).prefix(200).map(\.url),
@@ -75,6 +76,22 @@ enum VaultTestHook {
                     try? await Task.sleep(for: .milliseconds(200))
                 }
                 NSLog("[Melon] vault test hook: signin got no challenge")
+            }
+        case "sendcode":      // `sendcode <email>`, then `code <emailed code>`: sign in when the code isn't known up front
+            if parts.count == 2 { CloudAccount.shared.sendCode(to: parts[1]) }
+        case "code":
+            if parts.count == 2 { CloudAccount.shared.verify(code: parts[1]) }
+        case "spacemove":     // `spacemove <id> <index>`: what dragging a Space in the switcher does
+            let a = parts.count == 2 ? parts[1].split(separator: " ").map(String.init) : []
+            if a.count == 2, let i = Int(a[1]), let m = SyncExtras.shared.model {
+                var ids = m.spaces.map(\.id).filter { $0 != a[0] }
+                ids.insert(a[0], at: max(0, min(i, ids.count)))
+                m.reorderSpaces(ids)
+            }
+        case "tabmove":       // `tabmove <index> <before index>`: what dragging a sidebar row onto another does
+            let a = parts.count == 2 ? parts[1].split(separator: " ").compactMap { Int($0) } : []
+            if a.count == 2, let b = SyncExtras.shared.browser, a[0] < b.visibleTabs.count {
+                b.moveTab(b.visibleTabs[a[0]].id, before: a[1] < b.visibleTabs.count ? b.visibleTabs[a[1]].id : nil)
             }
         case "go":            // navigate the active tab (builds history)
             if parts.count == 2, let u = URL(string: parts[1]), let b = SyncExtras.shared.browser, let id = b.activeTabId {
