@@ -62,7 +62,11 @@ const PLATFORM_ONBOARD: Record<
   }
 > = {
   claude: {
-    installHint: "npm install -g @anthropic-ai/claude-code",
+    // Anthropic's own installer: needs no Node, and doesn't depend on npm running the package's install script (npm 12
+    // blocks those, which leaves `claude` without its binary). Windows has no bash for it, so npm stays there.
+    installHint: process.platform === "win32"
+      ? "npm install -g @anthropic-ai/claude-code"
+      : "curl -fsSL https://claude.ai/install.sh | bash",
     updateHint: "claude update",
     auth: "oauth",
     authHint: "claude auth login", // signs in with the Claude subscription; the Sign in button runs this in a terminal

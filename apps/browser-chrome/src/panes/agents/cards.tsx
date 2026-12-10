@@ -321,5 +321,8 @@ export function installAndSignIn(pl: PlatformInfo): string {
   let cmd = pl.installHint!;
   if (/^npm /.test(cmd))
     cmd = `if command -v npm >/dev/null 2>&1; then ${cmd}; else echo "Installing ${pl.label} needs Node.js (npm): get it from https://nodejs.org, then try again."; false; fi`;
-  return pl.authHint && pl.auth === "oauth" ? `${cmd} && ${pl.authHint}` : cmd;
+  if (!pl.authHint || pl.auth !== "oauth") return cmd;
+  // Claude's installer puts it in ~/.local/bin, which this shell may not have on its PATH yet.
+  const auth = cmd.includes("claude.ai/install.sh") ? `"$HOME/.local/bin/claude" auth login` : pl.authHint;
+  return `${cmd} && ${auth}`;
 }
