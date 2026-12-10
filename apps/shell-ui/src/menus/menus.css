@@ -1,13 +1,34 @@
-/* The burger menu button: beside the sidebar toggle, drawn like it (styles.css .toggle). */
+/* The menu button: at the left end of the top strip, drawn like the sidebar toggle (styles.css .toggle). It shows the Melon
+   mark, which turns into the three lines under the pointer. */
 .toggle.menu-button {
-  left: calc(var(--sidebar-w, 240px) - 68px);
+  left: 8px;
+}
+.shell.wb-left .toggle.menu-button {
+  left: calc(8px + var(--wb-left-w, 100px));
+}
+.toggle.menu-button > img,
+.toggle.menu-button > svg {
+  grid-area: 1 / 1;
+  transition: opacity var(--m-motion-hover-duration) var(--m-motion-hover-easing);
+}
+.toggle.menu-button > img {
+  position: relative;
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+}
+.toggle.menu-button > svg,
+.toggle.menu-button:hover > img,
+.toggle.menu-button:focus-visible > img {
+  opacity: 0;
+}
+.toggle.menu-button:hover > svg,
+.toggle.menu-button:focus-visible > svg {
+  opacity: 1;
 }
 /* Both buttons above the sidebar, which comes later in the page and covers the top strip. */
 .titlebar .toggle {
   z-index: 5;
-}
-.shell.collapsed .toggle.menu-button {
-  left: 8px;
 }
 .shell.collapsed .toggle:not(.menu-button) {
   left: 40px;

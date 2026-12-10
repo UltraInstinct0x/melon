@@ -289,3 +289,10 @@
   padding: 0 12px;
   background: var(--accent);
 }
+
+/* A filled button keeps its fill under the pointer: the plain `button:hover` and the dialogs' `.sd button:hover` */
+/* outrank a single class, and would swap the fill for the hover wash or remove it. */
+.fp-ask-buttons .danger:not(:disabled):hover:hover {
+  background: #ff453a;
+  filter: brightness(1.14);
+}

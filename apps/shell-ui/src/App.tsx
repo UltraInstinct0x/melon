@@ -109,6 +109,16 @@ type Bar = { target: "new" | "current"; text: string } | { target: "space"; id?:
 /** The hovered-link pill: the UI raised over the page with `passthrough`, so it takes neither the mouse nor the keys. */
 const HOVER_PILL = true;
 
+/** The menu button's face: the Melon mark, turning into the three lines under the pointer (menus/menus.css). */
+function MenuFace() {
+  return (
+    <>
+      <img src="logo.png" alt="" draggable={false} />
+      <Icon name="line.3.horizontal" />
+    </>
+  );
+}
+
 export function App({ host }: { host: Host }) {
   const { spaces: coreSpaces, create, update, remove, reload } = useSpaces(host);
   // A private window has one Space of its own, off the record (windowRole.ts).
@@ -828,7 +838,7 @@ const PAGE_RADIUS = settings.pageCorners;
           title={`Menu (Alt+F)`}
           onClick={openMenu}
         >
-          <Icon name="line.3.horizontal" />
+          <MenuFace />
         </button>
         <WindowButtons host={host} maximized={maximized} platform={windowState?.platform} buttons={windowState?.buttons} side="right" />
       </header>
@@ -852,7 +862,7 @@ const PAGE_RADIUS = settings.pageCorners;
             // The floating sidebar's own pair, sliding in with it; the window's (hidden meanwhile, as on macOS) never move.
             <>
               <button className="toggle menu-button own" aria-label="Menu" title="Menu (Alt+F)" onClick={openMenu}>
-                <Icon name="line.3.horizontal" />
+                <MenuFace />
               </button>
               <button className="toggle own" aria-label="Show sidebar" onClick={() => setCollapsed(false)}>
                 <Icon name="sidebar.left" />

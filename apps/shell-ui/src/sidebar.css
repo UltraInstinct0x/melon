@@ -1159,8 +1159,11 @@
   z-index: 2;
 }
 .shell.collapsed.peek .sidebar .toggle.own.menu-button {
-  left: auto;
-  right: 38px;
+  left: 8px;
+  right: auto;
+}
+.shell.collapsed.peek.wb-left .sidebar .toggle.own.menu-button {
+  left: calc(8px + var(--wb-left-w, 100px));
 }
 
 /* Camera / microphone / screen in use (SidebarView.swift:2525-2531): 9pt red in a 16pt box, also under the pointer. */

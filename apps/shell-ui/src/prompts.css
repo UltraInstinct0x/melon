@@ -62,3 +62,10 @@
   background: var(--m-color-system-red);
   color: #fff;
 }
+
+/* A filled button keeps its fill under the pointer: the plain `button:hover` and the dialogs' `.sd button:hover` */
+/* outrank a single class, and would swap the fill for the hover wash or remove it. */
+.ssh-alert-buttons button.default.destructive:not(:disabled):hover:hover {
+  background: var(--m-color-system-red);
+  filter: brightness(1.14);
+}
