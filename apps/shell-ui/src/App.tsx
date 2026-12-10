@@ -1186,7 +1186,7 @@ const PAGE_RADIUS = settings.pageCorners;
             initialPane={settingsPane}
             host={host}
             update={appUpdate}
-            quit={() => command({ type: "window.close" })}
+            quit={() => command({ type: "app.quit" })}
             settings={settings}
             change={change}
             spaces={spaces}
@@ -1209,7 +1209,11 @@ const PAGE_RADIUS = settings.pageCorners;
               setShowSettings(false);
               openTab(url, "tab");
             }}
-            reportProblem={() => setFeedback({ kind: "bug", picture: activeId ? thumbs[activeId] : undefined })}
+            reportProblem={() => {
+              // The report's window would open behind Settings.
+              setShowSettings(false);
+              setFeedback({ kind: "bug", picture: activeId ? thumbs[activeId] : undefined });
+            }}
           />
         </>
       )}
