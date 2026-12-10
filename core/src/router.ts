@@ -56,7 +56,10 @@ export function buildModules(
     remoteModule(ctx, remote?.runtime ?? null, remote?.client ?? null, remote?.runtimeError),
     appUpdateModule(ctx),
     // Melon Cloud client (account, vault, sync): off unless the build is configured for it (cloud/config.ts).
-    cloudModule(ctx, { identity: () => remote?.client?.deviceIdentity as VaultIdentity | undefined }),
+    cloudModule(ctx, {
+      identity: () => remote?.client?.deviceIdentity as VaultIdentity | undefined,
+      deviceRemoved: async (edPub) => void (await remote?.client?.accountDeviceRemoved?.(edPub)),
+    }),
   ];
 }
 

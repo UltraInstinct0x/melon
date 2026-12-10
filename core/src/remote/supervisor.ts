@@ -875,8 +875,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     });
   }
 
-  /** Connect a remote Space now: start (or bootstrap) its environment; plain-SSH hosts are re-probed at once. */
-  async connectSpace(spaceId: string): Promise<SpaceConnection[]> {
+  /** Connect a remote Space now: start (or bootstrap) its environment; plain-SSH hosts are re-probed at once.
+   *  `auto`: the Space was only opened, so one that was disconnected here stays disconnected. */
+  async connectSpace(spaceId: string, auto = false): Promise<SpaceConnection[]> {
+    if (auto && this.manual.has(spaceId)) return this.spaceStatus();
     this.manual.delete(spaceId);
     const sp = await this.ctx.store.getSpace(spaceId as never);
     if (sp?.folder?.ssh) {
@@ -1911,7 +1913,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       },
       "remote.accountServers": () => this.accountServers(),
       "remote.spaceStatus": () => this.spaceStatus(),
-      "remote.connectSpace": ({ spaceId }) => this.connectSpace(spaceId),
+      "remote.connectSpace": ({ spaceId, auto }) => this.connectSpace(spaceId, !!auto),
       "remote.disconnectSpace": ({ spaceId }) => this.disconnectSpace(spaceId),
       "remote.addSsh": ({ host, install, service }) => this.addSsh(host, { install, service }),
       "remote.pair": ({ url, name }) => this.pairUrl(url, name),

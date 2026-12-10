@@ -12,6 +12,8 @@ export interface RemoteClientHandlers {
   setAccountAccess?(a: { epoch: number; keys: Record<string, string> } | null): void;
   /** This machine's own Melon Server, whose account access this device applies directly. */
   attachLocalServer?(s: { serverId: string; authority: import("./authority.js").DeviceAuthority; ensureReachable?: () => Promise<void> } | null): void;
+  /** A device was removed from the account: revoke its key on every server this device manages. */
+  accountDeviceRemoved?(edPub: string): Promise<unknown>;
   /** This device's identity (signs grants it issues). */
   readonly deviceIdentity?: { id: string; publicKey: string; sign(m: string | Buffer): string; encPrivateKey?: () => Buffer };
   dispose(): void | Promise<void>;

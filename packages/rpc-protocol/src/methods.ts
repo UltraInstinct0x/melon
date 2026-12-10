@@ -513,7 +513,8 @@ export interface RpcMethods {
   /** Connection state of every remote Space (also pushed as the `remote.status` event). */
   "remote.spaceStatus": { params: Record<string, never>; result: SpaceConnection[] };
   /** Bring a remote Space online now (switching to it): connect its environment, bootstrapping one on first use. */
-  "remote.connectSpace": { params: { spaceId: string }; result: SpaceConnection[] };
+  /** `auto`: the Space was only opened; one disconnected here stays so. */
+  "remote.connectSpace": { params: { spaceId: string; auto?: boolean }; result: SpaceConnection[] };
   /** Take a remote Space offline until connected again (its environment keeps running on the host). */
   "remote.disconnectSpace": { params: { spaceId: string }; result: SpaceConnection[] };
   "remote.disconnect": { params: { environmentId: string }; result: EnvironmentSummary };
