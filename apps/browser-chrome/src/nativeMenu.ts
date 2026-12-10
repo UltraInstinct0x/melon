@@ -43,12 +43,13 @@ export function nativeMenu(items: MenuItem[], clientX: number, clientY: number):
     // Engine-intercepted console line (tool origins only).
     // eslint-disable-next-line no-console
     console.log(MARKER + JSON.stringify({ id, x: Math.round(clientX), y: Math.round(clientY), items }));
-    // Off-engine safety net: if no pick arrives, resolve null so the UI doesn't hang.
+    // Off-engine safety net: if no pick arrives, resolve null so the UI doesn't hang. The shell answers a dismissed
+    // menu too, so this is long: a menu left open for a while must still do what is picked.
     setTimeout(() => {
       if (pending.has(id)) {
         pending.delete(id);
         resolve(null);
       }
-    }, 8000);
+    }, 600_000);
   });
 }
