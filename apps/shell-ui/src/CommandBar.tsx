@@ -141,7 +141,8 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
     for (const c of IS_PRIVATE ? [] : COMMANDS) {
       if (q && !c.title.toLowerCase().includes(q) && !c.kind.includes(q)) continue;
       // A command named by what was typed outranks searching for it.
-      strong ||= q.length >= 2 && (c.kind.startsWith(q) || c.title.toLowerCase().replace(/^new /, "").startsWith(q));
+      const title = c.title.toLowerCase();
+      strong ||= q.length >= 2 && (c.kind.startsWith(q) || title.replace(/^new /, "").startsWith(q) || (q.startsWith("new ") && title.startsWith(q)));
       commands.push({ key: c.kind, icon: c.icon, title: c.title, hint: "Run", run: () => props.openTool(c.kind, "tab") });
     }
     for (const page of PAGES) {
