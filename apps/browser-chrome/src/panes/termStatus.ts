@@ -99,11 +99,22 @@ export function parseGitHead(content: string): string | null {
   return /^[0-9a-f]{40,64}$/.test(head) ? head.slice(0, 7) : null;
 }
 
-const trimEnd = (p: string): string => (p.length > 1 ? p.replace(/\/+$/, "") : p);
+// A Windows host writes cwds with `\`.
+const trimEnd = (p: string): string => (p.length > 1 ? p.replace(/(?<!:)[\\/]+$/, "") : p);
 
 export function isInside(path: string, root: string): boolean {
   const r = trimEnd(root);
-  return path === r || path.startsWith(r === "/" ? r : r + "/");
+  return path === r || (path.startsWith(r) && (/[\\/]$/.test(r) || /^[\\/]/.test(path.slice(r.length))));
+}
+
+/** A shell as the footer and the tab name it: `powershell` for `C:\…\powershell.exe`. */
+export function shellLabel(shell: string): string {
+  return shell.startsWith("ssh ") ? shell : (shell.split(/[\\/]/).pop() || "").replace(/\.exe$/i, "");
+}
+
+/** Windows' console titles a shell with its own program path; that isn't a title anyone chose. */
+export function isConsolePathTitle(title: string): boolean {
+  return /^(Administrator: )?[A-Za-z]:\\.*\.exe *$/i.test(title);
 }
 
 /** The cwd for the footer: `project/sub/dir` inside the Space, the full path elsewhere. */
@@ -111,7 +122,7 @@ export function displayCwd(cwd: string, root: string | null): string {
   const c = trimEnd(cwd);
   if (!root || root === "~" || !isInside(c, root)) return c;
   const r = trimEnd(root);
-  const base = r.split("/").pop() || r;
+  const base = r.split(/[\\/]/).pop() || r;
   return base + c.slice(r.length);
 }
 

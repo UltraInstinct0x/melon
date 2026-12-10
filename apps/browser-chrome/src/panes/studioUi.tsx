@@ -7,6 +7,7 @@
  * The look starts from a PRESET (studioPresets): one grid, every preset visible, the first one "None" (the raw
  * capture). A preset owns the background; padding/corners/shadow/text stay tweakable on top of it.
  */
+import { keys } from "./keyHints.js";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, Segmented, Slider } from "@melon/ui";
 import { Ico } from "./filesIcons.js";
@@ -256,7 +257,7 @@ export function StudioBar<T extends string>(props: {
       <div className="sx-bar__sep" />
       <button
         className="sx-iconbtn"
-        title="Undo (⌘Z)"
+        title={keys("Undo (⌘Z)")}
         aria-label="Undo"
         disabled={props.disabled || !props.canUndo}
         onClick={props.onUndo}
@@ -265,7 +266,7 @@ export function StudioBar<T extends string>(props: {
       </button>
       <button
         className="sx-iconbtn"
-        title="Redo (⇧⌘Z)"
+        title={keys("Redo (⇧⌘Z)")}
         aria-label="Redo"
         disabled={props.disabled || !props.canRedo}
         onClick={props.onRedo}

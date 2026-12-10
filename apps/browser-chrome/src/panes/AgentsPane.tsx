@@ -15,6 +15,7 @@ import type { IDockviewPanelProps } from "dockview";
 import { useClient, useConnected, useCoreEvent } from "@melon/client";
 import type { AgentDefaults, AgentEvent, AgentRun, AgentRunId, AgentState, ModelInfo, NativeSessionInfo, GitFileDiff, GitFileStatus, PlatformInfo, SpaceId } from "@melon/types";
 import { paneParams } from "./util.js";
+import { keys } from "./keyHints.js";
 import { toolURL } from "../toolUrl.js";
 import { EffortSlider, isEffort, type Effort } from "../components/EffortSlider.js";
 import { fileIconName, LineIcon } from "./gitIcons.js";
@@ -2080,8 +2081,8 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
             ? `Ask ${activePlatform?.label ?? "the agent"} to build, fix or explain something`
             : busy
                 ? followUp === "queue"
-                  ? "Queue a follow-up (⌘↩ to steer this turn instead)"
-                  : "Steer this turn (⌘↩ to queue instead)"
+                  ? keys("Queue a follow-up (⌘↩ to steer this turn instead)")
+                  : keys("Steer this turn (⌘↩ to queue instead)")
                 : "Reply"
         }
       />
@@ -2266,7 +2267,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         {busy && !editingQueued && (composer.trim() || attachments.length) ? (
           <button
             className="ag-send ag-send--queue"
-            title={followUp === "queue" ? "Queue for after this turn (Return) · Steer now (⌘Return)" : "Steer this turn (Return) · Queue instead (⌘Return)"}
+            title={keys(followUp === "queue" ? "Queue for after this turn (Return) · Steer now (⌘Return)" : "Steer this turn (Return) · Queue instead (⌘Return)")}
             aria-label={followUp === "queue" ? "Queue message" : "Steer with message"}
             onClick={(e) => send(e.metaKey || e.ctrlKey ? "alternate" : "primary")}
           >
@@ -2485,7 +2486,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                       }}
                     >
                       <span className="ag-pop__title">{m === "queue" ? "Queues the message" : "Steers the turn"}</span>
-                      <span className="ag-pop__desc">⌘Return {m === "queue" ? "steers" : "queues"}</span>
+                      <span className="ag-pop__desc">{keys("⌘Return")} {m === "queue" ? "steers" : "queues"}</span>
                       {followUp === m && <LineIcon name="check" size={13} />}
                     </button>
                   ))}

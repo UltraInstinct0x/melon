@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import type { IDockviewPanelProps } from "dockview";
 import { Icon, Segmented, Slider } from "@melon/ui";
 import { paneParams } from "./util.js";
+import { keys } from "./keyHints.js";
 import { downloadBlob, fileStamp } from "./save.js";
 import {
   computeGeo,
@@ -838,7 +839,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
           className="mln-btn mln-btn--primary sx-act"
           onClick={save}
           disabled={exporting || !ready}
-          title={instant ? "Save the recording as is (⌘S)" : "Export the trimmed video (⌘S)"}
+          title={keys(instant ? "Save the recording as is (⌘S)" : "Export the trimmed video (⌘S)")}
         >
           <Icon name="download" size={15} /> {instant ? "Save" : "Export"}
         </button>

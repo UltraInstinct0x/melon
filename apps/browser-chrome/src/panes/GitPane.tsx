@@ -13,6 +13,7 @@ import { useApp } from "../store.js";
 import { isSinglePane, keepInUrl, toolURL, urlParam } from "../toolUrl.js";
 import { nativeMenu, type MenuItem } from "../nativeMenu.js";
 import { paneParams } from "./util.js";
+import { keys } from "./keyHints.js";
 import { fileIconName, LineIcon } from "./gitIcons.js";
 import { BranchPicker, MorePanel } from "./gitPickers.js";
 import { CommitDiffPanel, EmptyState, FileDiffPanel, PathLabel, type DiffData, type DiffView } from "./gitDiffView.js";
@@ -832,7 +833,7 @@ export function GitPane(props: IDockviewPanelProps): ReactNode {
                 )}
                 {canCommit && (
                   <span className="git-commitbox__keys">
-                    <span className="mln-kbd">⌘</span>
+                    <span className="mln-kbd">{keys("⌘")}</span>
                     <span className="mln-kbd">Return</span>
                   </span>
                 )}

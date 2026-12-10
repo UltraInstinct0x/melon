@@ -47,6 +47,8 @@ import {
   spaceRelative,
   statusLabel,
   statusMatches,
+  isConsolePathTitle,
+  shellLabel,
   type PtyStatusLike,
   type TermPhase,
 } from "./termStatus.js";
@@ -345,7 +347,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       }
     });
     term.onTitleChange((t) => {
-      if (t) document.title = t;
+      if (t) document.title = isConsolePathTitle(t) ? "Terminal" : t;
     }); // OSC 0/2 → tab title
 
     const offResized = client.on("pty.resized", (p) => {
@@ -637,7 +639,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
   const root = session?.cwd ?? space?.folder?.path ?? null;
   const shownCwd = cwd ?? root;
   const shell = session?.shell ?? (hostName ? `ssh ${hostName}` : "");
-  const shellName = shell.startsWith("ssh ") ? shell : shell.split("/").pop() || "";
+  const shellName = shellLabel(shell);
   const state = footerState(phase, connStatus);
   const badge = statusLabel(connStatus);
   // The branch is read at the Space root, so it only applies while the shell is inside that root.

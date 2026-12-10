@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   closedPhase,
   displayCwd,
+  isConsolePathTitle,
+  shellLabel,
   exitSummary,
   findCountLabel,
   findFileLinks,
@@ -104,6 +106,13 @@ describe("paths", () => {
     expect(displayCwd("/w/proj", "/w/proj")).toBe("proj");
     expect(displayCwd("/w/project2", "/w/proj")).toBe("/w/project2");
     expect(displayCwd("/w/x", null)).toBe("/w/x");
+    expect(displayCwd("C:\\w\\proj", "C:\\w\\proj")).toBe("proj");
+    expect(displayCwd("C:\\w\\proj\\src\\", "C:\\w\\proj")).toBe("proj\\src");
+    expect(displayCwd("C:\\w\\project2", "C:\\w\\proj")).toBe("C:\\w\\project2");
+    expect(shellLabel("C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")).toBe("powershell");
+    expect(shellLabel("/bin/bash")).toBe("bash");
+    expect(isConsolePathTitle("Administrator: C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")).toBe(true);
+    expect(isConsolePathTitle("vim notes.txt")).toBe(false);
   });
   it("gives Space-relative directories", () => {
     expect(spaceRelative("/w/proj/src", "/w/proj")).toBe("src");
