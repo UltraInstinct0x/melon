@@ -6,6 +6,7 @@
 
 #include "base/no_destructor.h"
 #include "base/values.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/history/history_service_factory.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/history/core/browser/history_service.h"
@@ -14,6 +15,7 @@
 #include "chrome/common/pref_names.h"
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
+#include "components/performance_manager/public/user_tuning/prefs.h"
 #include "components/prefs/pref_service.h"
 #include "extensions/browser/extension_util.h"
 #include "extensions/common/features/feature_developer_mode_only.h"
@@ -58,6 +60,14 @@ void ApplyProfileDefaults(Profile* profile) {
     static base::NoDestructor<std::vector<std::unique_ptr<ToolHistoryFilter>>>
         filters;
     filters->push_back(std::make_unique<ToolHistoryFilter>(history));
+  }
+  // Memory Saver on until the person says otherwise, as on the Mac: a tab hidden for hours is unloaded. Written as a
+  // value, not a default, since Chrome has already read the setting by the time a profile opens.
+  using performance_manager::user_tuning::prefs::kMemorySaverModeState;
+  using performance_manager::user_tuning::prefs::MemorySaverModeState;
+  if (PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+      local && !local->GetUserPrefValue(kMemorySaverModeState)) {
+    local->SetInteger(kMemorySaverModeState, static_cast<int>(MemorySaverModeState::kEnabled));
   }
   if (!prefs->GetUserPrefValue(prefs::kPromptForDownload)) {
     prefs->SetBoolean(prefs::kPromptForDownload, false);

@@ -214,7 +214,9 @@ std::optional<int> DesktopMainDelegate::BasicStartupComplete() {
     const std::string features =
         line->GetSwitchValueASCII(switches::kEnableFeatures);
     line->RemoveSwitch(switches::kEnableFeatures);
-    std::string enabled = "OverlayScrollbar:mode/overlay";
+    // Tab lifecycle as on the Mac (melon_engine.mm kTabLifecycleFeatures): hidden tabs beyond the most recent are
+    // frozen, and a discarded tab keeps its WebContents, which the shell's pages hold.
+    std::string enabled = "OverlayScrollbar:mode/overlay,InfiniteTabsFreezing,WebContentsDiscard";
 #if BUILDFLAG(IS_WIN)
     enabled += ",RemoveRedirectionBitmap";
 #endif
