@@ -2056,7 +2056,7 @@ void ShellView::HandleCommand(const base::DictValue& command) {
                          d->FindBool("notInTerminal").value_or(false)});
       }
     }
-  } else if (type == "history.recent" || type == "history.clear") {
+  } else if (type == "history.recent" || type == "history.clear" || type == "history.delete") {
     HostBrowser* host = HostFor(String(command, "profile"));
     Profile* profile = host && host->browser() ? host->browser()->GetProfile() : nullptr;
     history::HistoryService* history =
@@ -2069,13 +2069,18 @@ void ShellView::HandleCommand(const base::DictValue& command) {
                                     /*user_initiated=*/true, base::DoNothing(), &history_tracker_);
       return;
     }
+    if (type == "history.delete") {
+      history->DeleteURLs({GURL(String(command, "url"))});
+      return;
+    }
+    const int max = std::clamp(command.FindInt("max").value_or(15), 1, 2000);
     history::QueryOptions options;
-    options.max_count = std::clamp(command.FindInt("max").value_or(15), 1, 50);
+    options.max_count = max;
     options.duplicate_policy = history::QueryOptions::REMOVE_ALL_DUPLICATES;
     history->QueryHistory(
         std::u16string(), options,
         base::BindOnce(
-            [](base::WeakPtr<ShellView> self, std::string profile, history::QueryResults results) {
+            [](base::WeakPtr<ShellView> self, std::string profile, int max, history::QueryResults results) {
               if (!self) {
                 return;
               }
@@ -2083,12 +2088,15 @@ void ShellView::HandleCommand(const base::DictValue& command) {
               for (const history::URLResult& result : results) {
                 items.Append(base::DictValue()
                                  .Set("url", result.url().spec())
-                                 .Set("title", base::UTF16ToUTF8(result.title())));
+                                 .Set("title", base::UTF16ToUTF8(result.title()))
+                                 .Set("time", result.visit_time().InMillisecondsFSinceUnixEpoch()));
               }
-              self->SendEvent(
-                  EventOf("history.recent").Set("profile", profile).Set("items", std::move(items)));
+              self->SendEvent(EventOf("history.recent")
+                                  .Set("profile", profile)
+                                  .Set("max", max)
+                                  .Set("items", std::move(items)));
             },
-            weak_factory_.GetWeakPtr(), String(command, "profile")),
+            weak_factory_.GetWeakPtr(), String(command, "profile"), max),
         &history_tracker_);
   } else if (base::StartsWith(type, "sync.")) {
     // The account sync's reads and writes of a Space's profile (Core cloud/extras.ts, shell UI SyncExtras.ts). Never in a

@@ -2,7 +2,7 @@ import type { Command, PageState } from "@melon/bridge";
 import { cleanLink, leaves, moveTabAction, onScreen, sidebarOrder, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
 import type { SettingsPane } from "../SettingsPanel.js";
 import type { Space } from "../spaces.js";
-import { isStartURL, isToolURL, toolFor } from "../tools.js";
+import { isShellURL, isToolURL, toolFor } from "../tools.js";
 import { track } from "../telemetry.js";
 
 /**
@@ -53,7 +53,7 @@ export const activeOf = (ctx: Pick<CommandContext, "tabs">) => {
 };
 
 /** A page with an address of its own: not a tool, not the start page (macOS `isWebPage`). */
-export const isWebPage = (tab?: Tab) => !!tab && !!tab.url && !isToolURL(tab.url) && !isStartURL(tab.url);
+export const isWebPage = (tab?: Tab) => !!tab && !!tab.url && !isToolURL(tab.url) && !isShellURL(tab.url);
 /** A web site, not one of Chrome's or Melon's own pages (macOS `isRealSite`). */
 export const isRealSite = (tab?: Tab) =>
   isWebPage(tab) && !/^(chrome|view-source|chrome-extension|about|data):/.test(tab!.url);
@@ -312,7 +312,7 @@ export function runCommand(id: string, ctx: CommandContext): boolean {
       else ctx.newTab();
       return true;
     case "history":
-      ctx.openTab("chrome://history", "tab");
+      ctx.openTab("melon://history", "tab");
       return true;
     case "archive":
       ctx.showArchive();
@@ -321,7 +321,7 @@ export function runCommand(id: string, ctx: CommandContext): boolean {
       ctx.openTab("chrome://flags", "tab");
       return true;
     case "devTools":
-      if (!activeId || !tab || isToolURL(tab.url) || isStartURL(tab.url)) return false;
+      if (!activeId || !tab || isToolURL(tab.url) || isShellURL(tab.url)) return false;
       ctx.command({ type: "page.devtools", page: activeId });
       return true;
     case "viewSource":

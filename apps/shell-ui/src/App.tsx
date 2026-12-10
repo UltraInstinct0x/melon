@@ -48,7 +48,9 @@ import { needsOnboarding, Onboarding } from "./Onboarding.js";
 import { track } from "./telemetry.js";
 import { FindBar } from "./FindBar.js";
 import { ToolbarContext, useHistoryMenu } from "./Toolbar.js";
-import { internalPage, isStartURL, isToolURL, toolFor, toolURL } from "./tools.js";
+import { internalPage, isShellURL, isStartURL, isToolURL, shellTitle, toolFor, toolURL } from "./tools.js";
+import { HistoryPage } from "./HistoryPage.js";
+import { applyBookmarks, type BookmarkImport } from "./bookmarkImport.js";
 import { runOf, useAgentFeed } from "./agentBadges.js";
 import { FilePicker } from "./FilePicker.js";
 import {
@@ -162,7 +164,7 @@ export function App({ host }: { host: Host }) {
   useEffect(() => {
     for (const t of tabs.tabs) {
       if (!pages[t.id]) continue;
-      const keeps = !!(t.pinned || t.favorite || t.folder) && !t.asleep && !!t.url && !isStartURL(t.url) && !isToolURL(t.url);
+      const keeps = !!(t.pinned || t.favorite || t.folder) && !t.asleep && !!t.url && !isShellURL(t.url) && !isToolURL(t.url);
       if (homeSent.current.get(t.id) === keeps || (!keeps && !homeSent.current.has(t.id))) continue;
       homeSent.current.set(t.id, keeps);
       command({ type: "page.home", page: t.id, keeps });
@@ -247,6 +249,8 @@ export function App({ host }: { host: Host }) {
 
   const appUpdate = useUpdate(host);
   const space = spaces.find((s) => s.id === tabs.space);
+  /** The profile whose history the start page's tiles come from. */
+  const startProfile = space?.profileId ?? space?.id ?? "";
   // The edited Space wears the icon being chosen, in the sidebar's title and switcher; Cancel puts the saved one back.
   const shownSpaces = bar?.target === "space" && bar.id && preview?.icon ? spaces.map((s) => (s.id === bar.id ? { ...s, icon: preview.icon! } : s)) : spaces;
   // The Space's own background (as macOS's SpaceBackground), else the one chosen before Spaces had their own.
@@ -351,7 +355,7 @@ export function App({ host }: { host: Host }) {
     // every visited tab has one.
     return () => {
       clearTimeout(t);
-      if (!taken && !isStartURL(tabs.tabs.find((x) => x.id === activeId)?.url ?? "")) take();
+      if (!taken && !isShellURL(tabs.tabs.find((x) => x.id === activeId)?.url ?? "")) take();
     };
   }, [host, activeId, page?.loading, page?.url, switcher === null]);
   const shown = onScreen(tabs);
@@ -423,7 +427,7 @@ const PAGE_RADIUS = settings.pageCorners;
     })),
   );
   // A start tab that goes somewhere gets its page now, which is placed by this frame list again.
-  const pagesShown = layout.panes.filter((p) => !isStartURL(tabs.tabs.find((t) => t.id === p.tab)?.url ?? "")).map((p) => p.tab).join();
+  const pagesShown = layout.panes.filter((p) => !isShellURL(tabs.tabs.find((t) => t.id === p.tab)?.url ?? "")).map((p) => p.tab).join();
   useEffect(() => command({ type: "layout.set", frames: JSON.parse(frames) }), [command, frames, pagesShown]);
   // Pane headers in the title strip must take clicks there: report the window's no-drag areas again.
   useEffect(() => {
@@ -629,19 +633,19 @@ const PAGE_RADIUS = settings.pageCorners;
   const openTab = (url: string, how: "here" | "tab" | "background" | "split") => {
     const id = crypto.randomUUID();
     dispatch({ type: "open", id, url, background: how === "background" });
-    if (isStartURL(url)) dispatch({ type: "update", id, title: "New Tab" });
+    if (isShellURL(url)) dispatch({ type: "update", id, title: shellTitle(url) });
     if (how === "split" && activeId) dispatch({ type: "split", id, target: activeId, edge: "right" });
   };
 
   openTabRef.current = (url) => openTab(url, "tab");
 
-  /** A start tab has no page yet: going somewhere from it makes one, in the same tab. */
+  /** A start or history tab has no page yet: going somewhere from it makes one, in the same tab. */
   const navigate = (id: string, url: string) => {
     const tab = tabs.tabs.find((t) => t.id === id);
-    if (tab && isStartURL(tab.url)) {
-      if (!isStartURL(url)) dispatch({ type: "update", id, url, title: "" });
-    } else if (isStartURL(url)) {
-      // A page's own tab can't go back to the shell's start page (its page would close the tab): a new one opens.
+    if (tab && isShellURL(tab.url)) {
+      if (url !== tab.url) dispatch({ type: "update", id, url, title: isShellURL(url) ? shellTitle(url) : "" });
+    } else if (isShellURL(url)) {
+      // A page's own tab can't go back to one of the shell's pages (its page would close the tab): a new one opens.
       openTab(url, "tab");
     } else {
       command({ type: "page.navigate", page: id, url });
@@ -729,8 +733,14 @@ const PAGE_RADIUS = settings.pageCorners;
     reportProblem: (kind) => setFeedback({ kind, picture: activeId ? thumbs[activeId] : undefined }),
   };
   // Settings ▸ Import and the guide bring Arc's Spaces over through here: the tabs are this window's (arcImport.ts).
-  const arcLive = useRef({ spaces, dispatch, reload });
-  arcLive.current = { spaces, dispatch, reload };
+  const arcLive = useRef({ spaces, tabs, dispatch, reload });
+  arcLive.current = { spaces, tabs, dispatch, reload };
+  // Another browser's bookmarks come the same way, one profile after another (bookmarkImport.ts).
+  useEffect(() => {
+    const on = (e: Event) => void applyBookmarks((e as CustomEvent<BookmarkImport>).detail, arcLive.current.tabs, arcLive.current.dispatch);
+    window.addEventListener("melon:import-bookmarks", on);
+    return () => window.removeEventListener("melon:import-bookmarks", on);
+  }, []);
   useEffect(() => {
     const on = (e: Event) => {
       const { arc, done } = (e as CustomEvent<{ arc: ArcSidebar; done(ok: boolean): void }>).detail;
@@ -836,7 +846,7 @@ const PAGE_RADIUS = settings.pageCorners;
           "--page-radius": `${settings.pageCorners}px`,
           "--hole": !welcome && area.width ? holeOf(
                   (JSON.parse(frames) as { page: string; x: number; y: number; width: number; height: number }[]).filter(
-                    (f) => !isStartURL(tabs.tabs.find((t) => t.id === f.page)?.url ?? ""),
+                    (f) => !isShellURL(tabs.tabs.find((t) => t.id === f.page)?.url ?? ""),
                   ),
                   PAGE_RADIUS,
                 ) : "none",
@@ -969,7 +979,20 @@ const PAGE_RADIUS = settings.pageCorners;
       <main ref={content}>
         {!shown && <StartPage empty search={searchURL(settings)} tabs={tabs.tabs} archive={tabs.archive} open={(url) => openTab(url, "tab")} />}
         {(JSON.parse(frames) as { page: string; x: number; y: number; width: number; height: number }[]).map((f) =>
-          isStartURL(tabs.tabs.find((t) => t.id === f.page)?.url ?? "") ? (
+          internalPage(tabs.tabs.find((t) => t.id === f.page)?.url ?? "") === "history" ? (
+            <HistoryPage
+              key={f.page}
+              frame={{ left: f.x - area.x, top: f.y - area.y, width: f.width, height: f.height }}
+              host={host}
+              profile={startProfile}
+              tabs={tabs.tabs}
+              archive={tabs.archive}
+              open={(url) => {
+                dispatch({ type: "select", id: f.page });
+                navigate(f.page, url);
+              }}
+            />
+          ) : isStartURL(tabs.tabs.find((t) => t.id === f.page)?.url ?? "") ? (
             <StartPage
               key={f.page}
               frame={{ left: f.x - area.x, top: f.y - area.y, width: f.width, height: f.height }}
@@ -987,7 +1010,7 @@ const PAGE_RADIUS = settings.pageCorners;
       {/* The page card's soft shadow and hairline, and in a split the focused pane's accent ring (TabHostView). */}
       {!dragTab &&
         (JSON.parse(frames) as { page: string; x: number; y: number; width: number; height: number }[]).map((f) =>
-          isStartURL(tabs.tabs.find((t) => t.id === f.page)?.url ?? "") && !(split && f.page === activeId) ? null : (
+          isShellURL(tabs.tabs.find((t) => t.id === f.page)?.url ?? "") && !(split && f.page === activeId) ? null : (
             <div
               key={f.page}
               className={split && f.page === activeId ? "page-card focused" : "page-card"}
@@ -1476,6 +1499,8 @@ const PAGE_RADIUS = settings.pageCorners;
                     </span>
                   ) : tool ? (
                     <Icon name={tool.icon} size={28} />
+                  ) : isShellURL(t.url) && !isStartURL(t.url) ? (
+                    <Icon name="clock.arrow.circlepath" size={28} />
                   ) : (
                     <Favicon src={t.icon} size={28} />
                   )}
@@ -1681,12 +1706,13 @@ const PAGE_RADIUS = settings.pageCorners;
                 const internal = internalPage(url);
                 if (internal === "settings") return setShowSettings(true);
                 if (internal === "start" && how === "here" && bar.target === "current" && active && isStartURL(active.url)) return;
-                if (internal && internal !== "start") url = internal;
+                if (internal === "history") url = "melon://history";
+                else if (internal && internal !== "start") url = internal;
                 // A tool's address opens that tool's tab (macOS openToolURL); any other melon:// address goes nowhere.
                 else if (!internal && isToolURL(url)) return void (toolFor(url) && openTab(url, how === "here" ? "tab" : how));
                 // A Favorite or pinned tab keeps its place, as in Arc: another page opens in a new tab (TabModel.openFromAddressBar).
                 const samePage = (a: string, b: string) => a.replace(/#.*$|\/$/g, "") === b.replace(/#.*$|\/$/g, "");
-                const keepsHome = !!active && (active.pinned || active.favorite || !!active.folder) && !!active.url && !isStartURL(active.url) && !isToolURL(active.url);
+                const keepsHome = !!active && (active.pinned || active.favorite || !!active.folder) && !!active.url && !isShellURL(active.url) && !isToolURL(active.url);
                 if (how === "here" && bar.target === "current" && activeId && keepsHome && !samePage(active!.url, url)) {
                   openTab(url, "tab");
                 } else if (how === "here" && bar.target === "current" && activeId) {

@@ -7,14 +7,12 @@
 
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
-#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "chrome/browser/importer/importer_progress_observer.h"
 
 class ExternalProcessImporterHost;
-class ProfileWriter;
 class ImporterList;
 class Profile;
 
@@ -31,8 +29,9 @@ class BrowserImport : public importer::ImporterProgressObserver {
   // Imports `items` ("history", "favorites", "passwords", "search", "autofill") from source `index` into `profile`.
   void Run(Profile* profile, int index, const base::ListValue& items);
 
-  // Writes what the Core read from another Chromium browser (Chrome, Edge, Brave...: {"name", "bookmarks", "history",
-  // "passwords"}) into `profile` with Chrome's own writer, then sends "import.done" ({"ok", "counts"}).
+  // Writes what the Core read from another Chromium browser (Chrome, Edge, Brave...: {"history", "passwords"}) into
+  // `profile` with Chrome's own writer, then sends "import.done" ({"ok", "counts"}). Bookmarks never come here: the
+  // shell UI makes them a pinned folder (importing from the others sends it "import.bookmarks").
   void Write(Profile* profile, const base::DictValue& data);
 
   // importer::ImporterProgressObserver:
@@ -43,7 +42,6 @@ class BrowserImport : public importer::ImporterProgressObserver {
 
  private:
   void Listed();
-  void WriteWhenReady(scoped_refptr<ProfileWriter> writer, base::DictValue data, int tries);
   void Touch();
   void Stalled();
 

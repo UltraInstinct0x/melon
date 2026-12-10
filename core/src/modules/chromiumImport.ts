@@ -9,6 +9,9 @@
  *    Secret Service ("<browser> Safe Storage", `secret-tool`) or the fixed "peanuts" key when the browser had no keyring. On
  *    Windows the key is DPAPI-wrapped in `Local State` (AES-256-GCM, "v10"); Chrome and Edge 127+ wrap it a second time for the
  *    browser's own service ("v20", app-bound), which nothing outside the browser can undo, so those logins are counted, not read.
+ *  - Cookies: `Network/Cookies`, encrypted as the passwords are (the Mac imports these too).
+ *
+ * Firefox's cookies are read here as well (`cookies.sqlite`, not encrypted): Chrome's importer has no reader for them.
  */
 import { createDecipheriv, pbkdf2Sync } from "node:crypto";
 import { spawnSync } from "node:child_process";
@@ -45,6 +48,18 @@ export interface ImportedBookmark {
   /** Unix ms. */
   added: number;
 }
+export interface ImportedCookie {
+  /** With a leading dot for a cookie its whole domain gets. */
+  host: string;
+  path: string;
+  name: string;
+  value: string;
+  secure: boolean;
+  httpOnly: boolean;
+  /** Unix ms; 0 for one that ends with the session. */
+  expires: number;
+  sameSite: "unspecified" | "none" | "lax" | "strict";
+}
 export interface ImportedHistory {
   url: string;
   title: string;
@@ -68,6 +83,8 @@ export interface ChromiumRead {
   passwords?: ImportedLogin[];
   /** Logins that could not be read, and why ("app-bound" on Windows, "no key"). */
   passwordsSkipped?: { count: number; reason: string };
+  cookies?: ImportedCookie[];
+  cookiesSkipped?: { count: number; reason: string };
 }
 
 type Env = { home: string; platform: NodeJS.Platform; appData?: string; localAppData?: string };
@@ -162,7 +179,7 @@ export function parseBookmarks(text: string): ImportedBookmark[] {
   };
   for (const [name, root] of Object.entries(roots)) {
     const node = obj(root);
-    if (node) walk(node, name === "bookmark_bar" ? [] : name === "other" ? [] : name === "synced" ? ["Mobile bookmarks"] : [], name === "bookmark_bar");
+    if (node) walk(node, name === "other" ? ["Other bookmarks"] : name === "synced" ? ["Mobile bookmarks"] : [], name === "bookmark_bar");
   }
   return out;
 }
@@ -196,12 +213,15 @@ export function linuxKey(password: string): Buffer {
   return pbkdf2Sync(password, "saltysalt", 1, 16, "sha1");
 }
 export function decryptLinux(blob: Buffer, keys: { v10: Buffer; v11?: Buffer | null }): string | null {
+  return linuxBytes(blob, keys)?.toString("utf8") ?? null;
+}
+function linuxBytes(blob: Buffer, keys: { v10: Buffer; v11?: Buffer | null }): Buffer | null {
   const tag = blob.subarray(0, 3).toString("latin1");
   const key = tag === "v10" ? keys.v10 : tag === "v11" ? keys.v11 : null;
   if (!key || blob.length < 3 + 16) return null;
   try {
     const d = createDecipheriv("aes-128-cbc", key, Buffer.alloc(16, 0x20));
-    return Buffer.concat([d.update(blob.subarray(3)), d.final()]).toString("utf8");
+    return Buffer.concat([d.update(blob.subarray(3)), d.final()]);
   } catch {
     return null;
   }
@@ -209,11 +229,14 @@ export function decryptLinux(blob: Buffer, keys: { v10: Buffer; v11?: Buffer | n
 
 /** AES-256-GCM, the Windows "v10": 12-byte nonce, ciphertext, 16-byte tag. */
 export function decryptWindows(blob: Buffer, key: Buffer): string | null {
+  return windowsBytes(blob, key)?.toString("utf8") ?? null;
+}
+function windowsBytes(blob: Buffer, key: Buffer): Buffer | null {
   if (blob.subarray(0, 3).toString("latin1") !== "v10" || blob.length < 3 + 12 + 16) return null;
   try {
     const d = createDecipheriv("aes-256-gcm", key, blob.subarray(3, 15));
     d.setAuthTag(blob.subarray(blob.length - 16));
-    return Buffer.concat([d.update(blob.subarray(15, blob.length - 16)), d.final()]).toString("utf8");
+    return Buffer.concat([d.update(blob.subarray(15, blob.length - 16)), d.final()]);
   } catch {
     return null;
   }
@@ -279,6 +302,87 @@ export function readPasswords(b: ChromiumBrowser, profileDir: string, work: stri
   return { logins, skipped: skipped ? { count: skipped, reason } : undefined };
 }
 
+const SAME_SITE: Record<number, ImportedCookie["sameSite"]> = { 0: "none", 1: "lax", 2: "strict" };
+
+export function readCookies(b: ChromiumBrowser, profileDir: string, work: string, platform: NodeJS.Platform = process.platform): { cookies: ImportedCookie[]; skipped?: { count: number; reason: string } } {
+  const copy = readableCopy(existsSync(join(profileDir, "Network", "Cookies")) ? join(profileDir, "Network", "Cookies") : join(profileDir, "Cookies"), work);
+  if (!copy) return { cookies: [] };
+  const win = platform === "win32";
+  const keys = win ? null : { v10: linuxKey("peanuts"), v11: (() => { const p = secretPassword(b.secretApp); return p ? linuxKey(p) : null; })() };
+  const winKey = win ? windowsKey(b.dir) : null;
+  const db = openSqlite(copy);
+  const cookies: ImportedCookie[] = [];
+  let skipped = 0;
+  let reason = "";
+  try {
+    // From version 24 the encrypted value starts with the SHA-256 of the cookie's host.
+    const hashed = Number((db.prepare("SELECT value FROM meta WHERE key = 'version'").all() as J[])[0]?.value ?? 0) >= 24;
+    const rows = db.prepare("SELECT host_key, path, name, value, encrypted_value, expires_utc / 1000 AS expires_ms, has_expires, is_secure, is_httponly, samesite FROM cookies").all() as J[];
+    for (const r of rows) {
+      const expires = r.has_expires ? Number(r.expires_ms) - WEBKIT_EPOCH_MS : 0;
+      if (expires && expires < Date.now()) continue;
+      let value = String(r.value ?? "");
+      const blob = Buffer.from((r.encrypted_value as Uint8Array | undefined) ?? []);
+      if (blob.length) {
+        const tag = blob.subarray(0, 3).toString("latin1");
+        const plain = win ? (tag !== "v20" && winKey ? windowsBytes(blob, winKey) : null) : linuxBytes(blob, keys!);
+        if (!plain) {
+          skipped++;
+          reason = tag === "v20" ? "app-bound" : win ? (winKey ? "unreadable" : "no key") : tag === "v11" && !keys!.v11 ? "no keyring" : "unreadable";
+          continue;
+        }
+        value = plain.subarray(hashed ? 32 : 0).toString("utf8");
+      }
+      cookies.push({ host: String(r.host_key ?? ""), path: String(r.path ?? "/"), name: String(r.name ?? ""), value, secure: !!r.is_secure, httpOnly: !!r.is_httponly, expires, sameSite: SAME_SITE[Number(r.samesite)] ?? "unspecified" });
+    }
+  } finally {
+    db.close();
+  }
+  return { cookies, skipped: skipped ? { count: skipped, reason } : undefined };
+}
+
+/** Firefox's folders: the distribution's package, the snap and the Flatpak on Linux; %APPDATA% on Windows. */
+function firefoxDirs(env: Env): string[] {
+  if (env.platform === "win32") return env.appData ? [join(env.appData, "Mozilla", "Firefox")] : [];
+  return [join(env.home, ".mozilla", "firefox"), join(env.home, "snap", "firefox", "common", ".mozilla", "firefox"), join(env.home, ".var", "app", "org.mozilla.firefox", ".mozilla", "firefox")];
+}
+
+/** The folder of the Firefox profile called `name` (profiles.ini), else of the default one. */
+export function firefoxProfileDir(name: string, env: Env = { home: homedir(), platform: process.platform, appData: process.env.APPDATA }): string | null {
+  const found: { dir: string; name: string; isDefault: boolean }[] = [];
+  for (const root of firefoxDirs(env)) {
+    const ini = join(root, "profiles.ini");
+    if (!existsSync(ini)) continue;
+    for (const section of readFileSync(ini, "utf8").split(/^(?=\[)/m)) {
+      if (!section.startsWith("[Profile")) continue;
+      const at = (key: string) => new RegExp(`^${key}=(.*?)\\r?$`, "m").exec(section)?.[1] ?? "";
+      const path = at("Path");
+      if (path) found.push({ dir: at("IsRelative") === "0" ? path : join(root, path), name: at("Name"), isDefault: at("Default") === "1" });
+    }
+  }
+  const held = found.filter((p) => existsSync(join(p.dir, "cookies.sqlite")));
+  return (held.find((p) => p.name === name) ?? held.find((p) => p.isDefault) ?? held[0])?.dir ?? null;
+}
+
+export function readFirefoxCookies(profileDir: string, work: string): ImportedCookie[] {
+  const copy = readableCopy(join(profileDir, "cookies.sqlite"), work);
+  if (!copy) return [];
+  const db = openSqlite(copy);
+  try {
+    // Cookies of a container tab (`originAttributes`) belong to that container's sign-in, not to the profile.
+    const rows = db.prepare("SELECT host, path, name, value, expiry, isSecure, isHttpOnly, sameSite FROM moz_cookies WHERE originAttributes = ''").all() as J[];
+    return rows.flatMap((r) => {
+      // Seconds before Firefox 142, milliseconds since.
+      const expiry = Number(r.expiry);
+      const expires = expiry > 1e12 ? expiry : expiry * 1000;
+      if (expires < Date.now()) return [];
+      return [{ host: String(r.host ?? ""), path: String(r.path ?? "/"), name: String(r.name ?? ""), value: String(r.value ?? ""), secure: !!r.isSecure, httpOnly: !!r.isHttpOnly, expires, sameSite: SAME_SITE[Number(r.sameSite)] ?? "unspecified" }];
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export function readChromium(b: ChromiumBrowser, profile: string, kinds: string[]): ChromiumRead {
   const dir = profile === "." ? b.dir : join(b.dir, profile);
   const work = mkdtempSync(join(tmpdir(), "melon-import-"));
@@ -290,6 +394,11 @@ export function readChromium(b: ChromiumBrowser, profile: string, kinds: string[
       const p = readPasswords(b, dir, work);
       out.passwords = p.logins;
       out.passwordsSkipped = p.skipped;
+    }
+    if (kinds.includes("cookies")) {
+      const c = readCookies(b, dir, work);
+      out.cookies = c.cookies;
+      out.cookiesSkipped = c.skipped;
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
@@ -304,11 +413,22 @@ export const chromiumImportModule: ModuleFactory = (_ctx: CoreContext): CoreModu
     "spaces.importChromiumList": async () => ({
       browsers: findBrowsers().map((b) => ({ id: b.id, name: b.name, profiles: b.profiles })),
     }),
-    /** Bookmarks, history and passwords of one profile (`favorites`, `history`, `passwords`). */
+    /** Bookmarks, history, passwords and cookies of one profile (`favorites`, `history`, `passwords`, `cookies`). */
     "spaces.importChromiumRead": async (p: { browser: string; profile: string; kinds: string[] }) => {
       const b = findBrowsers().find((x) => x.id === p.browser);
       if (!b) throw new Error("That browser isn't here.");
       return readChromium(b, p.profile, p.kinds);
+    },
+    /** The cookies of one Firefox profile; Chrome's importer reads the rest of it. */
+    "spaces.importFirefoxCookies": async (p: { profile: string }) => {
+      const dir = firefoxProfileDir(p.profile);
+      if (!dir) throw new Error("Firefox's cookies aren't here.");
+      const work = mkdtempSync(join(tmpdir(), "melon-import-"));
+      try {
+        return { cookies: readFirefoxCookies(dir, work) };
+      } finally {
+        rmSync(work, { recursive: true, force: true });
+      }
     },
   } as never,
 });

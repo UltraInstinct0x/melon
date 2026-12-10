@@ -5,7 +5,7 @@ import { Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
 import type { MenuContext } from "./menus/contextMenus.js";
 import { usePinnedExtensions } from "./pinnedExtensions.js";
-import { isStartURL, isToolURL, toolFor } from "./tools.js";
+import { isShellURL, isStartURL, isToolURL, toolFor } from "./tools.js";
 
 /** What the toolbar needs from the window beyond the sidebar's props. */
 export interface ToolbarExtras {
@@ -138,7 +138,7 @@ export function Toolbar(props: Props) {
   const pinned = props.extensions.filter((x) => pins.has(x.id) && x.enabled !== false);
   const url = active?.url ?? "";
   const tool = active ? toolFor(url) : undefined;
-  const web = !!active && !isToolURL(url) && !isStartURL(url) && !!url;
+  const web = !!active && !isToolURL(url) && !isShellURL(url) && !!url;
   const [copied, copy] = useCopied();
   const loading = !!page?.loading && !tool;
   const fill = useLoadFill(loading);

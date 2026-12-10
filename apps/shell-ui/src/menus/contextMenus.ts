@@ -546,7 +546,7 @@ export function pageControlsMore(ctx: MenuContext, extensions: { loadUnpacked?()
     { label: "Load Unpacked Extension…", disabled: !extensions.loadUnpacked, run: extensions.loadUnpacked },
     { label: "Install from ID / URL…", disabled: !extensions.installFromId, run: extensions.installFromId },
     null,
-    { label: "Show History", run: () => ctx.openTab("chrome://history", "tab") },
+    { label: "Show History", run: () => ctx.openTab("melon://history", "tab") },
     {
       label: "Clear Browsing History",
       destructive: true,

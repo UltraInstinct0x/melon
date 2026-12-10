@@ -31,18 +31,23 @@ export const toolFor = (url: string) => TOOLS.find((t) => url.startsWith(`melon:
 export const toolURL = (kind: ToolKind) =>
   kind === "terminal" ? `melon://terminal/?sid=${crypto.randomUUID()}` : `melon://${kind}/`;
 
-// Melon's own pages are Chrome's pages here (history, bookmarks, the password manager); settings is the shell's panel.
+// Some of Melon's own pages are Chrome's pages here (bookmarks, the password manager); settings is the shell's panel,
+// and the start and history pages are drawn by the shell.
 const INTERNAL: Record<string, string> = {
-  "melon://history": "chrome://history",
   "melon://bookmarks": "chrome://bookmarks",
   "melon://passwords": "chrome://password-manager",
   "melon://downloads": "chrome://downloads",
 };
-export const internalPage = (url: string): string | "settings" | "start" | undefined => {
+export const internalPage = (url: string): string | "settings" | "start" | "history" | undefined => {
   const key = url.replace(/\/+$/, "").toLowerCase();
   if (key === "melon://settings") return "settings";
   if (key === "melon://start") return "start";
+  if (key === "melon://history") return "history";
   return INTERNAL[key];
 };
 /** A tab on Melon's start page: the shell draws it, no page is made for it (as macOS's EmptyContentView/StartPage). */
 export const isStartURL = (url: string) => internalPage(url) === "start";
+/** A tab the shell draws itself (start, history): there is no web page behind it. */
+export const isShellURL = (url: string) => isStartURL(url) || internalPage(url) === "history";
+/** What such a tab is called. */
+export const shellTitle = (url: string) => (isStartURL(url) ? "New Tab" : "History");

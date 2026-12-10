@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { PendingPermission } from "./permissions.js";
 import type { Space } from "./spaces.js";
 import { picked } from "./menu.js";
-import { isStartURL, isToolURL } from "./tools.js";
+import { isShellURL, isToolURL } from "./tools.js";
 import { toolThemeFor } from "./settings.js";
 import { IS_PRIVATE, OPEN_URL, PRIVATE_SPACE, WINDOW_ROLE } from "./windowRole.js";
 
@@ -283,7 +283,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
       const space = spaces.find((s) => s.id === tab?.space);
       // Where it is to be: a tab with no page yet goes straight to where another device moved it.
       const url = tab?.syncedUrl ?? tab?.url;
-      if (!tab || !space || url === undefined || created.current.has(id) || isStartURL(url)) continue;
+      if (!tab || !space || url === undefined || created.current.has(id) || isShellURL(url)) continue;
       created.current.add(id);
       madeIn.current.set(id, space.profileId);
       // Settings ▸ Appearance ▸ Mini apps: dark, light, or matching the Space's background.

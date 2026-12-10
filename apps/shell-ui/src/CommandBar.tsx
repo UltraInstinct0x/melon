@@ -4,7 +4,7 @@ import { Favicon, Icon, type IconName } from "./icons.js";
 import { engineList, engineURL, exactEngine, tabTarget, type KeywordEngine } from "./keywordEngines.js";
 import { askURL, isQuestion } from "./settings.js";
 import { track } from "./telemetry.js";
-import { TOOLS, isStartURL, toolFor, toolURL, type ToolKind } from "./tools.js";
+import { TOOLS, isShellURL, isStartURL, toolFor, toolURL, type ToolKind } from "./tools.js";
 import { IS_PRIVATE } from "./windowRole.js";
 import { onLinux } from "./os";
 
@@ -18,10 +18,9 @@ const shortURL = (raw: string) => {
   }
 };
 
-/** Chrome's own pages, which Melon reuses. */
+/** Melon's History page and Chrome's own pages, which Melon reuses. */
 const PAGES: { url: string; title: string; icon: IconName }[] = [
-  { url: "chrome://history", title: "History", icon: "clock.arrow.circlepath" },
-  { url: "chrome://bookmarks", title: "Bookmarks", icon: "bookmark" },
+  { url: "melon://history", title: "History", icon: "clock.arrow.circlepath" },
   { url: "chrome://downloads", title: "Downloads", icon: "arrow.down.circle" },
   { url: "chrome://extensions", title: "Extensions", icon: "puzzlepiece.extension" },
   { url: "chrome://settings", title: "Settings", icon: "gearshape" },
@@ -263,7 +262,7 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
             const prevRole = prev ? (prev.key.startsWith("tab-") ? "tab" : prev.key === "go" || prev.key === "ask" ? prev.key : "command") : undefined;
             // Headers only for the launcher (nothing typed): "Recent Tabs" and "Commands" (CommandBar.sections).
             const header = !query && role !== prevRole ? (role === "tab" ? "Recent Tabs" : "Commands") : undefined;
-            const where = row.tab && !toolFor(row.tab.url) && !isStartURL(row.tab.url) ? shortURL(row.tab.url) : "";
+            const where = row.tab && !toolFor(row.tab.url) && !isShellURL(row.tab.url) ? shortURL(row.tab.url) : "";
             const selected = i === index;
             // A tab always says "Switch to Tab"; Ask and search name themselves; the rest only on the chosen row.
             const showAct = selected || role === "tab" || role === "ask" || row.hint === "Search";

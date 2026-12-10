@@ -78,8 +78,10 @@ export type Command =
    * only if it doesn't use them; "both" need a second press within 0.45 s when the page uses them.
    */
   | { type: "keys.set"; keys: readonly KeyBinding[] }
-  /** The last pages visited in a Space's profile (answered by `history.recent`), newest first. */
+  /** The last pages visited in a Space's profile (answered by `history.recent`), newest first; 2000 for the History page. */
   | { type: "history.recent"; profile: string; max: number }
+  /** Removes one address, with all its visits, from a Space's history. */
+  | { type: "history.delete"; profile: string; url: string }
   /** Clears the browsing history of a Space's profile. */
   | { type: "history.clear"; profile: string }
   | { type: "window.fullscreen" }
@@ -340,6 +342,8 @@ export type Event =
   | { type: "capture.recording"; on: boolean }
   | { type: "import.sources"; sources: ImportSource[] }
   | { type: "import.progress"; phase: "started" | "item" | "itemDone"; item?: ImportItem }
+  /** The bookmarks Chrome's importer read (Firefox, a bookmarks file): the shell makes them a pinned folder. */
+  | { type: "import.bookmarks"; items: readonly { url: string; title: string; path: readonly string[] }[] }
   | { type: "import.done"; ok: boolean; reason?: "locked" | "timeout"; counts?: Partial<Record<ImportItem, number>> }
   | { type: "browser.default"; isDefault: boolean }
   /** Memory Saver (browser-wide) and search suggestions (every Space's profile), as Chromium has them. */
@@ -376,7 +380,7 @@ export type Event =
   /** A key of the table (`keys.set`) or a fixed one ("switcherNext", "switcherPrevious", "ctrlUp"). `repeat` is a held key's
    * auto-repeat. "keyUp" says Ctrl, Shift or Alt was let go (`key` is its Windows key code). */
   | { type: "shortcut"; name: string; repeat?: boolean; key?: number }
-  | { type: "history.recent"; profile: string; items: readonly { url: string; title: string }[] }
+  | { type: "history.recent"; profile: string; max: number; items: readonly { url: string; title: string; time: number }[] }
   /** An event of the Core's bus (remote status, askpass, approvals, pairing, cloud…), pushed as it happens. */
   | { type: "core.event"; event: string; payload?: unknown }
   /**
@@ -474,7 +478,7 @@ export interface KeyBinding {
 }
 
 /** What an import brings; `spaces` is Arc's sidebar (read by the Core, never sent to Chrome's importer). */
-export type ImportItem = "favorites" | "history" | "passwords" | "search" | "autofill" | "spaces";
+export type ImportItem = "favorites" | "history" | "passwords" | "cookies" | "search" | "autofill" | "spaces";
 
 /** A browser profile Chrome's importer can read. */
 export interface ImportSource {
@@ -488,7 +492,8 @@ export interface ImportSource {
 /** Bookmarks, history and logins the Core read from a Chromium-family browser, for the engine's profile writer. */
 export interface ImportWrite {
   name: string;
-  bookmarks?: { url: string; title: string; path: string[]; inToolbar: boolean; added: number }[];
   history?: { url: string; title: string; visits: number; typed: number; last: number }[];
   passwords?: { origin: string; action: string; usernameElement: string; username: string; passwordElement: string; password: string; realm: string }[];
+  /** `host` has a leading dot for a cookie its whole domain gets; `expires` is Unix ms, 0 for the session. */
+  cookies?: { host: string; path: string; name: string; value: string; secure: boolean; httpOnly: boolean; expires: number; sameSite: "unspecified" | "none" | "lax" | "strict" }[];
 }

@@ -49,7 +49,7 @@ export const arcTabCount = (a: ArcSidebar) =>
   a.favorites.length + Object.values(a.otherFavorites).reduce((n, l) => n + l.length, 0) + a.spaces.reduce((n, s) => n + tabsIn(s.pinned).length + s.open.length, 0);
 
 /** A stable UUID for an Arc id (version-5 style, from SHA-256), so a second import finds what the first one made. */
-async function stableId(kind: string, id: string): Promise<string> {
+export async function stableId(kind: string, id: string): Promise<string> {
   const b = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${kind}:${id}`))).slice(0, 16);
   b[6] = (b[6]! & 0x0f) | 0x50;
   b[8] = (b[8]! & 0x3f) | 0x80;

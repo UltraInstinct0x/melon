@@ -3,7 +3,9 @@
 #include <string>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/logging.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
@@ -12,6 +14,11 @@
 #include "chrome/browser/importer/firefox_profile_lock.h"
 #include "chrome/browser/importer/importer_list.h"
 #include "chrome/browser/importer/profile_writer.h"
+#include "chrome/browser/profiles/profile.h"
+#include "content/public/browser/storage_partition.h"
+#include "net/cookies/canonical_cookie.h"
+#include "net/cookies/cookie_options.h"
+#include "services/network/public/mojom/cookie_manager.mojom.h"
 #include "components/history/core/browser/history_types.h"
 #include "components/password_manager/core/browser/password_form.h"
 #include "components/password_manager/core/browser/password_string.h"
@@ -73,6 +80,82 @@ base::DictValue Event(const char* type) {
   base::DictValue event;
   event.Set("type", type);
   return event;
+}
+
+// Chrome's writer, except for bookmarks: in Melon they are a pinned folder of tabs in the Space (macOS importBookmarks),
+// which the shell UI owns, so they go to it ("import.bookmarks") and not into Chromium's bookmarks.
+class TabsProfileWriter : public ProfileWriter {
+ public:
+  TabsProfileWriter(Profile* profile, BrowserImport::Sink sink) : ProfileWriter(profile), sink_(std::move(sink)) {}
+
+  void AddBookmarks(const std::vector<user_data_importer::ImportedBookmarkEntry>& entries,
+                    const std::u16string& top_level_folder_name) override {
+    base::ListValue items;
+    for (const user_data_importer::ImportedBookmarkEntry& e : entries) {
+      if (e.is_folder || !e.url.SchemeIsHTTPOrHTTPS()) {
+        continue;
+      }
+      // The toolbar's own folder isn't one of ours: its contents sit at the top, as Chrome puts them on its bar.
+      base::ListValue path;
+      for (size_t i = e.in_toolbar && !e.path.empty() ? 1 : 0; i < e.path.size(); ++i) {
+        path.Append(base::UTF16ToUTF8(e.path[i]));
+      }
+      items.Append(base::DictValue()
+                       .Set("url", e.url.spec())
+                       .Set("title", base::UTF16ToUTF8(e.title))
+                       .Set("path", std::move(path)));
+    }
+    sink_.Run(Event("import.bookmarks").Set("items", std::move(items)));
+  }
+
+ private:
+  ~TabsProfileWriter() override = default;
+
+  BrowserImport::Sink sink_;
+};
+
+// Signed-in sites stay signed in (macOS imports Chromium's cookies the same way); returns how many were handed over.
+int SetCookies(Profile* profile, const base::ListValue& list) {
+  network::mojom::CookieManager* manager = profile->GetDefaultStoragePartition()->GetCookieManagerForBrowserProcess();
+  net::CookieOptions options;
+  options.set_include_httponly();
+  options.set_same_site_cookie_context(net::CookieOptions::SameSiteCookieContext::MakeInclusive());
+  int n = 0;
+  for (const base::Value& v : list) {
+    const base::DictValue* c = v.GetIfDict();
+    const std::string* host = c ? c->FindString("host") : nullptr;
+    const std::string* name = c ? c->FindString("name") : nullptr;
+    const std::string* value = c ? c->FindString("value") : nullptr;
+    const std::string* path = c ? c->FindString("path") : nullptr;
+    if (!host || host->empty() || !name || !value || !path) {
+      continue;
+    }
+    const bool secure = c->FindBool("secure").value_or(false);
+    const bool domain = host->front() == '.';
+    const GURL url(std::string(secure ? "https://" : "http://") + host->substr(domain ? 1 : 0) + *path);
+    const std::string* same = c->FindString("sameSite");
+    // Chromium refuses SameSite=None on a cookie that isn't Secure, which is also how Firefox writes "none said".
+    net::CookieSameSite same_site = net::CookieSameSite::UNSPECIFIED;
+    if (same && *same == "none" && secure) {
+      same_site = net::CookieSameSite::NO_RESTRICTION;
+    } else if (same && *same == "lax") {
+      same_site = net::CookieSameSite::LAX_MODE;
+    } else if (same && *same == "strict") {
+      same_site = net::CookieSameSite::STRICT_MODE;
+    }
+    const double expires = c->FindDouble("expires").value_or(0);
+    std::unique_ptr<net::CanonicalCookie> cookie = net::CanonicalCookie::CreateSanitizedCookie(
+        url, *name, *value, domain ? *host : std::string(), *path, base::Time::Now(),
+        expires > 0 ? base::Time::FromMillisecondsSinceUnixEpoch(expires) : base::Time(), base::Time::Now(), secure,
+        c->FindBool("httpOnly").value_or(false), same_site, net::COOKIE_PRIORITY_DEFAULT, std::nullopt,
+        /*status=*/nullptr);
+    if (!cookie) {
+      continue;
+    }
+    manager->SetCanonicalCookie(*cookie, url, options, base::DoNothing());
+    ++n;
+  }
+  return n;
 }
 
 }  // namespace
@@ -143,7 +226,7 @@ void BrowserImport::Run(Profile* profile, int index, const base::ListValue& item
   // The host deletes itself when the import ends.
   host_ = new ExternalProcessImporterHost();
   host_->set_observer(this);
-  host_->StartImportSettings(source, profile, chosen, new ProfileWriter(profile));
+  host_->StartImportSettings(source, profile, chosen, base::MakeRefCounted<TabsProfileWriter>(profile, sink_).get());
   // Nothing from it for a minute (the importer's process never started, a database that does not open) ends the run as a
   // failure rather than leaving "Working…" on the screen.
   Touch();
@@ -154,53 +237,8 @@ void BrowserImport::Write(Profile* profile, const base::DictValue& data) {
     sink_.Run(Event("import.done").Set("ok", false));
     return;
   }
-  WriteWhenReady(base::MakeRefCounted<ProfileWriter>(profile), data.Clone(), 0);
-}
-
-// The bookmark model loads with the profile; give a window opened a moment ago up to ten seconds for it.
-void BrowserImport::WriteWhenReady(scoped_refptr<ProfileWriter> writer, base::DictValue data, int tries) {
-  const base::ListValue* bookmarks = data.FindList("bookmarks");
-  if (bookmarks && !bookmarks->empty() && !writer->BookmarkModelIsLoaded()) {
-    if (tries >= 40) {
-      sink_.Run(Event("import.done").Set("ok", false).Set("reason", "timeout"));
-      return;
-    }
-    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE,
-        base::BindOnce(&BrowserImport::WriteWhenReady, weak_factory_.GetWeakPtr(), writer, std::move(data), tries + 1),
-        base::Milliseconds(250));
-    return;
-  }
-  const std::string* name = data.FindString("name");
+  auto writer = base::MakeRefCounted<ProfileWriter>(profile);
   base::DictValue counts;
-  if (bookmarks && !bookmarks->empty()) {
-    std::vector<user_data_importer::ImportedBookmarkEntry> entries;
-    for (const base::Value& v : *bookmarks) {
-      const base::DictValue* b = v.GetIfDict();
-      const std::string* url = b ? b->FindString("url") : nullptr;
-      if (!url || !GURL(*url).is_valid()) {
-        continue;
-      }
-      user_data_importer::ImportedBookmarkEntry e;
-      e.in_toolbar = b->FindBool("inToolbar").value_or(false);
-      e.is_folder = false;
-      e.url = GURL(*url);
-      if (const std::string* title = b->FindString("title")) {
-        e.title = base::UTF8ToUTF16(*title);
-      }
-      if (const base::ListValue* path = b->FindList("path")) {
-        for (const base::Value& p : *path) {
-          if (p.is_string()) {
-            e.path.push_back(base::UTF8ToUTF16(p.GetString()));
-          }
-        }
-      }
-      e.creation_time = FromMs(b->FindDouble("added"));
-      entries.push_back(std::move(e));
-    }
-    counts.Set("favorites", static_cast<int>(entries.size()));
-    writer->AddBookmarks(entries, base::UTF8ToUTF16("Imported from " + (name ? *name : std::string("another browser"))));
-  }
   if (const base::ListValue* history = data.FindList("history")) {
     history::URLRows rows;
     for (const base::Value& v : *history) {
@@ -253,6 +291,9 @@ void BrowserImport::WriteWhenReady(scoped_refptr<ProfileWriter> writer, base::Di
       ++n;
     }
     counts.Set("passwords", n);
+  }
+  if (const base::ListValue* cookies = data.FindList("cookies")) {
+    counts.Set("cookies", SetCookies(profile, *cookies));
   }
   sink_.Run(Event("import.done").Set("ok", true).Set("counts", std::move(counts)));
 }

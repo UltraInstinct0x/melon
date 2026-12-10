@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { createCipheriv, pbkdf2Sync } from "node:crypto";
+import { createCipheriv, createHash, pbkdf2Sync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openSqlite } from "../src/remote/db.js";
-import { decryptLinux, decryptWindows, findBrowsers, knownBrowsers, parseBookmarks, readChromium, type ChromiumBrowser } from "../src/modules/chromiumImport.js";
+import { decryptLinux, decryptWindows, findBrowsers, firefoxProfileDir, knownBrowsers, parseBookmarks, readChromium, readFirefoxCookies, type ChromiumBrowser } from "../src/modules/chromiumImport.js";
 
 const webkit = (ms: number) => String((ms + 11_644_473_600_000) * 1000);
 
@@ -18,7 +18,7 @@ test("bookmarks: the bar is the toolbar, folders keep their path, non-web links 
       },
     }),
   );
-  assert.deepEqual(b.map((x) => [x.title, x.path, x.inToolbar]), [["Mail", [], true], ["Docs", ["Dev"], true], ["Misc", [], false]]);
+  assert.deepEqual(b.map((x) => [x.title, x.path, x.inToolbar]), [["Mail", [], true], ["Docs", ["Dev"], true], ["Misc", ["Other bookmarks"], false]]);
   assert.equal(b[0]!.added, 1_700_000_000_000);
 });
 
@@ -70,6 +70,43 @@ test("profiles are found from Local State and snap/flatpak folders, and a profil
     assert.deepEqual(r.history?.map((x) => [x.url, x.visits, x.typed, x.last]), [["https://a.example/", 3, 1, 1_700_000_000_000]], "chrome:// pages are left out");
     assert.deepEqual(r.passwords?.map((x) => [x.origin, x.username, x.password]), [["https://a.example/login", "ann", "pw1"]]);
     assert.equal(r.passwordsSkipped?.count, 1);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("cookies: Chromium's are decrypted without the host hash, Firefox's are read from the named profile", () => {
+  const home = mkdtempSync(join(tmpdir(), "melon-cookies-"));
+  try {
+    const dir = join(home, ".config", "google-chrome");
+    mkdirSync(join(dir, "Default", "Network"), { recursive: true });
+    const db = openSqlite(join(dir, "Default", "Network", "Cookies"));
+    db.exec("CREATE TABLE meta (key TEXT, value TEXT); CREATE TABLE cookies (host_key TEXT, path TEXT, name TEXT, value TEXT, encrypted_value BLOB, expires_utc INTEGER, has_expires INTEGER, is_secure INTEGER, is_httponly INTEGER, samesite INTEGER)");
+    db.prepare("INSERT INTO meta VALUES ('version', '24')").run();
+    const c = createCipheriv("aes-128-cbc", pbkdf2Sync("peanuts", "saltysalt", 1, 16, "sha1"), Buffer.alloc(16, 0x20));
+    const plain = Buffer.concat([createHash("sha256").update(".a.example").digest(), Buffer.from("token")]);
+    const add = db.prepare("INSERT INTO cookies VALUES (?,?,?,?,?,?,?,?,?,?)");
+    add.run(".a.example", "/", "sid", "", Buffer.concat([Buffer.from("v10"), c.update(plain), c.final()]), webkit(4_000_000_000_000), 1, 1, 1, 1);
+    add.run("b.example", "/", "old", "gone", Buffer.alloc(0), webkit(1_000_000_000_000), 1, 0, 0, -1);
+    db.close();
+    const b = knownBrowsers({ home, platform: "linux" }).find((x) => x.dir === dir) as ChromiumBrowser;
+    assert.deepEqual(readChromium(b, "Default", ["cookies"]).cookies, [{ host: ".a.example", path: "/", name: "sid", value: "token", secure: true, httpOnly: true, expires: 4_000_000_000_000, sameSite: "lax" }]);
+
+    const ff = join(home, ".mozilla", "firefox");
+    mkdirSync(join(ff, "one.default"), { recursive: true });
+    mkdirSync(join(ff, "two.work"), { recursive: true });
+    writeFileSync(join(ff, "profiles.ini"), "[Profile1]\nName=work\nIsRelative=1\nPath=two.work\n\n[Profile0]\nName=default\nIsRelative=1\nPath=one.default\nDefault=1\n");
+    for (const [p, value] of [["one.default", "first"], ["two.work", "second"]] as const) {
+      const f = openSqlite(join(ff, p, "cookies.sqlite"));
+      f.exec("CREATE TABLE moz_cookies (originAttributes TEXT, host TEXT, path TEXT, name TEXT, value TEXT, expiry INTEGER, isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER)");
+      f.prepare("INSERT INTO moz_cookies VALUES ('', 'c.example', '/', 'k', ?, 4000000000, 0, 0, 0)").run(value);
+      f.prepare("INSERT INTO moz_cookies VALUES ('^userContextId=2', 'c.example', '/', 'k', 'container', 4000000000, 0, 0, 0)").run();
+      f.close();
+    }
+    const env = { home, platform: "linux" as const };
+    const read = (name: string) => readFirefoxCookies(firefoxProfileDir(name, env)!, home).map((x) => [x.value, x.expires, x.sameSite]);
+    assert.deepEqual(read("work"), [["second", 4_000_000_000_000, "none"]]);
+    assert.deepEqual(read("unknown"), [["first", 4_000_000_000_000, "none"]]);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

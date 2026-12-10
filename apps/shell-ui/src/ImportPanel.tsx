@@ -6,6 +6,7 @@
  */
 import type { Host, ImportItem, ImportSource } from "@melon/bridge";
 import { arcTabCount, loadArc, type ArcSidebar } from "./arcImport.js";
+import type { BookmarkImport } from "./bookmarkImport.js";
 import { callCore } from "./core.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Icon, type IconName } from "./icons.js";
@@ -14,14 +15,15 @@ import { track } from "./telemetry.js";
 
 /** The kinds in the macOS order, with its titles and glyphs (ImportKind) and what each one does here. */
 export const IMPORT_KINDS: Record<ImportItem, { icon: IconName; title: string; detail: string }> = {
-  favorites: { icon: "bookmark.fill", title: "Bookmarks", detail: "Into your bookmarks, with all of their folders." },
+  favorites: { icon: "bookmark.fill", title: "Bookmarks", detail: "Into a pinned Bookmarks folder in this Space, with all of their folders." },
   history: { icon: "clock.fill", title: "History", detail: "So the address bar suggests the sites you visit." },
   passwords: { icon: "key.fill", title: "Passwords", detail: "Saved sign-ins, kept encrypted on this device." },
+  cookies: { icon: "lock.fill", title: "Cookies", detail: "Stay signed in to your sites." },
   search: { icon: "magnifyingglass", title: "Search engines", detail: "The search engines you added to it." },
   autofill: { icon: "list.bullet.rectangle.fill", title: "Autofill", detail: "Addresses and the entries you typed into forms." },
   spaces: { icon: "square.stack.3d.up.fill", title: "Arc Spaces", detail: "Each Space with its pinned tabs and folders, open tabs and Favorites." },
 };
-const ORDER: ImportItem[] = ["favorites", "history", "passwords", "search", "autofill", "spaces"];
+const ORDER: ImportItem[] = ["favorites", "history", "passwords", "cookies", "search", "autofill", "spaces"];
 
 /** Arc, found by the Core (its sidebar file): one entry that brings its Spaces. */
 const ARC_SOURCE: ImportSource = { index: -1, name: "Arc", profile: "", kind: "arc", items: ["spaces"] };
@@ -36,6 +38,8 @@ interface ChromiumRead {
   history?: unknown[];
   passwords?: unknown[];
   passwordsSkipped?: { count: number; reason: string };
+  cookies?: unknown[];
+  cookiesSkipped?: { count: number; reason: string };
 }
 
 /** One browser: every profile Chrome's importer found for it. */
@@ -74,17 +78,17 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
   const [found, setSources] = useState<ImportSource[] | null>(null);
   const [arc, setArc] = useState<ArcSidebar | null>(null);
   useEffect(() => void loadArc(host).then(setArc), [host]);
-  const [chromium, setChromium] = useState<{ sources: ImportSource[]; ids: Map<number, { browser: string; profile: string; name: string }> }>({ sources: [], ids: new Map() });
+  const [chromium, setChromium] = useState<{ sources: ImportSource[]; ids: Map<number, { browser: string; profile: string; name: string; profileName: string }> }>({ sources: [], ids: new Map() });
   useEffect(() => {
     void callCore<ChromiumFound>(host, "spaces.importChromiumList", {}, 8000)
       .then((r) => {
         const sources: ImportSource[] = [];
-        const ids = new Map<number, { browser: string; profile: string; name: string }>();
+        const ids = new Map<number, { browser: string; profile: string; name: string; profileName: string }>();
         for (const b of r.browsers ?? [])
           for (const p of b.profiles) {
             const index = CHROMIUM_BASE + sources.length;
-            sources.push({ index, name: b.name, profile: p.name, kind: "chromium", items: ["favorites", "history", "passwords"] });
-            ids.set(index, { browser: b.id, profile: p.id, name: b.name });
+            sources.push({ index, name: b.name, profile: p.name, kind: "chromium", items: ["favorites", "history", "passwords", "cookies"] });
+            ids.set(index, { browser: b.id, profile: p.id, name: b.name, profileName: p.name });
           }
         setChromium({ sources, ids });
       })
@@ -122,6 +126,11 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
   const profiles = !browser ? [] : chosen === "all" ? browser.profiles : browser.profiles.filter((p) => p.index === chosen);
   const available = ORDER.filter((k) => profiles.some((p) => p.items.includes(k)));
 
+  // The profile being read, which its bookmarks are filed under: App adds them (it owns the tabs).
+  const reading = useRef<Omit<BookmarkImport, "items">>({ browser: "Browser" });
+  const bookmarks = (items: readonly unknown[]) =>
+    window.dispatchEvent(new CustomEvent<BookmarkImport>("melon:import-bookmarks", { detail: { ...reading.current, items: items as BookmarkImport["items"] } }));
+
   const next = () => {
     const job = queue.current.shift();
     // Arc's Spaces: App makes them (it owns the tabs), then says how it went.
@@ -149,6 +158,8 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
     const n = total.current - queue.current.length;
     setStatus(total.current > 1 ? `Profile ${n} of ${total.current}` : "Working…");
     const from = chromium.ids.get(job.index);
+    const own = browser?.profiles.find((p) => p.index === job.index);
+    reading.current = { browser: from?.name ?? browser?.name ?? "Browser", profile: total.current > 1 ? (from?.profileName ?? own?.profile) || undefined : undefined };
     if (from) {
       chromiumJob.current = { items: job.items };
       setSteps((s) => ({ ...s, ...Object.fromEntries(job.items.map((k) => [k, "running"])) }));
@@ -156,12 +167,30 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
         .then((r) => {
           if (r.passwordsSkipped?.reason === "app-bound") setNote(`${r.passwordsSkipped.count} passwords are protected by ${from.name} itself and can't be read from outside it. Export them from ${from.name} (Password manager ▸ Export) and import the file instead.`);
           else if (r.passwordsSkipped) setNote(`${r.passwordsSkipped.count} passwords couldn't be decrypted (${r.passwordsSkipped.reason}).`);
-          host.send({ type: "import.write", profile, data: { name: from.name, bookmarks: r.bookmarks as never, history: r.history as never, passwords: r.passwords as never } });
+          if (r.cookiesSkipped) setNote(r.cookiesSkipped.reason === "app-bound" ? `${r.cookiesSkipped.count} cookies are protected by ${from.name} itself: sign in to those sites again in Melon.` : `${r.cookiesSkipped.count} cookies couldn't be decrypted (${r.cookiesSkipped.reason}).`);
+          if (r.bookmarks?.length) bookmarks(r.bookmarks);
+          host.send({ type: "import.write", profile, data: { name: from.name, history: r.history as never, passwords: r.passwords as never, cookies: r.cookies as never } });
         })
         .catch(() => {
           chromiumJob.current = null;
           setNote(`${from.name} could not be read.`);
           setSteps((s) => ({ ...s, ...Object.fromEntries(job.items.map((k) => [k, "failed"])) }));
+          live.current.next();
+        });
+      return;
+    }
+    // Chrome's importer has no reader for Firefox's cookies: the Core reads them, as a step of their own first.
+    if (job.items.includes("cookies")) {
+      const rest = job.items.filter((k) => k !== "cookies");
+      if (rest.length) queue.current.unshift({ ...job, items: rest });
+      chromiumJob.current = { items: ["cookies"] };
+      setSteps((s) => ({ ...s, cookies: "running" }));
+      callCore<{ cookies: unknown[] }>(host, "spaces.importFirefoxCookies", { profile: own?.profile ?? "" }, 60000)
+        .then((r) => host.send({ type: "import.write", profile, data: { name: "Firefox", cookies: r.cookies as never } }))
+        .catch(() => {
+          chromiumJob.current = null;
+          setNote("Firefox's cookies could not be read.");
+          setSteps((s) => ({ ...s, cookies: "failed" }));
           live.current.next();
         });
       return;
@@ -184,14 +213,18 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
   useEffect(() => {
     const stop = host.listen((e) => {
       if (e.type === "import.sources") {
-        setSources(e.sources);
-        const first = arcRef.current ? ARC_SOURCE : e.sources[0];
+        // Firefox's cookies come through the Core, beside what Chrome's importer reads.
+        const listed = e.sources.map((s) => (s.kind === "firefox" ? { ...s, items: [...s.items, "cookies" as const] } : s));
+        setSources(listed);
+        const first = arcRef.current ? ARC_SOURCE : listed[0];
         setName(first?.name);
         setChosen("all");
         setKinds(new Set(first?.items ?? []));
       } else if (e.type === "import.progress") {
         if (e.item && e.phase === "item") setSteps((s) => ({ ...s, [e.item!]: "running" }));
         if (e.item && e.phase === "itemDone") setSteps((s) => ({ ...s, [e.item!]: "done" }));
+      } else if (e.type === "import.bookmarks") {
+        bookmarks(e.items);
       } else if (e.type === "import.done") {
         if (e.reason === "locked") setNote("Firefox is open. Close it, then import again.");
         else if (e.reason === "timeout") setNote("The import took too long and was stopped. Try again.");
