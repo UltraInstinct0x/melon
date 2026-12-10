@@ -1,0 +1,18 @@
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -1196,8 +1196,12 @@
+   // level NativeView.
+   if (const auto* widget = views::Widget::GetTopLevelWidgetForNativeView(
+           web_contents->GetNativeView())) {
+-    return BrowserView::GetBrowserViewForNativeWindow(
+-        widget->GetNativeWindow());
++    // Melon (Mode B): on Windows and Linux the window showing a page is a views widget with no BrowserView, so the
++    // search goes on to the host Browser that has the tab.
++    if (BrowserView* view = BrowserView::GetBrowserViewForNativeWindow(
++            widget->GetNativeWindow())) {
++      return view;
++    }
+   }
+   const auto* browser =
+       GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(web_contents);

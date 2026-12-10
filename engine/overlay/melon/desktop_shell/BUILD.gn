@@ -130,6 +130,7 @@ source_set("melon_desktop") {
     "//chrome/common",
     "//chrome/common:buildflags",
     "//chrome/renderer",
+    "//components/autofill/core/common",
     "//components/input",
     "//components/javascript_dialogs",
     "//components/keep_alive_registry",

@@ -30,7 +30,7 @@ if [ -f "$REPO/apps/shell-ui/dist/index.html" ]; then
 fi
 "$REPO/tooling/desktop-brand.sh" "$SRC" "$OUT/shell_ui"
 cd "$SRC"
-for patch in "$LIN_TOOLS"/patches/*.patch; do
+for patch in "$LIN_TOOLS"/patches/*.patch "$REPO"/engine/patches/melon/0017-*.patch; do
   git apply --reverse --check "$patch" 2>/dev/null || git apply "$patch" || die "cannot apply $patch"
 done
 gn gen "$OUT_NAME"

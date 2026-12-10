@@ -12,6 +12,7 @@
 #include "components/history/core/browser/history_service_observer.h"
 #include "base/scoped_observation.h"
 #include "chrome/common/pref_names.h"
+#include "components/autofill/core/common/autofill_prefs.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/prefs/pref_service.h"
 #include "extensions/browser/extension_util.h"
@@ -64,6 +65,13 @@ void ApplyProfileDefaults(Profile* profile) {
   // ungoogled-chromium turns the password manager off by default; it is a core part of Melon.
   if (!prefs->GetBoolean(password_manager::prefs::kCredentialsEnableService)) {
     prefs->SetBoolean(password_manager::prefs::kCredentialsEnableService, true);
+  }
+  // Address and card autofill too (melon_engine.mm): on while the person has not chosen, so Chrome's save prompts and
+  // filling work, and off stays off.
+  for (const char* pref : {autofill::prefs::kAutofillProfileEnabled, autofill::prefs::kAutofillCreditCardEnabled}) {
+    if (!prefs->GetUserPrefValue(pref)) {
+      prefs->SetBoolean(pref, true);
+    }
   }
   prefs->SetDefaultPrefValue(prefs::kWebRTCIPHandlingPolicy,
                              base::Value(blink::kWebRTCIPHandlingDefault));
