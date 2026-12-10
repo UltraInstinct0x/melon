@@ -484,6 +484,7 @@ final class CloudSync: ObservableObject {
         }
 
         let noFolder = Set(synced.filter { hasNoFolder($0) }.map(\.id))
+        refreshWireIds()
         for sid in spaceIds {
             out.merge(Self.browserRecords(browser, space: sid, toolsSync: toolsSync, splitsSync: splitsSync,
                                           toolTabsLocal: noFolder.contains(sid), agreed: baseOrder,
@@ -492,7 +493,66 @@ final class CloudSync: ObservableObject {
         return out
     }
 
-    /// One Space's folders, tabs, tool tabs and split layouts as records.
+    // MARK: Record ids
+
+    /// Windows, Linux and the phone name tabs, folders and splits with UUIDs in their own case (lowercase on Windows and
+    /// Linux). This Mac holds them as `UUID`s, which print uppercase: a record it wrote back under that spelling was a
+    /// second record, and the one it came from was deleted — the tab closed and reopened on the other device, or went
+    /// altogether. Records keep the spelling they came with, here and in what points at them.
+    static var wireIds: [UUID: String] = [:]
+    static let uuidCollections: Set<String> = ["tabs", "folders", "tooltabs", "splits"]
+
+    /// The spellings that differ from this Mac's, from the keys of the live records. An id that is live under both
+    /// keeps this Mac's (the other record then goes, as a duplicate).
+    static func wireIds<S: Sequence>(liveKeys: S) -> [UUID: String] where S.Element == String {
+        var other: [UUID: String] = [:], native = Set<UUID>()
+        for key in liveKeys {
+            let (col, id) = split(key)
+            guard uuidCollections.contains(col), let u = UUID(uuidString: id) else { continue }
+            if id == u.uuidString { native.insert(u) } else { other[u] = id }
+        }
+        return other.filter { !native.contains($0.key) }
+    }
+
+    static func wire(_ id: String) -> String { UUID(uuidString: id).flatMap { wireIds[$0] } ?? id }
+    static func wireKey(_ key: String) -> String {
+        let (col, id) = split(key)
+        return uuidCollections.contains(col) ? "\(col)/\(wire(id))" : key
+    }
+
+    /// A record with the ids in it (its folder, parent, split, the views of a layout) spelled as the records they name.
+    private static func wired(_ d: [String: Any]) -> [String: Any] {
+        var d = d
+        for k in ["folderId", "parentId", "splitId"] { if let v = d[k] as? String { d[k] = wire(v) } }
+        func leaves(_ n: [String: Any]) -> [String: Any] {
+            var n = n
+            if let t = n["tab"] as? String { n["tab"] = wire(t) }
+            if let c = n["children"] as? [[String: Any]] { n["children"] = c.map(leaves) }
+            return n
+        }
+        if let t = d["tree"] as? [String: Any] { d["tree"] = leaves(t) }
+        return d
+    }
+
+    private func refreshWireIds() {
+        Self.wireIds = Self.wireIds(liveKeys: state.base.lazy.filter { $0.value.data != nil }.map(\.key))
+    }
+
+    /// One Space's folders, tabs, tool tabs and split layouts as records, ids spelled as on the wire.
+    static func browserRecords(_ browser: BrowserModel, space sid: String, toolsSync: Bool, splitsSync: Bool,
+                               toolTabsLocal: Bool = false,
+                               agreed: (String) -> Double?,
+                               prior: (String) -> [String: Any]? = { _ in nil },
+                               seen: inout [String: String]) -> [String: String] {
+        let native = nativeRecords(browser, space: sid, toolsSync: toolsSync, splitsSync: splitsSync, toolTabsLocal: toolTabsLocal,
+                                   agreed: { agreed(wireKey($0)) }, prior: { prior(wireKey($0)) }, seen: &seen)
+        guard !wireIds.isEmpty else { return native }
+        var out: [String: String] = [:]
+        for (key, data) in native { out[wireKey(key)] = object(data).map { canonical(wired($0)) } ?? data }
+        return out
+    }
+
+    /// The same under this Mac's own spelling of the ids.
     ///
     /// `agreed` is a key's agreed `order`, `prior` its agreed record (what this Mac last pushed or pulled). `seen` holds,
     /// per tab, the address this Mac's own tab had at the previous call: a record takes this Mac's address and title only
@@ -505,11 +565,9 @@ final class CloudSync: ObservableObject {
     /// `toolTabsLocal`: a Space with no folder (§7.1) keeps its tool tabs on this device. Each device's terminals, agents
     /// and files there run on its own Core, so another device (a Mac, the phone) could only show them pointing at this
     /// Mac: they are never written (and those this Mac wrote before are deleted, as when they close).
-    static func browserRecords(_ browser: BrowserModel, space sid: String, toolsSync: Bool, splitsSync: Bool,
-                               toolTabsLocal: Bool = false,
-                               agreed: (String) -> Double?,
-                               prior: (String) -> [String: Any]? = { _ in nil },
-                               seen: inout [String: String]) -> [String: String] {
+    private static func nativeRecords(_ browser: BrowserModel, space sid: String, toolsSync: Bool, splitsSync: Bool,
+                                      toolTabsLocal: Bool, agreed: (String) -> Double?, prior: (String) -> [String: Any]?,
+                                      seen: inout [String: String]) -> [String: String] {
         var out: [String: String] = [:]
         let fs = browser.folders.filter { $0.spaceId == sid }
         func isWeb(_ u: String) -> Bool { let s = URL(string: u)?.scheme; return s == "https" || s == "http" }
@@ -824,8 +882,15 @@ final class CloudSync: ObservableObject {
             state.base[key] = Rec(data: VaultLogic.storedForm(keyring, collection: col, data: data.map(Self.canonical)), hlc: hlc)
             state.outbox[key] = nil
             if let mine = lastLocal[key] { keptAfterApply[key] = mine }
+            // The same tab or folder still lives under the other spelling of its id: only that record went.
+            if data == nil, Self.uuidCollections.contains(col), let u = UUID(uuidString: id),
+               state.base.contains(where: { k, rec in
+                   let (c, i) = Self.split(k)
+                   return c == col && i != id && rec.data != nil && UUID(uuidString: i) == u
+               }) { continue }
             changed.append((col, id, data))
         }
+        refreshWireIds()
         SyncExtras.shared.finishApply()
         defer { repairRemoteCopies() }
         guard !changed.isEmpty else { return }
@@ -944,6 +1009,14 @@ final class CloudSync: ObservableObject {
     static func applyBrowserRecords(_ changed: [(col: String, id: String, data: [String: Any]?)], to browser: BrowserModel,
                                     order: (String) -> Double?, record: (String) -> [String: Any]? = { _ in nil },
                                     opensTool: ([String: Any]) -> Bool = { _ in false }) {
+        applyNativeRecords(changed.map { c in
+            (col: c.col, id: uuidCollections.contains(c.col) ? UUID(uuidString: c.id)?.uuidString ?? c.id : c.id, data: c.data)
+        }, to: browser, order: { order(wireKey($0)) }, record: { record(wireKey($0)) }, opensTool: opensTool)
+    }
+
+    private static func applyNativeRecords(_ changed: [(col: String, id: String, data: [String: Any]?)], to browser: BrowserModel,
+                                           order: (String) -> Double?, record: (String) -> [String: Any]?,
+                                           opensTool: ([String: Any]) -> Bool) {
         // Where this Mac has its rows now, as `order` values: what its next scan would push. A move made here that no
         // scan has taken in yet (the scan waits 1.5 s, a pull can land first) differs from the agreed values, and sorting
         // by those put the row back where it was: a Favorite dragged here jumped back. Only the records that came in

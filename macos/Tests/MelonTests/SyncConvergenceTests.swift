@@ -269,3 +269,34 @@ final class SyncProfileNameTests: XCTestCase {
         XCTAssertEqual(SyncExtras.localProfile("space-own", defaultId: theirs), "space-own")
     }
 }
+
+@MainActor
+final class SyncIdSpellingTests: XCTestCase {
+    override func tearDown() { CloudSync.wireIds = [:]; super.tearDown() }
+
+    /// Windows and Linux write lowercase ids: this Mac must write the same records back, not uppercase copies of them
+    /// (which closed or duplicated the tabs on every device).
+    func testRecordsWithAnotherSpellingOfTheIdAreWrittenBackUnderIt() {
+        let sid = "space"
+        let folder = "f4cf649d-1111-4222-8333-944444444444", tab = "d6f986e0-1111-4222-8333-944444444444"
+        let records: [String: [String: Any]] = [
+            "folders/\(folder)": ["spaceId": sid, "name": "Papers", "collapsed": false, "order": 1.0],
+            "tabs/\(tab)": ["spaceId": sid, "url": "https://rust-lang.org/", "title": "Rust", "pinned": false, "order": 1.0, "folderId": folder],
+        ]
+        CloudSync.wireIds = CloudSync.wireIds(liveKeys: records.keys)
+        let browser = BrowserModel()
+        CloudSync.applyBrowserRecords(records.map { k, v in let (c, i) = CloudSync.split(k); return (col: c, id: i, data: v) },
+                                      to: browser, order: { records[$0]?["order"] as? Double }, record: { records[$0] })
+        var seen: [String: String] = [:]
+        let out = CloudSync.browserRecords(browser, space: sid, toolsSync: true, splitsSync: true,
+                                           agreed: { records[$0]?["order"] as? Double }, prior: { records[$0] }, seen: &seen)
+        XCTAssertEqual(out.keys.sorted(), records.keys.sorted())
+        XCTAssertEqual(CloudSync.object(out["tabs/\(tab)"])?["folderId"] as? String, folder)
+    }
+
+    func testAnIdLiveUnderBothSpellingsKeepsThisMacs() {
+        let u = UUID()
+        XCTAssertTrue(CloudSync.wireIds(liveKeys: ["tabs/\(u.uuidString)", "tabs/\(u.uuidString.lowercased())"]).isEmpty)
+        XCTAssertEqual(CloudSync.wireIds(liveKeys: ["tabs/\(u.uuidString.lowercased())", "spaces/x"])[u], u.uuidString.lowercased())
+    }
+}
