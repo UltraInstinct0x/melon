@@ -67,15 +67,15 @@ How to read the evidence:
 | Passkeys: Touch ID, iCloud Keychain, Windows Hello | ❌ | 🟡 | ❌ | M: needs an Apple entitlement the builds do not have. W: Chromium's Windows Hello path, never tried |
 | iCloud Passwords extension | ❌ | ❌ | — | M: Apple rejects the browser without the entitlement. W: never tried; Apple does not list Melon |
 | Extensions: install, popup, side panel, commands | ✅¹ | ✅ | ✅ | W: popup and side panel not re-driven in the latest passes |
-| Extensions: pin to toolbar, manage popover | ✅¹ | ❌ | ❌ | W/L: every extension shows; managing opens chrome://extensions |
-| Ad and tracker blocking, per-site exceptions | ✅¹ | 🟡 | 🟡 | W/L: switch and rules wired; blocking not exercised |
-| Safe Browsing: Melon's local list | ✅¹ | 🟡 | 🟡 | W/L: wired; no block page was provoked |
-| Safe Browsing: Google's lists | 🟡 | ❌ | ❌ | M: only in a build given a Google key. W/L: no key, switch hidden |
-| Page translation | ✅¹ | ❌ | ❌ | M: Apple on-device. W/L: removed from the menus; Google Translate does not work in this engine |
+| Extensions: pin to toolbar, manage popover | ✅¹ | ✅ | ✅ | W/L: pin and unpin, toolbar buttons, Enabled, Options, Remove from the tile and button menus, as macOS; developer mode on, so unpacked extensions stay enabled. Options and Remove not re-driven |
+| Ad and tracker blocking, per-site exceptions | ✅¹ | ✅ | ✅ | W/L: tested with a local list entry and a per-site exception; the downloaded lists were not re-checked |
+| Safe Browsing: Melon's local list | ✅¹ | ✅ | ✅ | W/L: block page, Back to safety and Visit anyway tested with a local list entry |
+| Safe Browsing: Google's lists | 🟡 | 🟡 | 🟡 | All: only with a Google API key (`MELON_SAFE_BROWSING_KEY` at build; Windows/Linux keep it in `safebrowsing.key` beside the program). No key exists yet; W/L tested end to end against a local fake of the service |
+| Page translation | ✅¹ | ✅ | ✅ | All: Google Translate, off until turned on (page text goes to Google when translated). Menu, shortcut (Ctrl+Alt+T; Linux Ctrl+Alt+Shift+T), page context menu, offer card |
 | Picture in Picture, auto PiP | ✅¹ | ✅ | ✅ | |
 | Now Playing card, tab audio and mute | ✅¹ | ◐ | ◐ | W/L: simpler media card |
 | Cast to TVs | 🟡 | 🟡 | 🟡 | No Cast device tested |
-| Protected video (Widevine) | 🟡 | ❌ | ❌ | M: Google's module fetched on demand; playback not re-checked. W/L: switch shown as unavailable |
+| Protected video (Widevine) | 🟡 | ✅ | ✅ | All: Google's module taken from an installed Google Chrome. W/L: ARM64 DRM test stream played with Chrome's module supplied by `MELON_WIDEVINE_DIR`; finding an installed Chrome, x64 and services that require a verified browser are untested |
 | Permission prompts, per-site controls, page dialogs, leave-page warning | ✅¹ | ✅ | ✅ | L: camera and microphone prompts not seen (no devices) |
 | Web notifications | ✅¹ | ✅ | ✅ | |
 | Device choosers (USB, serial, HID), screen share picker | 🟡 | 🟡 | 🟡 | No devices tested |
