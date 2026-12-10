@@ -8,7 +8,7 @@ final class SyncConvergenceTests: XCTestCase {
     @MainActor final class Device {
         let browser = BrowserModel()
         var base: [String: String] = [:]
-        var seen: [String: String] = [:]
+        var seen: [String: CloudSync.SeenPage] = [:]
         let spaces: [String]
         /// An older Melon: one sequence for the whole sidebar (Pinned section, then Favorites and Today as the tab list has
         /// them), every value checked against it.
@@ -57,12 +57,14 @@ final class SyncConvergenceTests: XCTestCase {
 
         func receive(_ changes: [String: String?]) {
             guard !changes.isEmpty else { return }
+            let was = base
             for (k, v) in changes { base[k] = v }
             let changed = changes.map { k, v -> (col: String, id: String, data: [String: Any]?) in
                 let (c, i) = CloudSync.split(k); return (c, i, v.flatMap { CloudSync.object($0) })
             }
             let agreed = base.compactMapValues { CloudSync.object($0)?["order"] as? Double }
-            CloudSync.applyBrowserRecords(changed, to: browser, order: { agreed[$0] }, record: { CloudSync.object(self.base[$0]) })
+            CloudSync.applyBrowserRecords(changed, to: browser, order: { agreed[$0] }, record: { CloudSync.object(self.base[$0]) },
+                                            previous: { CloudSync.object(was[$0]) })
         }
     }
 
@@ -143,6 +145,12 @@ final class SyncConvergenceTests: XCTestCase {
             a.browser.setPageForTesting(id, url: u, title: "Unread (\(i))")
             b.browser.setPageForTesting(id, url: u, title: "Unread (\(i + 5))")
         }
+        // A may send a title once more right after opening the pages; the other Mac only takes it, writing nothing
+        // back (its own pinned title follows what it received).
+        b.receive(a.scan())
+        XCTAssertEqual(b.scan().count, 0)
+        settle(a, b)
+        for (i, id) in favs.enumerated() { b.browser.setPageForTesting(id, url: b.browser.info(id)!.url, title: "Unread (\(i + 20))") }
         XCTAssertEqual(settle(a, b), [0])
         // A moves a Favorite while B's titles keep changing; both write before hearing from the other.
         a.browser.moveTab(favs[5], before: favs[1])
@@ -243,6 +251,75 @@ final class SyncConvergenceTests: XCTestCase {
         XCTAssertEqual(a.browser.info(agent)?.folderId, f, "not pushed back out")
         XCTAssertEqual(settle(a, b), [0])
     }
+
+    // MARK: One test per way two devices were found to drift apart
+
+    func testATitleArrivingAfterItsPageIsFollowed() {
+        let a = Device(spaces: ["s1"]), b = Device(spaces: ["s1"])
+        let id = add(a, "Slow", "s1")
+        a.browser.setPageForTesting(id, url: "https://slow.test/page", title: "slow.test/page")
+        settle(a, b)
+        a.browser.setPageForTesting(id, url: "https://slow.test/page", title: "Slow Page Title")
+        settle(a, b)
+        XCTAssertEqual(b.browser.info(id)?.title, "Slow Page Title")
+        a.browser.setPageForTesting(id, url: "https://slow.test/next", title: "")
+        settle(a, b)
+        a.browser.setPageForTesting(id, url: "https://slow.test/next", title: "Next")
+        let log = settle(a, b)
+        XCTAssertEqual(b.browser.info(id)?.url, "https://slow.test/next")
+        XCTAssertEqual(b.browser.info(id)?.title, "Next")
+        XCTAssertEqual(log.last, 0)
+    }
+
+    func testAToolTabFollowsWhereItWasTaken() {
+        let a = Device(spaces: ["s1"]), b = Device(spaces: ["s1"])
+        let id = UUID()
+        a.browser.insertSyncedToolTab(id: id, kind: "files", params: ["dir": "src"], title: "src", spaceId: "s1", folderId: nil)
+        // B shows it too (a Space with a folder shows every device's tool tabs).
+        b.browser.insertSyncedToolTab(id: id, kind: "files", params: ["dir": "src"], title: "src", spaceId: "s1", folderId: nil)
+        settle(a, b)
+        a.browser.setPageForTesting(id, url: BrowserModel.toolURL("files", params: ["dir": "docs"]).absoluteString, title: "docs")
+        settle(a, b)
+        XCTAssertTrue(b.browser.info(id)?.url.contains("dir=docs") == true, b.browser.info(id)?.url ?? "-")
+        XCTAssertEqual(b.browser.info(id)?.title, "docs")
+        // B restarts with nothing remembered and an older place: it takes the agreed one back, never the other way.
+        b.seen = [:]
+        b.browser.setPageForTesting(id, url: BrowserModel.toolURL("files", params: ["dir": "src"]).absoluteString, title: "src")
+        XCTAssertTrue(b.scan().isEmpty)
+    }
+
+    func testANavigationSurvivesAMoveMadeElsewhere() {
+        let a = Device(spaces: ["s1"]), b = Device(spaces: ["s1"])
+        let x = add(a, "X", "s1"), y = add(a, "Y", "s1")
+        settle(a, b)
+        b.browser.setPageForTesting(y, url: "https://y.test/mine", title: "Mine")
+        a.browser.moveTab(y, before: x)
+        let moved = a.scan()
+        // The move lands on B before B's own scan has taken its navigation in.
+        b.receive(moved)
+        XCTAssertEqual(b.browser.info(y)?.url, "https://y.test/mine")
+        settle(a, b)
+        XCTAssertEqual(a.browser.info(y)?.url, "https://y.test/mine")
+    }
+
+    func testOwnProfileIsWrittenOnlyWhenChosen() {
+        XCTAssertNil(CloudSync.recordOwnProfile(own: false, was: nil, prior: nil))
+        XCTAssertEqual(CloudSync.recordOwnProfile(own: true, was: nil, prior: nil), true)
+        XCTAssertEqual(CloudSync.recordOwnProfile(own: true, was: false, prior: nil), true)
+        // Only showing what another device chose, or not having applied it yet, never writes over it.
+        XCTAssertEqual(CloudSync.recordOwnProfile(own: false, was: nil, prior: true), true)
+        XCTAssertEqual(CloudSync.recordOwnProfile(own: false, was: false, prior: true), true)
+        XCTAssertEqual(CloudSync.recordOwnProfile(own: false, was: true, prior: true), false)
+
+        var s = Space(id: "S1", name: "One", profileId: "shared", pinned: [], noteFolders: [], createdAt: 0, updatedAt: 0)
+        let on: [String: Any] = ["ownProfile": true], off: [String: Any] = ["ownProfile": false]
+        XCTAssertEqual(CloudSync.profilePatch(s, record: on, previous: nil, defaultProfile: "shared"), "__own__")
+        XCTAssertNil(CloudSync.profilePatch(s, record: on, previous: on, defaultProfile: "shared"), "unchanged there")
+        XCTAssertNil(CloudSync.profilePatch(s, record: off, previous: on, defaultProfile: "shared"), "a named or shared one stays")
+        s.profileId = "S1"
+        XCTAssertEqual(CloudSync.profilePatch(s, record: off, previous: on, defaultProfile: "shared"), "shared")
+        XCTAssertNil(CloudSync.profilePatch(s, record: [:], previous: on, defaultProfile: "shared"), "an older record says nothing")
+    }
 }
 
 @MainActor
@@ -287,7 +364,7 @@ final class SyncIdSpellingTests: XCTestCase {
         let browser = BrowserModel()
         CloudSync.applyBrowserRecords(records.map { k, v in let (c, i) = CloudSync.split(k); return (col: c, id: i, data: v) },
                                       to: browser, order: { records[$0]?["order"] as? Double }, record: { records[$0] })
-        var seen: [String: String] = [:]
+        var seen: [String: CloudSync.SeenPage] = [:]
         let out = CloudSync.browserRecords(browser, space: sid, toolsSync: true, splitsSync: true,
                                            agreed: { records[$0]?["order"] as? Double }, prior: { records[$0] }, seen: &seen)
         XCTAssertEqual(out.keys.sorted(), records.keys.sorted())

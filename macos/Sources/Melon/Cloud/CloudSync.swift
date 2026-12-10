@@ -208,8 +208,10 @@ final class CloudSync: ObservableObject {
 
     private static let pullOverlap = 25
     private var keyring: Keyring? { CloudVault.shared.keyring }
-    /// Per tab record, the address this Mac's tab had at the last scan (see `browserRecords`).
-    private var localSeen: [String: String] = [:]
+    /// Per tab record, what this Mac's tab had at the last scan (see `browserRecords`).
+    private var localSeen: [String: SeenPage] = [:]
+    /// Per Space, its "Own profile" at the last scan (`recordOwnProfile`).
+    private var seenOwnProfile: [String: Bool] = [:]
     private var legacyMerged = false
 
     private func push() async throws {
@@ -344,10 +346,12 @@ final class CloudSync: ObservableObject {
     // MARK: Local changes → outbox
 
     private func scheduleScan() {
-        guard active else { return }
-        scanWork?.cancel()
+        // One already waiting is left to run: starting its wait over on every change put it off for as long as changes
+        // kept coming (a page renaming itself), and nothing was sent meanwhile.
+        guard active, scanWork == nil else { return }
         let w = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            self.scanWork = nil
             if self.scan() { self.syncSoon() }
         }
         scanWork = w
@@ -475,6 +479,9 @@ final class CloudSync: ObservableObject {
             // Account access (docs/ACCOUNT-ACCESS.md §5): always explicit (the record's environment kind can't tell a
             // remote Melon Server from a local folder).
             d["access"] = ["account": Self.accountAccess(s, record: prior)]
+            let own = s.profileId == s.id
+            if let v = Self.recordOwnProfile(own: own, was: seenOwnProfile[s.id], prior: prior?["ownProfile"] as? Bool) { d["ownProfile"] = v }
+            seenOwnProfile[s.id] = own
             out["spaces/\(s.id)"] = Self.canonical(d)
         }
 
@@ -545,9 +552,9 @@ final class CloudSync: ObservableObject {
                                toolTabsLocal: Bool = false,
                                agreed: (String) -> Double?,
                                prior: (String) -> [String: Any]? = { _ in nil },
-                               seen: inout [String: String]) -> [String: String] {
+                               seen: inout [String: SeenPage], now: Date = Date()) -> [String: String] {
         let native = nativeRecords(browser, space: sid, toolsSync: toolsSync, splitsSync: splitsSync, toolTabsLocal: toolTabsLocal,
-                                   agreed: { agreed(wireKey($0)) }, prior: { prior(wireKey($0)) }, seen: &seen)
+                                   agreed: { agreed(wireKey($0)) }, prior: { prior(wireKey($0)) }, seen: &seen, now: now)
         guard !wireIds.isEmpty else { return native }
         var out: [String: String] = [:]
         for (key, data) in native { out[wireKey(key)] = object(data).map { canonical(wired($0)) } ?? data }
@@ -557,9 +564,9 @@ final class CloudSync: ObservableObject {
     /// The same under this Mac's own spelling of the ids.
     ///
     /// `agreed` is a key's agreed `order`, `prior` its agreed record (what this Mac last pushed or pulled). `seen` holds,
-    /// per tab, the address this Mac's own tab had at the previous call: a record takes this Mac's address and title only
-    /// when the tab navigated HERE since then. Everything else (another device's address or title, a title that changed on
-    /// its own like an unread count, a field this Mac doesn't keep such as a split it never received) stays as agreed, so
+    /// per tab, what this Mac's own tab had at the previous call: a record takes this Mac's address and title (a tool
+    /// tab's place) only when the tab navigated HERE since then, or its page then named itself (`ownPage`). Everything else
+    /// (another device's address or title, a field this Mac doesn't keep such as a split it never received) stays as agreed, so
     /// two devices never push each other's records back and forth. That ping-pong kept rewriting busy pages' records
     /// (two Macs with the same Favorites loaded) with each device's `order` values, and a stale one could win over a move
     /// made on the other Mac: the Favorites reordered on their own.
@@ -569,7 +576,7 @@ final class CloudSync: ObservableObject {
     /// Mac: they are never written (and those this Mac wrote before are deleted, as when they close).
     private static func nativeRecords(_ browser: BrowserModel, space sid: String, toolsSync: Bool, splitsSync: Bool,
                                       toolTabsLocal: Bool, agreed: (String) -> Double?, prior: (String) -> [String: Any]?,
-                                      seen: inout [String: String]) -> [String: String] {
+                                      seen: inout [String: SeenPage], now: Date) -> [String: String] {
         var out: [String: String] = [:]
         let fs = browser.folders.filter { $0.spaceId == sid }
         func isWeb(_ u: String) -> Bool { let s = URL(string: u)?.scheme; return s == "https" || s == "http" }
@@ -641,13 +648,12 @@ final class CloudSync: ObservableObject {
             var d: [String: Any] = ["spaceId": sid, "url": t.url, "title": t.title, "pinned": t.pinned,
                                     "order": order[k] ?? (waiting[t.id]?["order"] as? Double) ?? 0]
             // The page: this Mac's when the tab navigated here since the last time, else as agreed.
-            let mine = t.url
-            let changedHere = isWeb(t.url) && seen[k].map { $0 != mine } ?? (p == nil)
-            if isWeb(t.url) { seen[k] = mine }
-            if let p, !changedHere {
-                if let u = p["url"] { d["url"] = u }
-                if let ti = p["title"] { d["title"] = ti }
-            }
+            // A tab showing something that isn't a web page keeps what is agreed.
+            let own = isWeb(t.url) ? ownPage(web: true, page: t.url, title: t.title, url: t.url, key: k,
+                                             agreedPage: p.map { $0["url"] as? String ?? "" }, prior: p, seen: &seen, now: now)
+                : (page: p == nil, title: p == nil)
+            if let p, !own.page, let u = p["url"] { d["url"] = u }
+            if let p, !own.title, let ti = p["title"] { d["title"] = ti }
             if let f = t.folderId { d["folderId"] = f.uuidString }
             if t.listPinned { d["listPinned"] = true }
             if let w = waiting[t.id] {
@@ -657,6 +663,8 @@ final class CloudSync: ObservableObject {
             if let c = t.customTitle, !c.isEmpty { d["customTitle"] = c }
             // A pinned tab's own page, so every device (and the phone) knows where it belongs when it browsed away.
             if let pu = t.pinnedURL { d["pinnedURL"] = pu; if let pt = t.pinnedTitle { d["pinnedTitle"] = pt } }
+            // The pinned page's title is agreed once: it follows the open page, which every device names its own way.
+            if let p, let was = p["pinnedTitle"], d["pinnedURL"] as? String == p["pinnedURL"] as? String { d["pinnedTitle"] = was }
             if let g = t.splitId { d["splitId"] = g.uuidString } else if let g = agreedSplit(t) { d["splitId"] = g }
             out[k] = Self.canonical(d)
         }
@@ -678,15 +686,31 @@ final class CloudSync: ObservableObject {
             // Where the tool is (the note, the folder, the line, the Git view…), so another device opens it there.
             let extra = Self.toolParams(q)
             if !extra.isEmpty { d["params"] = extra }
-            out["tooltabs/\(t.id.uuidString)"] = Self.canonical(d)
+            // The same rule as a web tab's: a Mac that only shows the tab never takes it back to its own older place.
+            let k = "tooltabs/\(t.id.uuidString)", p = prior(k)
+            let own = ownPage(web: false, page: toolPlace(d), title: t.title, url: t.url, key: k,
+                              agreedPage: p.map(toolPlace), prior: p, seen: &seen, now: now)
+            if let p, !own.page { for f in toolPlaceFields { d[f] = p[f] } }
+            if let p, !own.title, let ti = p["title"] { d["title"] = ti }
+            out[k] = Self.canonical(d)
         }
         // Split layouts, so another device shows a split as one tab and lists its views in layout order.
         if splitsSync {
             let members = Dictionary(grouping: ts + tools, by: { $0.splitId })
             for (gid, group) in members {
                 guard let gid, group.count > 1, let tree = browser.paneTreeForGroup(gid, members: group.map(\.id)) else { continue }
-                // Another computer's split with members this Mac doesn't have: its layout stays whole, as agreed.
-                if let p = prior("splits/\(gid.uuidString)"), let pt = p["tree"] as? [String: Any], Self.treeLeaves(pt) > group.count {
+                // Another computer's split with members this Mac doesn't have (never had: one closed here is gone): its
+                // layout stays whole, as agreed.
+                let here = Set(group.map(\.id))
+                let elsewhere = { (leaf: String) -> Bool in
+                    let id = UUID(uuidString: leaf)
+                    if let id, here.contains(id) { return false }
+                    let name = id?.uuidString ?? leaf
+                    return seen["tabs/\(name)"] == nil && seen["tooltabs/\(name)"] == nil
+                        && (prior("tabs/\(leaf)") ?? prior("tooltabs/\(leaf)")) != nil
+                }
+                if let p = prior("splits/\(gid.uuidString)"), let pt = p["tree"] as? [String: Any],
+                   Self.treeLeaves(pt) > group.count, Self.treeTabs(pt).contains(where: elsewhere) {
                     out["splits/\(gid.uuidString)"] = Self.canonical(p)
                     continue
                 }
@@ -699,6 +723,65 @@ final class CloudSync: ObservableObject {
             }
         }
         return out
+    }
+
+    // MARK: Whose page and title
+
+    /// What a tab showed at the last scan, and what this Mac last wrote of it.
+    struct SeenPage {
+        /// A web tab's address; a tool tab's session and place.
+        var page: String
+        /// When it last navigated here.
+        var at: Date = .distantPast
+        /// The page and title this Mac last put in the record.
+        var sent: (page: String, title: String)?
+        var titled: Date = .distantPast
+    }
+
+    /// For this long after a navigation here the page's title follows at once (it arrives after the address does).
+    static let titleSettles: TimeInterval = 10
+    /// Later changes of a title (an unread count, a terminal's spinner) at most this often, so they don't flood the account.
+    static let titleEvery: TimeInterval = 30
+
+    /// A title that only repeats the address: what a page shows before it has named itself.
+    private static func unnamed(_ title: String, _ url: String) -> Bool {
+        let t = title.hasSuffix("/") ? String(title.dropLast()) : title
+        return title.isEmpty || ((t.contains(".") || t.contains("/")) && url.contains(t))
+    }
+
+    /// Whether a tab's page and title, as this Mac has them, are this Mac's to write (core/src/cloud/records.ts).
+    private static func ownPage(web: Bool, page: String, title: String, url: String, key: String, agreedPage: String?,
+                                prior: [String: Any]?, seen: inout [String: SeenPage], now: Date) -> (page: Bool, title: Bool) {
+        let had = seen[key]
+        let navigated = had.map { $0.page != page && page != agreedPage } ?? (prior == nil)
+        var named = false
+        let agreedTitle = prior?["title"] as? String ?? ""
+        if prior != nil, !navigated, page == agreedPage, !title.isEmpty, title != agreedTitle {
+            // The record is still what this Mac wrote: its page's title is the one to follow.
+            let writer = had?.sent.map { $0.page == page && $0.title == agreedTitle } ?? false
+            named = (writer && (now.timeIntervalSince(had!.at) < titleSettles || now.timeIntervalSince(had!.titled) >= titleEvery))
+                || (web && unnamed(agreedTitle, prior?["url"] as? String ?? "") && !unnamed(title, url))
+        }
+        var next = SeenPage(page: page, at: navigated ? now : had?.page == page ? had!.at : .distantPast, sent: had?.sent,
+                            titled: had?.titled ?? .distantPast)
+        if navigated || named { next.sent = (page, title); next.titled = now }
+        seen[key] = next
+        return (navigated, navigated || named)
+    }
+
+    static let toolPlaceFields = ["sid", "runId", "path", "params"]
+    /// Which session and place a tool tab record names, to compare two.
+    static func toolPlace(_ d: [String: Any]) -> String { canonical(d.filter { toolPlaceFields.contains($0.key) }) }
+    /// The query of the tool tab a record names.
+    static func toolTabParams(_ d: [String: Any]) -> [String: String] {
+        var params: [String: String] = [:]
+        if let extra = d["params"] as? [String: Any] {
+            for (k, v) in extra { if let v = v as? String, syncedToolParam(k), !v.isEmpty { params[k] = v } }
+        }
+        for (field, param) in [("sid", "sid"), ("runId", "run"), ("path", "path")] {
+            if let v = d[field] as? String, !v.isEmpty { params[param] = v }
+        }
+        return params
     }
 
     /// Whether this Mac may read a record missing from its snapshot as deleted: always, except tool tabs, split layouts
@@ -739,7 +822,7 @@ final class CloudSync: ObservableObject {
     /// The same with nothing seen before (every page as agreed where a record exists).
     static func browserRecords(_ browser: BrowserModel, space sid: String, toolsSync: Bool, splitsSync: Bool, toolTabsLocal: Bool = false,
                                agreed: (String) -> Double?, prior: (String) -> [String: Any]? = { _ in nil }) -> [String: String] {
-        var seen: [String: String] = [:]
+        var seen: [String: SeenPage] = [:]
         return browserRecords(browser, space: sid, toolsSync: toolsSync, splitsSync: splitsSync, toolTabsLocal: toolTabsLocal,
                               agreed: agreed, prior: prior, seen: &seen)
     }
@@ -880,7 +963,9 @@ final class CloudSync: ObservableObject {
             if SyncExtras.collections.contains(col) {
                 SyncExtras.shared.apply(col: col, id: id, data: data, previous: previous)
             }
-            if col == "spaces", had[id] == nil { had[id] = previous }
+            // Spaces by id; tabs by record key.
+            let was = col == "spaces" ? id : key
+            if col == "spaces" || col == "tabs" || col == "tooltabs", had[was] == nil { had[was] = previous }
             state.base[key] = Rec(data: VaultLogic.storedForm(keyring, collection: col, data: data.map(Self.canonical)), hlc: hlc)
             state.outbox[key] = nil
             if let mine = lastLocal[key] { keptAfterApply[key] = mine }
@@ -904,7 +989,12 @@ final class CloudSync: ObservableObject {
                 if let s = model.spaces.first(where: { $0.id == c.id }) {
                     // The same icon whose image only now arrived: redraw it.
                     if adopted, (d["icon"] as? String) == s.icon { model.objectWillChange.send() }
-                    let patch = Self.lookPatch(s, record: d, previous: had[c.id])
+                    var patch = Self.lookPatch(s, record: d, previous: had[c.id])
+                    let shared = model.profiles.first { $0.name == "Default" }?.id ?? model.profiles.first?.id
+                    if let p = Self.profilePatch(s, record: d, previous: had[c.id], defaultProfile: shared) {
+                        patch["profileId"] = p
+                        seenOwnProfile[c.id] = p == "__own__"
+                    }
                     if !patch.isEmpty { model.updateSpace(c.id, patch) }
                     applyAccess(s, record: d)
                     if let incoming = SpaceLocation(record: d) { learnLocation(c.id, incoming) }
@@ -921,7 +1011,7 @@ final class CloudSync: ObservableObject {
                     let binding = loc.folder(me: me, spaceId: c.id, accountAccess: sync.accountAccess ?? true)
                     model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: nil, icon: d["icon"] as? String,
                                       accent: d["accent"] as? String, accent2: d["accent2"] as? String,
-                                      background: d["background"] as? String, sync: sync,
+                                      background: d["background"] as? String, profileId: d["ownProfile"] as? Bool == true ? "__own__" : nil, sync: sync,
                                       folderBinding: binding, created: { [weak self] _ in self?.spaceCreated(c.id) })
                 } else {
                     // A local project folder only binds when that path exists on this device; a Space on an SSH server
@@ -944,7 +1034,8 @@ final class CloudSync: ObservableObject {
                     creating[c.id] = Date()
                     model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: binding == nil ? path : nil, icon: d["icon"] as? String,
                                       accent: d["accent"] as? String, accent2: d["accent2"] as? String,
-                                      background: d["background"] as? String, ssh: binding == nil ? remoteSSH?.ssh : nil, sync: sync,
+                                      background: d["background"] as? String, ssh: binding == nil ? remoteSSH?.ssh : nil,
+                                      profileId: d["ownProfile"] as? Bool == true ? "__own__" : nil, sync: sync,
                                       folderBinding: binding, created: { [weak self] _ in self?.spaceCreated(c.id) })
                 }
             } else if model.spaces.count > 1, model.spaces.contains(where: { $0.id == c.id }) {
@@ -954,7 +1045,7 @@ final class CloudSync: ObservableObject {
         }
         if changed.contains(where: { $0.col == "spaces" }) { rankSpaces() }
         Self.applyBrowserRecords(changed, to: browser, order: baseOrder, record: { Self.object(self.state.base[$0]?.data) },
-                                 opensTool: { self.showsToolTab($0) })
+                                 previous: { had[$0] }, opensTool: { self.showsToolTab($0) })
         noteShownToolTabs(changed.filter { $0.col == "tooltabs" && $0.data != nil }.map(\.id), in: browser)
         // Once per launch: another Mac's tool tabs that arrived before this Mac showed them (older builds kept each Mac's
         // terminals and agents to itself) open now.
@@ -1012,15 +1103,17 @@ final class CloudSync: ObservableObject {
     /// `opensTool` says which tool tab records become tabs here (`opensToolTab`); a closed tool tab closes here always.
     static func applyBrowserRecords(_ changed: [(col: String, id: String, data: [String: Any]?)], to browser: BrowserModel,
                                     order: (String) -> Double?, record: (String) -> [String: Any]? = { _ in nil },
+                                    previous: (String) -> [String: Any]? = { _ in nil },
                                     opensTool: ([String: Any]) -> Bool = { _ in false }) {
         applyNativeRecords(changed.map { c in
             (col: c.col, id: uuidCollections.contains(c.col) ? UUID(uuidString: c.id)?.uuidString ?? c.id : c.id, data: c.data)
-        }, to: browser, order: { order(wireKey($0)) }, record: { record(wireKey($0)) }, opensTool: opensTool)
+        }, to: browser, order: { order(wireKey($0)) }, record: { record(wireKey($0)) }, previous: { previous(wireKey($0)) },
+           opensTool: opensTool)
     }
 
     private static func applyNativeRecords(_ changed: [(col: String, id: String, data: [String: Any]?)], to browser: BrowserModel,
                                            order: (String) -> Double?, record: (String) -> [String: Any]?,
-                                           opensTool: ([String: Any]) -> Bool) {
+                                           previous: (String) -> [String: Any]?, opensTool: ([String: Any]) -> Bool) {
         // Where this Mac has its rows now, as `order` values: what its next scan would push. A move made here that no
         // scan has taken in yet (the scan waits 1.5 s, a pull can land first) differs from the agreed values, and sorting
         // by those put the row back where it was: a Favorite dragged here jumped back. Only the records that came in
@@ -1050,7 +1143,13 @@ final class CloudSync: ObservableObject {
             if let d = c.data, let url = d["url"] as? String {
                 let fid = (d["folderId"] as? String).flatMap(UUID.init(uuidString:))
                 if browser.info(tid) != nil {
-                    browser.updateSyncedTab(id: tid, url: url, title: d["title"] as? String ?? url, spaceId: d["spaceId"] as? String,
+                    // What the other device didn't change stays as it is here: a tab only moved or renamed there may have
+                    // gone on since.
+                    let was = previous("tabs/\(c.id)")
+                    let samePage = was.map { $0["url"] as? String == url } ?? false
+                    browser.updateSyncedTab(id: tid, url: samePage ? nil : url,
+                                            title: samePage && was?["title"] as? String == d["title"] as? String ? nil : d["title"] as? String ?? url,
+                                            spaceId: d["spaceId"] as? String,
                                             pinned: d["pinned"] as? Bool ?? false, folderId: fid,
                                             listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String,
                                             pinnedURL: d["pinnedURL"] as? String, pinnedTitle: d["pinnedTitle"] as? String)
@@ -1071,20 +1170,18 @@ final class CloudSync: ObservableObject {
             if let d = c.data {
                 // A tool tab this Mac has too (the same session), changed on another device: its place follows.
                 if browser.info(tid)?.kind == .tool {
+                    // Where it is follows only when the other device took it elsewhere.
+                    let was = previous("tooltabs/\(c.id)")
+                    let moved = was.map { toolPlace($0) != toolPlace(d) } ?? true
+                    let titled = was.map { $0["title"] as? String != d["title"] as? String } ?? true
                     browser.updateSyncedToolTab(id: tid, spaceId: d["spaceId"] as? String,
                                                 folderId: (d["folderId"] as? String).flatMap(UUID.init(uuidString:)),
-                                                listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String)
+                                                listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String,
+                                                params: moved ? toolTabParams(d) : nil, title: titled ? d["title"] as? String : nil)
                     continue
                 }
                 guard browser.info(tid) == nil, opensTool(d), let kind = d["kind"] as? String else { continue }
-                var params: [String: String] = [:]
-                if let extra = d["params"] as? [String: Any] {
-                    for (k, v) in extra { if let v = v as? String, Self.syncedToolParam(k), !v.isEmpty { params[k] = v } }
-                }
-                for (field, param) in [("sid", "sid"), ("runId", "run"), ("path", "path")] {
-                    if let v = d[field] as? String, !v.isEmpty { params[param] = v }
-                }
-                browser.insertSyncedToolTab(id: tid, kind: kind, params: params, title: d["title"] as? String ?? kind.capitalized,
+                browser.insertSyncedToolTab(id: tid, kind: kind, params: toolTabParams(d), title: d["title"] as? String ?? kind.capitalized,
                                             spaceId: d["spaceId"] as? String,
                                             folderId: (d["folderId"] as? String).flatMap(UUID.init(uuidString:)),
                                             listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String)
@@ -1170,6 +1267,21 @@ final class CloudSync: ObservableObject {
             for (k, v) in orders(g, agreed: agreed) where agreed(k) != nil && out[k] == nil { out[k] = v }
         }
         return out
+    }
+
+    /// The `ownProfile` a Space's record gets (nil: none): this Mac's when switched here, else the agreed one. Never chosen
+    /// anywhere, a Space on a shared profile says nothing, so it can't switch another device's back to it.
+    static func recordOwnProfile(own: Bool, was: Bool?, prior: Bool?) -> Bool? {
+        if let was, was != own, own != prior { return own }
+        return prior ?? (own ? true : nil)
+    }
+
+    /// The profile another device's "Own profile" asks for here: "__own__", the Default profile, or nil to leave it. A
+    /// named profile chosen here is never replaced by the setting being off elsewhere.
+    static func profilePatch(_ s: Space, record d: [String: Any], previous: [String: Any]?, defaultProfile: String?) -> String? {
+        guard let own = d["ownProfile"] as? Bool, previous?["ownProfile"] as? Bool != own else { return nil }
+        if own { return s.profileId == s.id ? nil : "__own__" }
+        return s.profileId == s.id ? defaultProfile : nil
     }
 
     /// The name and look another device's Space record changes here. A value it no longer carries but had before (a
@@ -2052,6 +2164,11 @@ final class CloudSync: ObservableObject {
     /// How many tabs a split record's tree lays out.
     static func treeLeaves(_ d: [String: Any]) -> Int {
         d["tab"] is String ? 1 : ((d["children"] as? [[String: Any]]) ?? []).reduce(0) { $0 + treeLeaves($1) }
+    }
+
+    static func treeTabs(_ d: [String: Any]) -> [String] {
+        if let t = d["tab"] as? String { return [t] }
+        return ((d["children"] as? [[String: Any]]) ?? []).flatMap(treeTabs)
     }
 
     static func treeDict(_ t: PaneNode.Saved) -> [String: Any] {

@@ -898,9 +898,11 @@ final class BrowserModel: ObservableObject {
 
     func select(_ id: UUID) {
         // Another device's newer address for this tab, waiting while it was in the background: load it now.
-        if let i = tabIndex[id], tabs.indices.contains(i), let pending = tabs[i].syncedURL {
+        // (A page on screen is left alone: focusing its pane isn't opening it.)
+        if let i = tabIndex[id], tabs.indices.contains(i), !paneOrder.contains(id), let pending = tabs[i].syncedURL {
             tabs[i].syncedURL = nil
-            if let h = hosts[id], let u = URL(string: pending), pending != tabs[i].url { navigate(h, to: u) }
+            if let h = hosts[id] { if let u = URL(string: pending), pending != tabs[i].url { navigate(h, to: u) } }
+            else { tabs[i].url = pending }        // its page was unloaded meanwhile: it wakes on the new address
         }
         // Show where the tab lives: its Space, and the folders it sits in opened.
         if let t = info(id) {
@@ -2347,8 +2349,14 @@ final class BrowserModel: ObservableObject {
         if info.kind == .tool, urlChanged, let tk = Self.toolKind(for: info.url), !tk.isEmpty, tk != merged.toolKind {
             merged.toolKind = tk
         }
-        merged.url = info.url
-        merged.title = info.title
+        if merged.syncedURL != nil, !paneOrder.contains(info.id), info.kind == .web {
+            // Another device moved this tab on: what the hidden page still reports about itself no longer names it.
+        } else {
+            // Navigated here meanwhile (the page on screen): this Mac's page is the newer one.
+            if merged.syncedURL != nil, urlChanged { merged.syncedURL = nil }
+            merged.url = info.url
+            merged.title = info.title
+        }
         // The page reporting no icon only clears the tab's icon once it is on another page: unloading or discarding the
         // tab, or reloading the same page, keeps the icon it had (one the page set from script included).
         merged.faviconURL = Self.keptFavicon(reported: info.faviconURL, previous: merged.faviconURL, urlChanged: urlChanged)
@@ -2560,7 +2568,8 @@ final class BrowserModel: ObservableObject {
             let tool = t.toolKind ?? Self.toolKind(for: t.url)
             let isTool = tool != nil && !Self.nonRestorableTools.contains(tool!)
             guard isWeb || isTool else { return nil }
-            return SavedTab(id: t.id.uuidString, url: t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId,
+            // A page another device moved this tab to, not opened yet: where it is to be after a relaunch.
+            return SavedTab(id: t.id.uuidString, url: t.syncedURL ?? t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId,
                             toolKind: isTool ? tool : nil, splitId: t.splitId?.uuidString,
                             hideHeader: t.hideHeader ? true : nil, lastActive: t.lastActiveAt.timeIntervalSince1970,
                             listPinned: t.listPinned ? true : nil, title: t.title, customTitle: t.customTitle,
@@ -3065,16 +3074,31 @@ extension BrowserModel {
     }
 
     /// Another device's edit to a tool tab this Mac has too: where it sits (folder, Pinned section) and its name.
-    func updateSyncedToolTab(id: UUID, spaceId: String?, folderId: UUID?, listPinned: Bool, customTitle: String?) {
+    /// `params`/`title` nil: the other device didn't take it elsewhere or rename its page.
+    func updateSyncedToolTab(id: UUID, spaceId: String?, folderId: UUID?, listPinned: Bool, customTitle: String?,
+                             params: [String: String]? = nil, title: String? = nil) {
         guard let i = tabs.firstIndex(where: { $0.id == id && $0.kind == .tool }) else { return }
         if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid, force: true) }
         guard let j = tabs.firstIndex(where: { $0.id == id }) else { return }
         let f = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
         let lp = listPinned && f == nil && !tabs[j].pinned
-        guard tabs[j].folderId != f || tabs[j].listPinned != lp || tabs[j].customTitle != customTitle else { return }
-        tabs[j].folderId = f
-        tabs[j].listPinned = lp
-        tabs[j].customTitle = customTitle
+        var t = tabs[j]
+        t.folderId = f
+        t.listPinned = lp
+        t.customTitle = customTitle
+        if let title, !title.isEmpty { t.title = title }
+        if let params, let kind = t.toolKind ?? Self.toolKind(for: t.url) {
+            // Compared as queries: the same place can be spelled in another order.
+            let here = Dictionary((URLComponents(string: t.url)?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
+            let same = CloudSync.toolTabParams(["sid": here["sid"] ?? "", "runId": here["run"] ?? "", "path": here["path"] ?? "",
+                                                "params": here]) == params
+            if !same {
+                let url = Self.toolURL(kind, params: params).absoluteString
+                if hosts[id] != nil { t.syncedURL = url } else { t.url = url }
+            }
+        }
+        guard t != tabs[j] else { return }
+        tabs[j] = t
         persistSession()
     }
 
@@ -3110,7 +3134,8 @@ extension BrowserModel {
     }
 
     /// Apply another device's edit to a tab. The page itself is only navigated when it isn't on screen here.
-    func updateSyncedTab(id: UUID, url: String, title: String, spaceId: String?, pinned: Bool, folderId: UUID?,
+    /// `url`/`title` nil: the other device didn't change them.
+    func updateSyncedTab(id: UUID, url: String?, title: String?, spaceId: String?, pinned: Bool, folderId: UUID?,
                          listPinned: Bool = false, customTitle: String? = nil, pinnedURL: String? = nil, pinnedTitle: String? = nil) {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
         if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid, force: true) }
@@ -3130,16 +3155,19 @@ extension BrowserModel {
             // The same pinned page under its newer title (else the two Macs swapped titles back and forth).
             t.pinnedTitle = pinnedTitle
         }
-        if t.url != url, URL(string: url) != nil {
+        if let url, t.url != url, URL(string: url) != nil {
             if hosts[id] != nil {
-                // Loaded but not on screen: remembered, loaded when the tab is opened (see `syncedURL`). On screen: the
-                // page someone is looking at isn't swapped under them.
-                if !paneOrder.contains(id) { t.syncedURL = url }
+                // A loaded page isn't moved under anyone: remembered, loaded when the tab is next opened (see
+                // `syncedURL`). Off screen, the row already says where it will be.
+                t.syncedURL = url
+                if !paneOrder.contains(id), let title, !title.isEmpty { t.title = title }
             } else {
-                t.url = url; t.title = title
+                t.url = url; t.title = title ?? url
             }
-        } else if t.url == url {
-            t.syncedURL = nil
+        } else {
+            if url != nil { t.syncedURL = nil }
+            // A name that arrived after its page (a slow page, an app renaming itself): a page not loaded here takes it.
+            if hosts[id] == nil, let title, !title.isEmpty { t.title = title }
         }
         guard t != tabs[j] else { return }
         tabs[j] = t
