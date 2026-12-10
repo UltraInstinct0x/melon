@@ -105,8 +105,8 @@ How to read the evidence:
 | Server and remote runtime updates | ✅¹ | 🟡 | 🟡 | |
 | Account sign-in by emailed code | ✅¹ | ✅ | ✅ | |
 | Encrypted-sync vault: set up, approve a device, recovery key | ✅¹ | ◐ | ◐ | W/L: no reset sheet, and no system notification when a device asks to join (card in the window only) |
-| Sync: Spaces, tabs, Favorites, pinned, folders, splits, tool tabs, order, looks | ◐ | ✅ | ✅ | M: the fix for ids written in lowercase by Windows/Linux (tabs and folders deleted and copied) is in the code; the installed Mac app needs a new build |
-| Sync: a Space's "Own profile" setting | ❌ | ❌ | ❌ | Not part of the Space record |
+| Sync: Spaces, tabs, Favorites, pinned, folders, splits, tool tabs, order, looks | ✅ | ✅ | ✅ | Tested 2026-12-10 between test copies of all three on a local cloud. A tab on screen on another device moves there once you switch away. M: other computers' tool tabs are not shown, and a new Space syncs once its Sync switch is on. W/L: only the primary window syncs. Installed apps need new builds |
+| Sync: a Space's "Own profile" setting | 🟡 | 🟡 | 🟡 | Part of the Space record. Unit-tested; W/L also checked live (setting only, not a reopened page's cookies). M: pages already loaded keep their profile until reopened |
 | Sync: history | ✅¹ | ✅ | ✅ | |
 | Sync: passwords | ✅¹ | ✅ | ✅ | Default-profile passwords reach every device since the latest fix; that case was not re-driven live |
 | Sync: extensions | ✅¹ | ◐ | ✅ | W: one unexplained removal of a synced extension record, not reproduced |
