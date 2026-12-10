@@ -61,6 +61,12 @@ export function followRemoteStatus(host: Host): () => void {
 }
 
 /** Asks the Core again (after Connect / Disconnect). */
+/** Connect, or take a Space offline: its plain SSH terminals end and its server link stops (AppModel.swift `disconnectSpace`). */
+export async function setSpaceConnected(host: Host, spaceId: string, on: boolean): Promise<void> {
+  if (!on) await callCore(host, "ssh.disconnect", { spaceId }).catch(() => undefined);
+  await callCore(host, on ? "remote.connectSpace" : "remote.disconnectSpace", { spaceId }, 90_000).catch(() => undefined);
+  await refreshRemoteStatus(host);
+}
 export const refreshRemoteStatus = (host: Host) =>
   void callCore<SpaceConnection[]>(host, "remote.spaceStatus", {}, 5000).then(publish, () => {});
 

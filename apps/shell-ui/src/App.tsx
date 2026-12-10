@@ -14,14 +14,14 @@ import { Favicon, Icon } from "./icons.js";
 import { buttonLayout, WindowButtons } from "./WindowButtons.js";
 import { AddressText, Sidebar } from "./Sidebar.js";
 import { accentOf, hexColor, patchOf, useSpaces } from "./spaces.js";
-import { locationForEdit } from "./spaceLocation.js";
+import { locationForEdit, locationMoveWarning, locationOf, relinquishes } from "./spaceLocation.js";
 import { applyArc, type ArcSidebar } from "./arcImport.js";
 import { SpaceDeleteDialog } from "./SpaceDeleteDialog.js";
 import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, grainImage, meshPalette, pageBackdropColor, panelTint, parseBackground, setDesktopBlurred, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
 import { callCore } from "./core.js";
 import { ApprovalStack, SshPasswordDialog, useRemoteAsks } from "./RemoteApprovals.js";
 import { CONNECTION_TIP } from "./RemotePill.js";
-import { followRemoteStatus, refreshRemoteStatus, useRemoteConn } from "./remoteStatus.js";
+import { followRemoteStatus, refreshRemoteStatus, setSpaceConnected, useRemoteConn } from "./remoteStatus.js";
 import { PageControls } from "./PageControls.js";
 import { applyBlocking, isBlockingOn, setBlockingFor } from "./contentBlocker.js";
 const hostOf = (url?: string) => {
@@ -128,6 +128,7 @@ export function App({ host }: { host: Host }) {
   // Edit Pinned Page ▸ Edit… (the pinned tab being edited).
   const [editPinned, setEditPinned] = useState<string | null>(null);
   const [clearAsk, setClearAsk] = useState(false);
+  const [moveAsk, setMoveAsk] = useState<{ title: string; message: string; button: string; go(): void }>();
   // Install Page as App's question (macOS WebApps.swift's PromptCard), and its failure.
   const [appAsk, setAppAsk] = useState<{ id?: string; name: string; url: string; icon?: string; error?: string } | null>(null);
   useEffect(
@@ -263,7 +264,7 @@ export function App({ host }: { host: Host }) {
   const remoteId = space?.folder?.environmentId || space?.folder?.ssh ? space.id : undefined;
   const connection = useRemoteConn(remoteId) ?? null;
   useEffect(() => {
-    if (remoteId) void callCore(host, "remote.connectSpace", { spaceId: remoteId }, 90_000).catch(() => {}).then(() => refreshRemoteStatus(host));
+    if (remoteId) void callCore(host, "remote.connectSpace", { spaceId: remoteId, auto: true }, 90_000).catch(() => {}).then(() => refreshRemoteStatus(host));
   }, [host, remoteId]);
   const activeId = tabs.active[tabs.space];
   // Autofill offers, a page that won't close, unsaved editor changes, Notifications off, Install from ID / URL (Prompts.tsx).
@@ -688,7 +689,7 @@ const PAGE_RADIUS = settings.pageCorners;
     hideSidebar: () => setCollapsed(true),
     editPinned: (id) => setEditPinned(id),
     confirmClearHistory: () => setClearAsk(true),
-    setConnected: (id, on) => void callCore(host, on ? "remote.connectSpace" : "remote.disconnectSpace", { spaceId: id }, 90_000).catch(() => {}),
+    setConnected: (id, on) => void setSpaceConnected(host, id, on),
     // macOS openFile: Melon's picker when the Space has a folder, else the system's.
     openFile: () => (space?.folder && !IS_PRIVATE ? setPicker(true) : command({ type: "app.openFile" })),
     reportProblem: (kind) => setFeedback({ kind, picture: activeId ? thumbs[activeId] : undefined }),
@@ -892,7 +893,7 @@ const PAGE_RADIUS = settings.pageCorners;
             ) : undefined
           }
           crashNotice={crash.crash ? <CrashNoticeRow sending={crash.sending} send={crash.send} dismiss={crash.dismiss} /> : undefined}
-          setConnected={(on) => remoteId && void callCore(host, on ? "remote.connectSpace" : "remote.disconnectSpace", { spaceId: remoteId }, 90_000).catch(() => {})}
+          setConnected={(on) => remoteId && void setSpaceConnected(host, remoteId, on)}
           newSpace={() => setBar({ target: "space" })}
           editSpace={(id) => setBar({ target: "space", id })}
           renameSpace={(id, name) => void update(id, { name }).catch((error) => console.error(error))}
@@ -1325,6 +1326,21 @@ const PAGE_RADIUS = settings.pageCorners;
           }}
         />
       )}
+      {moveAsk && bar?.target === "space" && (
+        <>
+          <div className="scrim dim" style={{ zIndex: 44 }} onPointerDown={() => setMoveAsk(undefined)} />
+          <ConfirmDialog
+            title={moveAsk.title}
+            message={moveAsk.message}
+            action={moveAsk.button}
+            close={() => setMoveAsk(undefined)}
+            confirm={() => {
+              setMoveAsk(undefined);
+              moveAsk.go();
+            }}
+          />
+        </>
+      )}
       {clearAsk && (
         <>
           <div className="scrim dim" onPointerDown={() => setClearAsk(false)} />
@@ -1556,11 +1572,13 @@ const PAGE_RADIUS = settings.pageCorners;
               }}
               save={(input) => {
                 const editing = spaces.find((x) => x.id === bar.id);
+                const deviceOf = () => (input.server?.deviceId ? { id: input.server.deviceId, name: input.server.deviceName, serverId: input.server.environmentId } : undefined);
+                const go = () => {
                 const importInto = (profile?: string) => profile && input.importExtensions && command({ type: "extensions.importDefault", profile });
                 const done = bar.id
                   ? (async () => {
                       const patch = patchOf(input);
-                      const target = input.server?.deviceId ? { id: input.server.deviceId, name: input.server.deviceName, serverId: input.server.environmentId } : undefined;
+                      const target = deviceOf();
                       // On another device's server the Space is a copy there: this device reaches it by its id.
                       if (target && patch.folder) patch.folder = { ...patch.folder, remoteSpaceId: bar.id! };
                       // A location chosen here is the newest for every device of the account (spaceLocation.ts).
@@ -1568,6 +1586,7 @@ const PAGE_RADIUS = settings.pageCorners;
                       // Before the Space is saved: what happens to its synced records and copies.
                       if (input.stopSync) await setSpaceSync(host, bar.id!, input.stopSync);
                       await update(bar.id!, location ? { ...patch, location } : patch);
+                      if (location && relinquishes(editing, location, location.setBy)) await callCore(host, "remote.revokeSpaceAccess", { spaceId: bar.id! }, 30_000).catch(() => undefined);
                       importInto(input.ownProfile ? bar.id! : (input.profileId ?? editing?.profileId));
                     })()
                   : create(input).then(async (made) => {
@@ -1581,6 +1600,16 @@ const PAGE_RADIUS = settings.pageCorners;
                 done.catch((error) => console.error(error));
                 setPreview(undefined);
                 setBar(null);
+                };
+                // Moving a Space off the computer that hosts it ends what runs there: say so first.
+                if (!editing || locationOf(editing)?.kind !== "device") return go();
+                void callCore<{ deviceId?: string | null }>(host, "cloud.status", {}, 4000)
+                  .catch(() => undefined)
+                  .then((status) => {
+                    const warning = locationMoveWarning(locationOf(editing), patchOf(input).folder, deviceOf(), status?.deviceId ?? undefined);
+                    if (warning && editing.sync?.enabled !== false) setMoveAsk({ ...warning, go });
+                    else go();
+                  });
               }}
               remove={
                 bar.id && spaces.length > 1

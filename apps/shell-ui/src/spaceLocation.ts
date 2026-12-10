@@ -6,6 +6,7 @@
  */
 import type { Host } from "@melon/bridge";
 import { callCore } from "./core.js";
+import { onLinux } from "./os.js";
 import type { Space, SpacePatch } from "./spaces.js";
 
 type FolderBinding = NonNullable<Space["folder"]>;
@@ -170,6 +171,60 @@ export async function locationForEdit(
     ...(info?.hostname ? { serverName: info.hostname } : {}),
     ...base,
   };
+}
+
+/**
+ * What to ask before an edit moves a Space off the device that hosts it, which ends what runs there
+ * (SpaceLocation.swift `LocationMoveWarning`). Undefined when nothing is disconnected: it isn't hosted on a device now, or
+ * the choice keeps the same host.
+ */
+export function locationMoveWarning(
+  current: SpaceLocation | undefined,
+  folder: FolderBinding | null | undefined,
+  device: { id: string; name?: string; serverId: string } | undefined,
+  me: string | undefined,
+): { title: string; message: string; button: string } | undefined {
+  if (!me || current?.kind !== "device" || !current.deviceId || folder === undefined) return undefined;
+  const host = current.deviceId;
+  const here = onLinux ? "this computer" : "this PC";
+  let next: string | undefined;
+  let destination: string;
+  if (!folder || (!folder.path && !folder.ssh && !folder.environmentId)) destination = "no project folder";
+  else if (folder.ssh) destination = `the remote server ${folder.ssh}`;
+  else if (device && folder.environmentId === device.serverId) {
+    next = device.id;
+    destination = `a folder on ${device.name ?? "the other device"}`;
+  } else if (folder.environmentId) return undefined;
+  else {
+    next = me;
+    destination = `a folder on ${here}`;
+  }
+  if (next === host) return undefined;
+  const hostName = host === me ? here : (current.serverName ?? "the other device");
+  const what = host === me ? `${here[0]!.toUpperCase()}${here.slice(1)} stops hosting it` : `Every device disconnects from ${hostName}`;
+  return {
+    title: `Move this Space off ${hostName}?`,
+    message: `It will run in ${destination} instead. ${what}: terminals and agents open there end, and the Space's files on ${hostName} stay where they are but aren't part of this Space any more. All your devices follow the change.`,
+    button: "Move Space",
+  };
+}
+
+/** Whether this computer ran the Space from a folder of its own and `l` takes it elsewhere: it stops serving it. */
+export const relinquishes = (s: Space | undefined, l: SpaceLocation, me: string | undefined): boolean =>
+  !!s && s.sync?.origin !== "remote" && !s.folder?.environmentId && !s.folder?.ssh && !!s.folder?.path && !(l.kind === "device" && !!me && ownerOf(l) === me);
+
+/**
+ * A copy of a Space hosted on another computer follows that computer's server of today, as its entry in the account's
+ * device directory says: a replaced server identity gets there before the Space's record does (CloudSync
+ * `reconcileLocations`). Undefined when the folder is already right.
+ */
+export function healServer(s: Space, devices: readonly { deviceId: string; serverId?: string }[], me: string | undefined): FolderBinding | undefined {
+  const l = locationOf(s);
+  if (s.sync?.enabled === false || l?.kind !== "device" || !l.deviceId || l.deviceId === me) return undefined;
+  const serverId = devices.find((d) => d.deviceId === l.deviceId)?.serverId;
+  if (!serverId || serverId === l.serverId) return undefined;
+  const want = folderFor({ ...l, serverId }, me, s.id, accountAccessOn(s));
+  return want && !folderMatches(s.folder, want) ? want : undefined;
 }
 
 type Rec = Record<string, unknown>;

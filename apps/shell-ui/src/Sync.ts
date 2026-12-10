@@ -5,7 +5,7 @@ import { useCloudStatus } from "./Account.js";
 import { callCore } from "./core.js";
 import type { Space, SpacePatch } from "./spaces.js";
 import { adoptImageIcon, onImageIcons } from "./spaceIcons.js";
-import { locationOf, recordBinding, recordHasNoFolder } from "./spaceLocation.js";
+import { healServer, locationOf, readLocation, recordBinding, recordHasNoFolder, relinquishes } from "./spaceLocation.js";
 import { SyncExtras } from "./syncExtras.js";
 import { IS_PRIVATE, WINDOW_ROLE } from "./windowRole.js";
 import { rankedByOrder, remoteAction, snapshotOf, spacePatch, type Here, type Pending } from "./syncModel.js";
@@ -169,6 +169,19 @@ export function useCloudSync(
       if (latest.current.spaces.some((s) => s.folder?.environmentId || s.folder?.ssh))
         here.current.environments = await callCore<NonNullable<Here["environments"]>>(host, "remote.environments", {}, 8000).catch(() => here.current.environments ?? []);
       if (JSON.stringify(here.current) !== before) void pushRef.current();
+      await heal();
+    };
+    const heal = async () => {
+      if (WINDOW_ROLE !== "primary" || !latest.current.spaces.some((s) => locationOf(s)?.kind === "device")) return;
+      const { devices = [] } = await callCore<{ devices?: { deviceId: string; serverId?: string }[] }>(host, "cloud.sync.directory", {}, 8000).catch(() => ({ devices: [] }));
+      let changed = false;
+      for (const s of latest.current.spaces) {
+        const folder = healServer(s, devices, here.current.me);
+        if (!folder) continue;
+        changed = true;
+        await callCore(host, "spaces.update", { id: s.id, patch: { folder } }, 8000).catch(() => undefined);
+      }
+      if (changed) await reloadSpaces();
     };
     void learn();
     const timer = setInterval(() => void learn(), 30_000);
@@ -247,6 +260,10 @@ export function useCloudSync(
           adoptImageIcon(d.icon, d.iconImage);
           const mine = mySpaces.get(c.id);
           const patch = spacePatch(mine, c.id, d, c.previous, deviceId);
+          // Moved away from this computer on another device: it stops serving the Space to others.
+          const moved = (patch as { location?: unknown }).location;
+          const location = readLocation(moved);
+          if (location && relinquishes(mine, location, deviceId)) await callCore(host, "remote.revokeSpaceAccess", { spaceId: c.id }, 30_000).catch(() => undefined);
           await callCore(host, mine ? "spaces.update" : "spaces.create", mine ? { id: c.id, patch } : { id: c.id, ...patch, folder: patch.folder ?? undefined }, 8000).catch(() => undefined);
         }
         if (touched) {
