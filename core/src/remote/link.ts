@@ -1143,7 +1143,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     if (c.has("service.update") && (await this.selfUpdate(c, want))) return;
     const host = this.rec.sshHost;
     if (!host) {
-      this.offerUpdate(have, want, false, `${this.rec.name} can't update itself; update Melon Server on it with its installer`);
+      this.offerUpdate(have, want, false, `${this.rec.name} can't update itself: update Melon on that computer`);
       return;
     }
     const o: SshOptions = interactive
