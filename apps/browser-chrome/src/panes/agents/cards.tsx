@@ -318,11 +318,18 @@ export const SUBSCRIPTION: Record<string, string> = { claude: "Claude", codex: "
 
 /** Install a provider's CLI, then sign in, in one terminal (npm's absence is explained instead of failing silently). */
 export function installAndSignIn(pl: PlatformInfo): string {
+  const ps = Boolean(pl.powershell);
   let cmd = pl.installHint!;
-  if (/^npm /.test(cmd))
-    cmd = `if command -v npm >/dev/null 2>&1; then ${cmd}; else echo "Installing ${pl.label} needs Node.js (npm): get it from https://nodejs.org, then try again."; false; fi`;
-  if (!pl.authHint || pl.auth !== "oauth") return cmd;
+  const signIn = pl.auth === "oauth" ? pl.authHint : undefined;
   // Claude's installer puts it in ~/.local/bin, which this shell may not have on its PATH yet.
-  const auth = cmd.includes("claude.ai/install.sh") ? `"$HOME/.local/bin/claude" auth login` : pl.authHint;
-  return `${cmd} && ${auth}`;
+  const native = cmd.includes("claude.ai/install");
+  const auth = signIn && native ? (ps ? `& "$env:USERPROFILE\\.local\\bin\\claude.exe" auth login` : `"$HOME/.local/bin/claude" auth login`) : signIn;
+  const noNpm = `Installing ${pl.label} needs Node.js (npm): get it from https://nodejs.org, then try again.`;
+  if (ps) {
+    // Windows PowerShell 5.1: no `&&`; `$?` says whether the last command worked.
+    const run = auth ? `${cmd}; if ($?) { ${auth} }` : cmd;
+    return /^npm /.test(cmd) ? `if (Get-Command npm -ErrorAction SilentlyContinue) { ${run} } else { Write-Host '${noNpm}' }` : run;
+  }
+  if (/^npm /.test(cmd)) cmd = `if command -v npm >/dev/null 2>&1; then ${cmd}; else echo "${noNpm}"; false; fi`;
+  return auth ? `${cmd} && ${auth}` : cmd;
 }

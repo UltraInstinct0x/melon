@@ -58,6 +58,8 @@ export interface PlatformInfo {
   available: boolean;
   /** Shell command to install the harness CLI (shown / run when not available). */
   installHint?: string;
+  /** The commands run in Windows PowerShell (which has no `&&` or `command -v`). */
+  powershell?: boolean;
   /** Shell command that updates the CLI in place (offered when it is too old). */
   updateHint?: string;
   /** How the harness authenticates: an interactive login command, an API key, or nothing. */

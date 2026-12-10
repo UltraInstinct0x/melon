@@ -18,6 +18,7 @@ import { execFile } from "node:child_process";
 import {
   availableModels,
   availablePlatforms,
+  CLAUDE_INSTALL_POSIX,
   createAdapter,
   detectModels,
   imageMime,
@@ -53,6 +54,7 @@ import {
   type Thread,
   type TurnAttachment,
 } from "@melon/types";
+import { refreshWindowsPath } from "../platform.js";
 import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
 import type { CoreModule } from "./module.js";
@@ -719,6 +721,8 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
       "agents.platforms": async ({ force, spaceId, refreshUsage }) => {
         const space = spaceId ? await ctx.store.getSpace(spaceId) : null;
         const host = space?.folder?.ssh;
+        // "Check again" after installing a CLI: Windows only hands a new PATH to new processes.
+        if (force) await refreshWindowsPath();
         const [all] = await Promise.all([availablePlatforms({ force: Boolean(force) }), refreshUsage && !host ? refreshCodexUsage() : null]);
         if (!host) return withLimits(all);
         // Plain-SSH Space: list what the HOST has (Claude Code / Codex run there over SSH).
@@ -736,7 +740,9 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
               checkedAt: Date.now(),
             };
             const plan = currentPlanLimits(`${p.id}@${host}`);
-            return { ...p, available: Boolean(v), health, ...(plan ? { planLimits: plan } : {}) };
+            // The commands run in the host's shell, not this computer's.
+            const posix = { installHint: p.id === "claude" ? CLAUDE_INSTALL_POSIX : p.installHint, powershell: undefined };
+            return { ...p, ...posix, available: Boolean(v), health, ...(plan ? { planLimits: plan } : {}) };
           });
       },
       // Dynamic detection runs AFTER auth: merge stored secrets (API keys set via SecretField) over the

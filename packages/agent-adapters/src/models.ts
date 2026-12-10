@@ -47,6 +47,9 @@ const PLATFORM_LABELS: Record<string, string> = {
 };
 const PLATFORM_ORDER = ["claude", "codex", "cursor", "opencode"];
 
+/** Also what a plain-SSH host gets, whatever this computer runs. */
+export const CLAUDE_INSTALL_POSIX = "curl -fsSL https://claude.ai/install.sh | bash";
+
 /** Per-platform onboarding (install command · auth method · docs · context window). */
 const PLATFORM_ONBOARD: Record<
   string,
@@ -63,10 +66,8 @@ const PLATFORM_ONBOARD: Record<
 > = {
   claude: {
     // Anthropic's own installer: needs no Node, and doesn't depend on npm running the package's install script (npm 12
-    // blocks those, which leaves `claude` without its binary). Windows has no bash for it, so npm stays there.
-    installHint: process.platform === "win32"
-      ? "npm install -g @anthropic-ai/claude-code"
-      : "curl -fsSL https://claude.ai/install.sh | bash",
+    // blocks those, which leaves `claude` without its binary). Windows runs its PowerShell form.
+    installHint: process.platform === "win32" ? "irm https://claude.ai/install.ps1 | iex" : CLAUDE_INSTALL_POSIX,
     updateHint: "claude update",
     auth: "oauth",
     authHint: "claude auth login", // signs in with the Claude subscription; the Sign in button runs this in a terminal
@@ -84,7 +85,7 @@ const PLATFORM_ONBOARD: Record<
     contextWindow: 272_000,
   },
   cursor: {
-    installHint: "curl https://cursor.com/install -fsS | bash",
+    installHint: process.platform === "win32" ? "irm 'https://cursor.com/install?win32=true' | iex" : "curl https://cursor.com/install -fsS | bash",
     updateHint: "cursor-agent update",
     auth: "oauth",
     authHint: "cursor-agent login",
@@ -215,6 +216,7 @@ async function platformEntry(id: string, force: boolean): Promise<PlatformInfo> 
     id: id as AdapterId,
     label: PLATFORM_LABELS[id] ?? id,
     installHint: ob?.installHint,
+    powershell: process.platform === "win32" || undefined,
     updateHint: ob?.updateHint,
     auth: ob?.auth,
     authHint: ob?.authHint,

@@ -21,7 +21,7 @@ export { OpenCodeAdapter } from "./opencode.js";
 export { MockAdapter } from "./mock.js";
 export { imageMime } from "./util.js";
 export { createAdapter } from "./registry.js";
-export { MODELS, resolveModel, availableModels, harnessBinary, availablePlatforms, detectModels, type ModelSpec } from "./models.js";
+export { MODELS, resolveModel, availableModels, harnessBinary, availablePlatforms, detectModels, CLAUDE_INSTALL_POSIX, type ModelSpec } from "./models.js";
 export { AsyncQueue, which, lineSplitter, spawnLines, type SpawnedProc } from "./util.js";
 export { quickAuth, type QuickAuth, probeProvider, probeClaude, probeCodex, probeCursor, probeOpenCode, findClaudeBinary, findCodexBinary, findCursorBinary, findOpenCodeBinary, parseVersion } from "./detect.js";
 export { CodexRpcClient, CodexRpcError, isCodexActiveWriterError } from "./codexRpc.js";
