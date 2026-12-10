@@ -57,6 +57,8 @@ export interface SyncState {
   shown?: string[];
   /** Spaces just switched off for sync (`stopSpace`), until the shell's snapshots say so themselves. */
   stopped?: string[];
+  /** Shares still to be stopped on the service (shares.ts): "keep" leaves the copies, "remove" deletes them. */
+  shareOps?: Record<string, "keep" | "remove">;
 }
 const freshState = (accountId: string | null = null): SyncState => ({ accountId, cursor: 0, base: {}, outbox: {}, clockMs: 0, clockCounter: 0 });
 
@@ -126,6 +128,8 @@ export class CloudSync {
    *  from the record is a field the host didn't take in, not an edit (it would make two devices overwrite each other forever). */
   private keptAfterApply = new Map<string, string>();
   private unreadable = new Set<string>();
+  /** Run once a round has gone through (shares.ts). */
+  afterRound?: () => Promise<void>;
   private running = false;
   /** The round in flight, for a caller that asked for one meanwhile to wait for it. */
   private inflight: Promise<void> | null = null;
@@ -206,6 +210,7 @@ export class CloudSync {
   // ── lifecycle ──
   /** A stopped Space switched back on. */
   resumeSpace(spaceId: string): void {
+    delete this.state.shareOps?.[spaceId];
     this.load();
     if (!this.state.stopped?.includes(spaceId)) return;
     this.state.stopped = this.state.stopped.filter((id) => id !== spaceId);
@@ -536,6 +541,7 @@ export class CloudSync {
       await this.pull();
       this.reencryptOldEpochs();
       if (Object.keys(this.state.outbox).length) await this.push();
+      await this.afterRound?.();
       this.retryDelay = this.retryMs;
       this.setStatus("synced");
     } catch (e) {
@@ -847,6 +853,29 @@ export class CloudSync {
    * A Space stops syncing here (macOS CloudSync `stopSync`): `removeEverywhere` deletes its records so the copies go;
    * `keepCopies` makes the service forget them, so the copies elsewhere become their own; `detachHere` only unlinks.
    */
+  shareOps(): Record<string, "keep" | "remove"> {
+    this.load();
+    return { ...this.state.shareOps };
+  }
+
+  shareDone(spaceId: string): void {
+    delete this.state.shareOps?.[spaceId];
+    this.save();
+  }
+
+  /** The synced Spaces as the shell last gave them, and whether one it doesn't list was deleted (null: no snapshot yet). */
+  spacesView(): { live: Map<string, RecordData>; deleted(spaceId: string): boolean } | null {
+    this.load();
+    if (!this.haveSnapshot) return null;
+    const live = new Map<string, RecordData>();
+    for (const [key, text] of this.current) {
+      const [collection, id] = split(key);
+      const data = collection === "spaces" && !this.excluded.has(id) ? parse(text) : null;
+      if (data) live.set(id, data);
+    }
+    return { live, deleted: (id) => !this.excluded.has(id) && this.state.base[`spaces/${id}`]?.data === null };
+  }
+
   async stopSpace(spaceId: string, mode: "keepCopies" | "removeEverywhere" | "detachHere"): Promise<void> {
     this.load();
     const keys = Object.entries(this.state.base)
@@ -854,6 +883,7 @@ export class CloudSync {
       .map(([key]) => key);
     this.excluded.add(spaceId);
     this.state.stopped = [...new Set([...(this.state.stopped ?? []), spaceId])];
+    if (mode !== "detachHere") this.state.shareOps = { ...this.state.shareOps, [spaceId]: mode === "keepCopies" ? "keep" : "remove" };
     for (const key of this.current.keys()) if (spaceOf(split(key)[0], split(key)[1], parse(this.current.get(key)) ?? {}) === spaceId) this.current.delete(key);
     for (const key of keys) {
       if (mode === "removeEverywhere") {

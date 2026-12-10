@@ -392,3 +392,45 @@ test("a Space switched off is removed from the other devices only when asked to 
   await settle(owner, other);
   assert.deepEqual(other.spaces.map((s) => s.name).sort(), ["Keep", "Remove"]);
 });
+
+test("a Space with a folder is shared: another device asks to open it, and follows when its sync is switched off", { timeout: 120_000 }, async (t) => {
+  if (!cloud) return t.skip("no local melon-cloud (set MELON_CLOUD_DIR)");
+  const owner = new Shell("owner");
+  await owner.svc.account.start(`share-${Date.now()}@example.com`);
+  const mail = owner.svc.account.pendingEmail!;
+  await owner.svc.account.verify(cloud.codeFor(mail));
+  await owner.svc.sync.syncNow();
+  await owner.svc.vault.createVault(true);
+  owner.addSpace("shared", "Shared", { folder: { path: "/tmp/project" } });
+  owner.addSpace("plain", "Plain");
+  owner.open("st", "shared");
+  await settle(owner);
+  const other = new Shell("other");
+  await other.svc.account.start(mail);
+  await other.svc.account.verify(cloud.codeFor(mail));
+  await other.svc.sync.syncNow();
+  await admit(owner.svc, other.svc);
+  await settle(owner, other);
+  const shares = async (s: Shell) => (await s.svc.client.json<{ shares: { spaceId: string; state: string }[]; grants: { state: string }[] }>("GET", "/v1/shares", { auth: true }));
+  assert.deepEqual((await shares(owner)).shares.map((x) => `${x.spaceId}:${x.state}`), ["shared:active"], "the folderless Space isn't shared");
+
+  await other.svc.client.json("POST", "/v1/shares/shared/access", { auth: true, body: {} });
+  await owner.svc.sync.syncNow();
+  const [grant] = owner.svc.shares.status().grants;
+  assert.equal(grant?.spaceName, "Shared");
+  assert.equal(grant?.deviceName, "other");
+  assert.ok(grant?.edPub && grant.encPub);
+  await owner.svc.shares.issue(grant!.grantId, "A".repeat(96));
+  assert.deepEqual((await shares(other)).grants.map((g) => g.state), ["active"]);
+
+  await owner.svc.sync.stopSpace("shared", "keepCopies");
+  owner.spaces.find((s) => s.id === "shared")!.sync = { enabled: false };
+  owner.push();
+  await owner.svc.sync.syncNow();
+  assert.equal((await shares(owner)).shares[0]!.state, "detached");
+  await other.svc.sync.syncNow();
+  assert.deepEqual(other.svc.shares.status().detach, ["shared"]);
+  await other.svc.shares.done("shared");
+  assert.deepEqual(other.svc.shares.status().detach, []);
+  assert.ok(other.spaces.some((s) => s.id === "shared"), "the copy stays");
+});

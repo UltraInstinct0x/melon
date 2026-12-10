@@ -6,7 +6,8 @@
  *   when the request is settled elsewhere (`ssh.passwordSettled`: the Space editor's field, a timeout);
  * - a new device asks to pair with this computer's Melon Server (`pairing.request`): a card with the words to compare and
  *   the Terminal / Agents scopes; closed on `pairing.resolved` or when it expires;
- * - an MCP client asks to manage Melon's agents (`agentMcp.pairing`): a card with the access level.
+ * - an MCP client asks to manage Melon's agents (`agentMcp.pairing`): a card with the access level;
+ * - another device of the account asks to open a Space this computer owns (`cloud.shares.status`): a card naming both.
  *
  * Requests that arrived before this window listened are asked for at start (`ssh.pendingPasswords`, `pairing.pending`,
  * `agentMcp.pairings`). The cards stack in the window's top-right corner, as macOS's do in the screen's; ✕ means "decide
@@ -46,6 +47,16 @@ interface VaultRequest {
 }
 /** A device asking again is a new request: closing one card doesn't silence the next (CloudVault `requestKey`). */
 const vaultKey = (r: VaultRequest) => `${r.deviceId}@${Math.floor((r.requestedAt ?? 0) / 1000)}`;
+/** A device of the account asking to open a Space (core/src/cloud/shares.ts). */
+interface GrantRequest {
+  grantId: string;
+  spaceId: string;
+  spaceName: string;
+  deviceName: string;
+  platform?: string;
+  edPub: string;
+  encPub: string;
+}
 interface McpPairing {
   pairingId: string;
   label: string;
@@ -109,6 +120,7 @@ export interface RemoteAsks {
   pairings: PairingRequest[];
   mcp: McpPairing[];
   vault: VaultRequest[];
+  grants: GrantRequest[];
   /** This computer waits to be let into the account's encrypted sync: the words the approving device should show. */
   waiting?: string;
   closeWaiting(): void;
@@ -128,6 +140,7 @@ export function useRemoteAsks(host: Host): RemoteAsks {
   const [vault, setVault] = useState<VaultRequest[]>([]);
   const [deferred, setDeferred] = useState<Set<string>>(new Set());
   const [waiting, setWaiting] = useState<string>();
+  const [grants, setGrants] = useState<GrantRequest[]>([]);
   // Shown once for each time this computer starts waiting (CloudVault `showWaiting`).
   const waitingClosed = useRef(false);
   const [, setTick] = useState(0);
@@ -183,8 +196,17 @@ export function useRemoteAsks(host: Host): RemoteAsks {
         },
         () => undefined,
       );
+    const grantLoad = () =>
+      void callCore<{ grants?: GrantRequest[] }>(host, "cloud.shares.status" as never, {}, 6000).then(
+        (st) => alive && setGrants(st?.grants ?? []),
+        () => undefined,
+      );
     vaultLoad();
-    const vaultTimer = setInterval(vaultLoad, 5000);
+    grantLoad();
+    const vaultTimer = setInterval(() => {
+      vaultLoad();
+      grantLoad();
+    }, 5000);
     // Expired requests leave by themselves.
     const t = setInterval(() => setTick((n) => n + 1), 1000);
     // A request made before this window's event stream was up (the Core connects remote Spaces as it starts) is never
@@ -203,9 +225,10 @@ export function useRemoteAsks(host: Host): RemoteAsks {
   const shownPairings = pairings.filter((r) => r.expiresAt - now > 1000 && !deferred.has(r.requestId));
   const shownMcp = mcp.filter((r) => r.expiresAt - now > 1000 && !deferred.has(r.pairingId));
   const shownVault = vault.filter((r) => (!r.expiresAt || r.expiresAt - now > 1000) && !deferred.has(vaultKey(r)));
+  const shownGrants = grants.filter((r) => !deferred.has(r.grantId));
   const password = passwords[0];
-  const any = !!password || shownPairings.length > 0 || shownMcp.length > 0 || shownVault.length > 0 || !!waiting;
-  const key = `${password?.requestId}|${shownPairings.map((r) => r.requestId).join()}|${shownMcp.map((r) => r.pairingId).join()}|${shownVault.map(vaultKey).join()}|${waiting ?? ""}`;
+  const any = !!password || shownPairings.length > 0 || shownMcp.length > 0 || shownVault.length > 0 || shownGrants.length > 0 || !!waiting;
+  const key = `${password?.requestId}|${shownPairings.map((r) => r.requestId).join()}|${shownMcp.map((r) => r.pairingId).join()}|${shownVault.map(vaultKey).join()}|${waiting ?? ""}|${shownGrants.map((r) => r.grantId).join()}`;
   const shown = useRef(key);
   useEffect(() => {
     if (shown.current === key) return;
@@ -217,6 +240,7 @@ export function useRemoteAsks(host: Host): RemoteAsks {
     pairings: shownPairings,
     mcp: shownMcp,
     vault: shownVault,
+    grants: shownGrants,
     any,
     answerPassword: (id, pw) => {
       setPasswords((l) => l.filter((x) => x.requestId !== id));
@@ -232,6 +256,7 @@ export function useRemoteAsks(host: Host): RemoteAsks {
       setPairings((l) => l.filter((x) => x.requestId !== id));
       setMcp((l) => l.filter((x) => x.pairingId !== id));
       setVault((l) => l.filter((x) => x.deviceId !== id));
+      setGrants((l) => l.filter((x) => x.grantId !== id));
     },
   };
 }
@@ -342,6 +367,34 @@ export const ApprovalStack = forwardRef<HTMLDivElement, { host: Host; asks: Remo
           }}
           close={() => asks.later(vaultKey(r))}
         />
+      ))}
+      {asks.grants.map((r) => (
+        <ApprovalCard
+          key={r.grantId}
+          glyph={deviceGlyph(r.platform)}
+          title={`Let ${r.deviceName} open “${r.spaceName}”?`}
+          subtitle={`${platformName(r.platform)} · signed in to your Melon account`}
+          approveTitle="Approve"
+          approve={async () => {
+            // The server running the Space lets the device's key in; the grant sealed to it travels through the account.
+            const request = { edPub: r.edPub, encPub: r.encPub, name: r.deviceName, ...(r.platform ? { platform: r.platform } : {}) };
+            const { sealed } = (await callCore(host, "remote.issueGrant" as never, { spaceId: r.spaceId, request }, 90_000)) as { sealed: string };
+            await call("cloud.shares.issue", { grantId: r.grantId, sealed });
+            asks.done(r.grantId);
+          }}
+          decline={async () => {
+            await call("cloud.shares.decline", { grantId: r.grantId });
+            asks.done(r.grantId);
+          }}
+          close={() => asks.later(r.grantId)}
+        >
+          <div className="ac-body">
+            <small className="ac-note">
+              It can use this Space’s files, terminals and agents on the computer that runs it, and nothing else. You can revoke it any time by turning off the
+              Space’s sync with “Remove from all devices”.
+            </small>
+          </div>
+        </ApprovalCard>
       ))}
       {asks.mcp.map((r) => (
         <McpCard

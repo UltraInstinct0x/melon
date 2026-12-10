@@ -8,6 +8,7 @@ import { CloudClient, type CloudClientOptions } from "./client.js";
 import { CloudError } from "./errors.js";
 import type { SyncHost } from "./host.js";
 import { CloudStore } from "./store.js";
+import { CloudShares } from "./shares.js";
 import { CloudSync, type SyncOptions, type SyncStatus } from "./sync.js";
 import { CloudVault, type VaultIdentity, type VaultKeyRequest, type VaultPhase } from "./vault.js";
 import type { DeviceProfile } from "../secure/vault.js";
@@ -59,6 +60,7 @@ export class CloudService {
   readonly account: CloudAccount;
   readonly vault: CloudVault;
   readonly sync: CloudSync;
+  readonly shares: CloudShares;
   private readonly profile: () => DeviceProfile;
 
   constructor(readonly o: CloudServiceOptions) {
@@ -68,6 +70,8 @@ export class CloudService {
     this.profile = o.profile ?? (() => ({ name: hostname() || "Melon", platform: defaultPlatform() }));
     this.vault = new CloudVault(this.client, this.account, this.store, o.identity, this.profile);
     this.sync = new CloudSync(this.client, this.account, this.vault, this.store, o.host, o.sync);
+    this.shares = new CloudShares(this.client, this.account, this.vault, this.sync, () => o.host.statusChanged?.());
+    this.sync.afterRound = () => this.shares.run();
     this.vault.hooks = {
       keyringChanged: (fresh) => this.sync.keyringChanged(fresh),
       syncSoon: () => this.sync.syncSoon(),
@@ -77,6 +81,7 @@ export class CloudService {
     this.account.onSignedIn = () => this.sync.accountChanged();
     this.account.onSignedOut = (accountId) => {
       this.vault.accountChanged(accountId);
+      this.shares.clear();
       this.sync.accountChanged();
     };
     this.account.onChange = () => o.host.statusChanged?.();

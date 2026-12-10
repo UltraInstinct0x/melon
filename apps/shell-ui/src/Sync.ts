@@ -241,6 +241,46 @@ export function useCloudSync(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [on, spaces]);
 
+  // What happened to Spaces shared across the account (the Core registers the ones owned here): a copy its owner stopped
+  // or removed, access to take back for a Space deleted here (CloudSync.swift `syncShares`).
+  useEffect(() => {
+    if (!on || WINDOW_ROLE !== "primary") return;
+    let running = false;
+    const follow = async () => {
+      if (running) return;
+      running = true;
+      try {
+        const todo = await callCore<{ detach?: string[]; remove?: string[]; revoke?: string[] }>(host, "cloud.shares.status", {}, 6000);
+        let changed = false;
+        const done = (spaceId: string) => callCore(host, "cloud.shares.done", { spaceId }, 30_000);
+        for (const spaceId of todo.revoke ?? []) {
+          await callCore(host, "remote.revokeGrant", { spaceId }, 60_000).catch(() => undefined);
+          await done(spaceId);
+        }
+        for (const spaceId of [...(todo.detach ?? []), ...(todo.remove ?? [])]) {
+          const space = latest.current.spaces.find((s) => s.id === spaceId);
+          const gone = (todo.remove ?? []).includes(spaceId);
+          // The Core stops sending it first: removing a copy must not delete anything elsewhere.
+          await done(spaceId);
+          if (!space) continue;
+          changed = true;
+          // The last Space is never taken away: it stays, its sync off.
+          if (gone && latest.current.spaces.length > 1) await callCore(host, "spaces.delete", { id: spaceId }, 8000).catch(() => undefined);
+          else if (space.sync?.enabled !== false)
+            await callCore(host, "spaces.update", { id: spaceId, patch: { sync: { ...space.sync, enabled: false, detachedAt: Date.now() } } }, 8000).catch(() => undefined);
+        }
+        if (changed) await reloadSpaces();
+      } catch {
+        /* the Core is not up, or signed out: asked again */
+      } finally {
+        running = false;
+      }
+    };
+    const timer = setInterval(() => void follow(), 5000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host, on]);
+
   // What other devices changed is fetched, applied, acknowledged, and then a fresh snapshot is sent.
   useEffect(() => {
     if (!on) return;

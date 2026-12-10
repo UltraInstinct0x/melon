@@ -192,6 +192,11 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
       return { changes, ...(changes.length ? service.sync.context(changes) : {}) };
     },
     "cloud.sync.records": (p: P) => ({ records: service.sync.records(String(p.collection ?? "")) }),
+    // Space access (shares.ts): requests to answer, and what the shell has to do about copies.
+    "cloud.shares.status": () => service.shares.status(),
+    "cloud.shares.issue": (p: P) => on(async () => (await service.shares.issue(String(p.grantId ?? ""), String(p.sealed ?? "")), { ok: true })),
+    "cloud.shares.decline": (p: P) => on(async () => (await service.shares.decline(String(p.grantId ?? "")), { ok: true })),
+    "cloud.shares.done": (p: P) => on(async () => (await service.shares.done(String(p.spaceId ?? "")), { ok: true })),
     "cloud.sync.resumeSpace": (p: P) => (service.sync.resumeSpace(String(p.spaceId ?? "")), service.sync.getStatus()),
     "cloud.sync.stopSpace": (p: P) =>
       on(async () => {
