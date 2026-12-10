@@ -7,6 +7,7 @@
 import type { Host } from "@melon/bridge";
 import { forwardRef, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { useCloudStatus } from "./Account.js";
+import { locationOf as savedLocation } from "./spaceLocation.js";
 import type { StopMode } from "./Sync.js";
 import type { Environment } from "./Connections.js";
 import { callCore } from "./core.js";
@@ -180,6 +181,14 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
       .then((r) => setDevices((r.devices ?? []).filter((d) => d.deviceId !== status?.deviceId)))
       .catch(() => undefined);
   }, [host, signedIn, status?.deviceId]);
+  // Which of the account's Melon Servers are online (the Core reads their leases): the hosting computer's state.
+  const [online, setOnline] = useState<{ serverId: string; online: boolean }[]>([]);
+  useEffect(() => {
+    if (!signedIn) return;
+    void callCore<{ serverId: string; online: boolean }[]>(host, "remote.accountServers", {}, 20_000)
+      .then((list) => setOnline(Array.isArray(list) ? list : []))
+      .catch(() => undefined);
+  }, [host, signedIn]);
 
   const accentHex = hsbToHex(color);
   const nameField = useRef<HTMLInputElement>(null);
@@ -305,6 +314,17 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
       : location.kind === "local"
         ? `This PC — ${folderName(location.path)}`
         : `Remote server — ${server?.name ?? location.name ?? location.ssh?.replace(/^ssh:\/\//, "") ?? "Melon Server"}`;
+  // Hosted by another of the account's computers: its name, and whether it is reachable now (SpaceEditor.swift `deviceOnline`).
+  const onDevice = ((): { name: string; online?: boolean } | undefined => {
+    if (location.kind !== "server") return undefined;
+    const saved = savedLocation(space);
+    const id = location.deviceId ?? (saved?.kind === "device" && saved.serverId === location.environmentId ? saved.deviceId : undefined);
+    if (!id || id === status?.deviceId) return undefined;
+    const device = devices.find((d) => d.deviceId === id);
+    const serverId = device?.serverId ?? location.environmentId;
+    const name = device?.name ?? location.name ?? saved?.serverName;
+    return name ? { name, online: online.find((x) => x.serverId === serverId)?.online } : undefined;
+  })();
   const locationDetail =
     location.kind === "none"
       ? syncsToOtherDevices
@@ -312,7 +332,9 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
         : "Tools open in your home folder. Optional: a folder on this PC or a server"
       : location.kind === "local"
         ? location.path
-        : `${location.environmentId ? "Melon Server" : "SSH"} · ${location.path || "~"}`;
+        : onDevice
+          ? `${location.path || "~"} · runs on ${onDevice.name}${onDevice.online === undefined ? "" : onDevice.online ? " · online" : " · offline"}`
+          : `${location.environmentId ? "Melon Server" : "SSH"} · ${location.path || "~"}`;
 
   const localRecents = useMemo(() => {
     const current = location.kind === "local" ? location.path : undefined;
