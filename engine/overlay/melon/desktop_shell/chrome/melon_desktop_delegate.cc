@@ -6,6 +6,7 @@
 
 #include "base/base_switches.h"
 #include "base/command_line.h"
+#include "base/environment.h"
 #include "base/strings/strcat.h"
 #include "build/build_config.h"
 #include "chrome/app/startup_timestamps.h"
@@ -207,6 +208,11 @@ std::optional<int> DesktopMainDelegate::BasicStartupComplete() {
     // (a key kept in the profile) unless one is asked for.
     if (!line->HasSwitch("password-store")) {
       line->AppendSwitchASCII("password-store", "basic");
+    }
+    // The name of Melon's desktop entry (the .deb's melon.desktop): without it Chrome checks and sets
+    // "chromium-browser.desktop", so Settings never saw Melon as the default and Make Default did nothing.
+    if (auto env = base::Environment::Create(); !env->HasVar("CHROME_DESKTOP")) {
+      env->SetVar("CHROME_DESKTOP", "melon.desktop");
     }
 #endif
     // Overlay scrollbars on every page and on the shell's own UI, like the Mac: a thin pill without arrows or a track.

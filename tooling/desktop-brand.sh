@@ -14,6 +14,23 @@ WORDMARKS=(chrome/app/theme/default_100_percent/chromium/product_logo_name_22.pn
            chrome/app/theme/default_200_percent/chromium/product_logo_name_22.png chrome/app/theme/default_200_percent/chromium/product_logo_name_22_white.png
            components/resources/default_100_percent/chromium/product_logo.png components/resources/default_100_percent/chromium/product_logo_white.png
            components/resources/default_200_percent/chromium/product_logo.png components/resources/default_200_percent/chromium/product_logo_white.png)
+# The product's name where the system shows it: Windows' default apps, file types and dialogs read these strings (the
+# program's version resource and folders come from BRANDING and the install modes in each build.sh).
+python3 -I - "$SRC" <<'PY'
+import re, sys
+def rewrite(path, *changes):
+    with open(path, encoding="utf-8") as f: text = f.read()
+    new = text
+    for pattern, replacement in changes: new = re.sub(pattern, replacement, new)
+    if new != text:
+        with open(path, "w", encoding="utf-8") as f: f.write(new)
+src = sys.argv[1]
+rewrite(src + "/chrome/app/chromium_strings.grd",
+        (r'(<message name="IDS_(?:SHORT_)?PRODUCT_NAME" desc="The Chrome application[^>]*>\s*)Chromium(\s*</message>)', r'\1Melon\2'),
+        (r'Chromium is a web browser that runs webpages and applications[^\n]*', 'Melon is a web browser for your projects.'))
+rewrite(src + "/chrome/install_static/chromium_install_modes.h",
+        (r'L"Chromium (HTML|PDF) Document"', r'L"Melon \1 Document"'))
+PY
 if [ "${MELON_OFFICIAL:-0}" = "1" ] && [ "${MELON_SELF_BUILD:-${MELON_WIN_SELF_BUILD:-0}}" != "1" ]; then
   MARK="$ROOT/assets/melon-logo-soft3d-transparent.png"
   [ -f "$MARK" ] || { echo "error: no $MARK" >&2; exit 1; }
