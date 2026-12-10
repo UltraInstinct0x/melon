@@ -206,6 +206,7 @@ final class CloudSync: ObservableObject {
         }
     }
 
+    private static let pullOverlap = 25
     private var keyring: Keyring? { CloudVault.shared.keyring }
     /// Per tab record, the address this Mac's tab had at the last scan (see `browserRecords`).
     private var localSeen: [String: String] = [:]
@@ -245,8 +246,14 @@ final class CloudSync: ObservableObject {
         guard legacy || keyring != nil else { return }
         var full = false
         var seen: Set<String> = []
+        var first = true
         while true {
-            let r = try await CloudClient.shared.json("GET", "/v1/sync/pull?cursor=\(state.cursor)&limit=1000", auth: true)
+            // The first request re-reads the last few sequence numbers: the service hands a pull the account's current
+            // `seq` as its cursor, and a push another device is still writing can have bumped it before its record is
+            // visible, which would skip that record for good. Records already held are known by their clock.
+            let from = first && state.cursor > 0 ? max(0, state.cursor - Self.pullOverlap) : state.cursor
+            first = false
+            let r = try await CloudClient.shared.json("GET", "/v1/sync/pull?cursor=\(from)&limit=1000", auth: true)
             if r["reset"] as? Bool == true {
                 // Another device set up the vault meanwhile (its records were wiped): never read that as deletions.
                 if legacy { CloudVault.shared.recheck(); return }
@@ -794,6 +801,8 @@ final class CloudSync: ObservableObject {
         guard let model, let browser else { return }
         let me = CloudAccount.shared.session?.deviceId
         var changed: [(col: String, id: String, data: [String: Any]?)] = []
+        /// What each changed Space record had before.
+        var had: [String: [String: Any]] = [:]
         for r in records {
             guard let col = r["collection"] as? String, let id = r["id"] as? String, let hlc = r["hlc"] as? String else { continue }
             let key = "\(col)/\(id)"
@@ -811,6 +820,7 @@ final class CloudSync: ObservableObject {
             if SyncExtras.collections.contains(col) {
                 SyncExtras.shared.apply(col: col, id: id, data: data, previous: previous)
             }
+            if col == "spaces", had[id] == nil { had[id] = previous }
             state.base[key] = Rec(data: VaultLogic.storedForm(keyring, collection: col, data: data.map(Self.canonical)), hlc: hlc)
             state.outbox[key] = nil
             if let mine = lastLocal[key] { keptAfterApply[key] = mine }
@@ -827,12 +837,7 @@ final class CloudSync: ObservableObject {
                 if let s = model.spaces.first(where: { $0.id == c.id }) {
                     // The same icon whose image only now arrived: redraw it.
                     if adopted, (d["icon"] as? String) == s.icon { model.objectWillChange.send() }
-                    var patch: [String: Any] = [:]
-                    for k in ["name", "icon", "accent", "accent2", "background"] {
-                        let v = d[k] as? String
-                        let cur: String? = k == "name" ? s.name : k == "icon" ? s.icon : k == "accent" ? s.accent : k == "accent2" ? s.accent2 : s.background
-                        if let v, v != cur { patch[k] = v }
-                    }
+                    let patch = Self.lookPatch(s, record: d, previous: had[c.id])
                     if !patch.isEmpty { model.updateSpace(c.id, patch) }
                     applyAccess(s, record: d)
                     if let incoming = SpaceLocation(record: d) { learnLocation(c.id, incoming) }
@@ -1088,6 +1093,22 @@ final class CloudSync: ObservableObject {
             for (k, v) in orders(g, agreed: agreed) where agreed(k) != nil && out[k] == nil { out[k] = v }
         }
         return out
+    }
+
+    /// The name and look another device's Space record changes here. A value it no longer carries but had before (a
+    /// gradient's second colour, a background, an icon removed there) is cleared; one it never had is left alone.
+    static func lookPatch(_ s: Space, record d: [String: Any], previous: [String: Any]?) -> [String: Any] {
+        var patch: [String: Any] = [:]
+        let current: [(String, String?)] = [("name", s.name), ("icon", s.icon), ("accent", s.accent), ("accent2", s.accent2),
+                                            ("background", s.background)]
+        for (k, cur) in current {
+            if let v = d[k] as? String {
+                if v != cur { patch[k] = v }
+            } else if k != "name", cur != nil, previous?[k] is String {
+                patch[k] = NSNull()
+            }
+        }
+        return patch
     }
 
     /// Spaces in their synced order: the ones with an agreed position take the places such Spaces hold, in position

@@ -244,3 +244,17 @@ final class SyncConvergenceTests: XCTestCase {
         XCTAssertEqual(settle(a, b), [0])
     }
 }
+
+@MainActor
+final class SpaceLookSyncTests: XCTestCase {
+    func testALookRemovedOnAnotherDeviceIsClearedHereAndAnUnknownOneIsLeft() throws {
+        let space = try JSONDecoder().decode(Space.self, from: Data(#"{"id":"s","name":"Work","accent":"112233","accent2":"445566","background":"glass dark","icon":"A","profileId":"p","pinned":[],"noteFolders":[],"createdAt":0,"updatedAt":0}"#.utf8))
+        // The other device had a second colour and removed it; it never had a background (an older build).
+        let patch = CloudSync.lookPatch(space, record: ["name": "Work", "accent": "112233", "icon": "B"],
+                                        previous: ["name": "Work", "accent": "112233", "accent2": "445566", "icon": "A"])
+        XCTAssertEqual(patch.keys.sorted(), ["accent2", "icon"])
+        XCTAssertTrue(patch["accent2"] is NSNull)
+        XCTAssertEqual(patch["icon"] as? String, "B")
+        XCTAssertTrue(CloudSync.lookPatch(space, record: ["name": "Work"], previous: nil).isEmpty)
+    }
+}
