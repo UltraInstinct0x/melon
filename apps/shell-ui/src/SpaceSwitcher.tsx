@@ -21,6 +21,8 @@ const MIN_SLOT = 30;
 const MIN_GAP = 6;
 const PLUS_W = 30;
 const FADE_W = 22;
+/** The wheel travel that moves one Space along: less than a mouse notch. */
+const STEP_TRAVEL = 40;
 const SPACE_TYPE = "text/melon-space";
 
 interface Props {
@@ -63,16 +65,36 @@ export function SpaceSwitcher(props: Props) {
     return () => ro.disconnect();
   }, []);
 
-  // A mouse wheel turns vertically and a touchpad sideways: both move the row. Native, since React's wheel listener is
-  // passive and the row's own horizontal scrolling must not add to this.
+  // A mouse wheel turns vertically and a touchpad sideways. A row too long to fit scrolls; one that fits has nothing to
+  // scroll, so the wheel steps through the Spaces. Native, since React's wheel listener is passive and the row's own
+  // horizontal scrolling must not add to this.
+  const row = useRef(props);
+  row.current = props;
   useEffect(() => {
     const el = box.current!;
+    let travel = 0;
+    let last = 0;
+    let held = 0;
     const wheel = (e: WheelEvent) => {
-      const s = scroller.current;
-      if (!s || e.ctrlKey) return;
-      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      if (e.ctrlKey) return;
+      const delta = (Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * (e.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 1 : SLOT);
+      if (!delta) return;
       e.preventDefault();
-      s.scrollLeft += delta * (e.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? 1 : SLOT);
+      if (scroller.current) {
+        scroller.current.scrollLeft += delta;
+        return;
+      }
+      // A touchpad sends many small turns: they add up to a step, and a short hold keeps one swipe from racing along.
+      if (e.timeStamp - last > 200 || Math.sign(delta) !== Math.sign(travel)) travel = 0;
+      last = e.timeStamp;
+      if (e.timeStamp < held) return;
+      travel += delta;
+      if (Math.abs(travel) < STEP_TRAVEL) return;
+      const { spaces, current, select } = row.current;
+      const next = spaces[spaces.findIndex((x) => x.id === current) + Math.sign(travel)];
+      travel = 0;
+      held = e.timeStamp + 150;
+      if (next) select(next.id);
     };
     el.addEventListener("wheel", wheel, { passive: false });
     return () => el.removeEventListener("wheel", wheel);
