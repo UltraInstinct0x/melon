@@ -143,6 +143,8 @@ source_set("melon_desktop") {
     "//media",
     "//net",
     "//net/traffic_annotation",
+    "//services/media_session/public/cpp",
+    "//services/media_session/public/mojom",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
     "//skia",

@@ -59,7 +59,7 @@ interface Props {
   page?: Partial<PageState>;
   pages: Record<string, Partial<PageState>>;
   mute(id: string, muted: boolean): void;
-  media(id: string, action: "play" | "pause" | "next" | "previous"): void;
+  media(id: string, action: "play" | "pause" | "next" | "previous" | "pip"): void;
   showArchive(): void;
   dragging(on: boolean): void;
   extensions: readonly { id: string; name: string; icon: string }[];
@@ -323,19 +323,21 @@ export function Sidebar(props: Props) {
     activeSince.current = Date.now();
   }, [activeId]);
 
-  // The tab that last played sound stays in the now-playing card until it is dismissed.
+  // The now-playing card (macOS MediaController): the tab that played sound last, while it is off screen and not in
+  // Picture in Picture. ✕ pauses and hides it until it (or another tab) plays again.
   const [media, setMedia] = useState<string | null>(null);
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   useEffect(() => {
     const playing = Object.entries(props.pages).find(([, p]) => p.audible);
-    if (playing) {
-      setMedia(playing[0]);
-      setDismissed(false);
-    }
+    if (!playing) return;
+    if (playing[0] !== media || (dismissedAt !== null && Date.now() - dismissedAt > 3000)) setDismissedAt(null);
+    setMedia(playing[0]);
   }, [props.pages]);
   const shownNow = new Set(onScreen(tabs) ? leaves(onScreen(tabs)!) : []);
-  const mediaTab = media && !dismissed && !shownNow.has(media) ? tabs.tabs.find((t) => t.id === media && !t.asleep) : undefined;
   const mediaState = media ? props.pages[media] : undefined;
+  const session = mediaState?.media ?? undefined;
+  const playing = session?.playing ?? !!mediaState?.audible;
+  const mediaTab = media && dismissedAt === null && !session?.pip && !shownNow.has(media) ? tabs.tabs.find((t) => t.id === media && !t.asleep) : undefined;
 
   const openMenu = (tab: Tab) => (e: React.MouseEvent) => {
     e.preventDefault();
@@ -1283,29 +1285,45 @@ export function Sidebar(props: Props) {
 
       {props.coreBanner}
       {mediaTab && (
-        <div className="nowplaying">
-          <button className="np-title" title="Go to the tab" onClick={() => dispatch({ type: "select", id: mediaTab.id })}>
-            <TabIcon tab={mediaTab} size={16} />
-            <span>{label(mediaTab)}</span>
-          </button>
-          <button aria-label="Previous" onClick={() => props.media(mediaTab.id, "previous")}>
-            <Icon name="backward.end.fill" size={13} />
-          </button>
-          <button
-            aria-label={mediaState?.audible ? "Pause" : "Play"}
-            onClick={() => props.media(mediaTab.id, mediaState?.audible ? "pause" : "play")}
-          >
-            <Icon name={mediaState?.audible ? "pause.fill" : "play.fill"} size={14} />
-          </button>
-          <button aria-label="Next" onClick={() => props.media(mediaTab.id, "next")}>
-            <Icon name="forward.end.fill" size={13} />
-          </button>
-          <button aria-label={mediaState?.muted ? "Unmute tab" : "Mute tab"} onClick={() => props.mute(mediaTab.id, !mediaState?.muted)}>
-            <Icon name={mediaState?.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"} size={13} />
-          </button>
-          <button aria-label="Close player" onClick={() => setDismissed(true)}>
-            <Icon name="xmark" size={11} />
-          </button>
+        <div className="nowplaying sb-glass" role="group" aria-label="Media player">
+          <div className="np-top">
+            <button className="np-title" title="Go to the tab" aria-label={`Now playing: ${session?.title || label(mediaTab)}. Go to tab`} onClick={() => dispatch({ type: "select", id: mediaTab.id })}>
+              <span>{session?.title || label(mediaTab)}</span>
+            </button>
+            {session?.hasVideo && (
+              <button className="np-btn" aria-label="Picture in Picture" title="Picture in Picture" onClick={() => props.media(mediaTab.id, "pip")}>
+                <Icon name="pip" size={12} />
+              </button>
+            )}
+            <button
+              className="np-btn"
+              aria-label="Close player"
+              title="Close player"
+              onClick={() => {
+                if (playing) props.media(mediaTab.id, "pause");
+                setDismissedAt(Date.now());
+              }}
+            >
+              <Icon name="xmark" size={11} />
+            </button>
+          </div>
+          <div className="np-row">
+            <button className="np-icon" aria-label="Go to the tab" title="Go to the tab" onClick={() => dispatch({ type: "select", id: mediaTab.id })}>
+              <TabIcon tab={mediaTab} size={18} />
+            </button>
+            <button className="np-btn" aria-label="Previous" title="Previous" disabled={!!session && !session.hasPrevious} onClick={() => props.media(mediaTab.id, "previous")}>
+              <Icon name="backward.end.fill" size={12} />
+            </button>
+            <button className="np-btn" aria-label={playing ? "Pause" : "Play"} title={playing ? "Pause" : "Play"} onClick={() => props.media(mediaTab.id, playing ? "pause" : "play")}>
+              <Icon name={playing ? "pause.fill" : "play.fill"} size={14} />
+            </button>
+            <button className="np-btn" aria-label="Next" title="Next" disabled={!!session && !session.hasNext} onClick={() => props.media(mediaTab.id, "next")}>
+              <Icon name="forward.end.fill" size={12} />
+            </button>
+            <button className="np-btn" aria-label={mediaState?.muted ? "Unmute tab" : "Mute tab"} title={mediaState?.muted ? "Unmute tab" : "Mute tab"} onClick={() => props.mute(mediaTab.id, !mediaState?.muted)}>
+              <Icon name={mediaState?.muted ? "speaker.slash.fill" : "speaker.wave.2.fill"} size={12} />
+            </button>
+          </div>
         </div>
       )}
       {props.cloudNotice}

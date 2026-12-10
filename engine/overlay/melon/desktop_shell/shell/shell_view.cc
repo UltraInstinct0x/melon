@@ -50,7 +50,10 @@
 #include "chrome/common/chrome_paths.h"
 #include "ui/display/screen.h"
 #include "chrome/browser/devtools/devtools_window.h"
+#include "content/public/browser/media_player_id.h"
 #include "content/public/browser/media_session.h"
+#include "mojo/public/cpp/bindings/receiver.h"
+#include "services/media_session/public/mojom/media_session.mojom.h"
 #include "services/media_session/public/mojom/media_session.mojom.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "components/zoom/page_zoom.h"
@@ -615,7 +618,9 @@ class HoverBubble : public StatusBubbleViews {
   GURL url_;
 };
 
-class Page : public content::WebContentsObserver, public MediaStreamCaptureIndicator::Observer {
+class Page : public content::WebContentsObserver,
+             public MediaStreamCaptureIndicator::Observer,
+             public media_session::mojom::MediaSessionObserver {
  public:
   Page(ShellView* shell,
        std::string id,
@@ -656,6 +661,53 @@ class Page : public content::WebContentsObserver, public MediaStreamCaptureIndic
   void OnIsCapturingTabChanged(content::WebContents* c, bool) override { CaptureChanged(c); }
   void OnIsCapturingWindowChanged(content::WebContents* c, bool) override { CaptureChanged(c); }
   void OnIsCapturingDisplayChanged(content::WebContents* c, bool) override { CaptureChanged(c); }
+
+  // The sidebar's now-playing card (macOS MediaController): what the page plays, from its media session.
+  void MediaStartedPlaying(const MediaPlayerInfo&, const content::MediaPlayerId&) override { WatchMedia(); }
+  void MediaSessionInfoChanged(media_session::mojom::MediaSessionInfoPtr info) override {
+    media_info_ = std::move(info);
+    SendMedia();
+  }
+  void MediaSessionMetadataChanged(const std::optional<media_session::MediaMetadata>& metadata) override {
+    media_title_ = metadata ? base::UTF16ToUTF8(metadata->title) : std::string();
+    SendMedia();
+  }
+  void MediaSessionActionsChanged(const std::vector<media_session::mojom::MediaSessionAction>& actions) override {
+    has_previous_ = std::ranges::contains(actions, media_session::mojom::MediaSessionAction::kPreviousTrack);
+    has_next_ = std::ranges::contains(actions, media_session::mojom::MediaSessionAction::kNextTrack);
+    SendMedia();
+  }
+  void MediaSessionImagesChanged(const base::flat_map<media_session::mojom::MediaSessionImageType,
+                                                      std::vector<media_session::MediaImage>>&) override {}
+  void MediaSessionPositionChanged(const std::optional<media_session::MediaPosition>&) override {}
+  void WatchMedia() {
+    if (media_observer_.is_bound()) {
+      return;
+    }
+    content::MediaSession::Get(contents())->AddObserver(media_observer_.BindNewPipeAndPassRemote());
+  }
+  void SendMedia() {
+    base::Value media;
+    if (media_info_ && media_info_->is_controllable) {
+      const bool video = media_info_->audio_video_states &&
+                         std::ranges::any_of(*media_info_->audio_video_states, [](auto state) {
+                           return state != media_session::mojom::MediaAudioVideoState::kAudioOnly;
+                         });
+      media = base::Value(base::DictValue()
+                              .Set("playing", media_info_->playback_state ==
+                                                  media_session::mojom::MediaPlaybackState::kPlaying)
+                              .Set("title", media_title_)
+                              .Set("hasPrevious", has_previous_)
+                              .Set("hasNext", has_next_)
+                              .Set("hasVideo", video)
+                              .Set("pip", media_info_->picture_in_picture_state ==
+                                              media_session::mojom::MediaPictureInPictureState::kInPictureInPicture));
+    }
+    base::DictValue event = EventOf("page.state");
+    event.Set("page", id_);
+    event.Set("media", std::move(media));
+    shell_->SendEvent(std::move(event));
+  }
 
   views::WebView* view() { return view_; }
   // A Favorite's or pinned tab's page keeps its place: a link to another site opens in Little Melon (macOS keepsHomePage).
@@ -910,6 +962,11 @@ class Page : public content::WebContentsObserver, public MediaStreamCaptureIndic
 
   raw_ptr<ShellView> shell_;
   const std::string id_;
+  mojo::Receiver<media_session::mojom::MediaSessionObserver> media_observer_{this};
+  media_session::mojom::MediaSessionInfoPtr media_info_;
+  std::string media_title_;
+  bool has_previous_ = false;
+  bool has_next_ = false;
   bool keeps_home_ = false;
   raw_ptr<views::WebView> view_;
   std::unique_ptr<HoverBubble> hover_;
@@ -2566,6 +2623,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
           session->DidReceiveAction(media_session::mojom::MediaSessionAction::kNextTrack);
         } else if (action == "previous") {
           session->DidReceiveAction(media_session::mojom::MediaSessionAction::kPreviousTrack);
+        } else if (action == "pip") {
+          session->EnterPictureInPicture();
         }
       }
     } else if (type == "page.zoom") {

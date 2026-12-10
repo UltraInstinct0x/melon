@@ -105,7 +105,7 @@ export type Command =
   | { type: "extension.loadUnpacked"; page: PageId }
   | { type: "page.permission"; page: PageId; kind: string; value: "ask" | "allow" | "block" }
   | { type: "page.devtools"; page: PageId }
-  | { type: "page.media"; page: PageId; action: "play" | "pause" | "next" | "previous" }
+  | { type: "page.media"; page: PageId; action: "play" | "pause" | "next" | "previous" | "pip" }
   /** The answer to a password.save: save it (or the update), never for this site, or not now. */
   | { type: "password.act"; page: PageId; action: "save" | "never" | "dismiss" }
   /** Act on a download: cancel, pause, resume, open the file, show it in its folder, or forget it. */
@@ -266,6 +266,8 @@ export interface PageState {
   hoverURL?: string;
   /** The page is in full screen (a video, requestFullscreen): it fills the window and the shell hides its chrome. */
   fullscreen?: boolean;
+  /** What the page's media session plays (null once there is nothing to control), for the now-playing card. */
+  media?: { playing: boolean; title: string; hasPrevious: boolean; hasNext: boolean; hasVideo: boolean; pip: boolean } | null;
 }
 
 /** A row of a page's Back or Forward list. */
