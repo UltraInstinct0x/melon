@@ -247,6 +247,8 @@ test("capabilities: a tool's downlink carries only the events its capabilities c
   assert.equal(eventAllowed(null, "pairing.request"), true, "the trusted shell sees everything");
   assert.equal(eventAllowed("notes", "pty.status"), false);
   assert.equal(eventAllowed("notes", "agent.thread"), false);
+  assert.equal(eventAllowed("terminal", "remote.status"), true, "a terminal restarts when its Space reconnects");
+  assert.equal(eventAllowed("notes", "remote.status"), false);
   assert.equal(eventAllowed("notes", "notes.update"), true);
   assert.equal(eventAllowed("notes", "space.updated"), true);
   assert.equal(eventAllowed("terminal", "pty.exited"), true);

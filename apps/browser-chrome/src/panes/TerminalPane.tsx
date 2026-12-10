@@ -365,6 +365,15 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       if (p.state === "failed") connFailed = p.error?.message ?? "";
       setConnStatus(p.state === "reconnecting" || p.state === "failed" ? p : null);
     });
+    // The Space's connection came back after this terminal gave up reconnecting (a long drop, a sleep): start the
+    // shell again without being asked.
+    let spaceState: string | undefined;
+    const offRemote = client.on("remote.status", (p) => {
+      const state = p.spaces.find((s) => s.spaceId === spaceId)?.state;
+      const back = state === "connected" && spaceState !== undefined && spaceState !== "connected";
+      spaceState = state;
+      if (back && !disposed && disconnected && connFailed !== undefined) reconnect();
+    });
     // This view's own link to the Core dropped and came back: output sent meanwhile never reached it. Repaint from the
     // terminal's scrollback (the Core keeps it), or start over in place when the terminal is gone (the Core restarted;
     // the stable sid brings a remote shell, or a local one's saved output, back).
@@ -571,6 +580,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       unsub?.();
       unsubClose?.();
       offStatus();
+      offRemote();
       offExited();
       offDownlink();
       offResized();

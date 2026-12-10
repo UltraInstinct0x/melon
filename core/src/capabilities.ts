@@ -96,14 +96,15 @@ export function isAllowed(tool: string | null, method: string): boolean {
  * listed here (pairing requests, the server's status, privacy notices) only to the trusted shell and chrome UI.
  * Without this, a compromised page in any tool could watch terminals and agents.
  */
-const EVENT_NEEDS: Array<[RegExp, RpcMethodName | null]> = [
+const EVENT_NEEDS: Array<[RegExp, RpcMethodName | RpcMethodName[] | null]> = [
   [/^(space\.updated|space\.removed|activity\.updated|notify)$/, null],
   [/^pty\./, "pty.create"],
   [/^fs\./, "fs.read"],
   [/^git\./, "git.status"],
   [/^lsp\./, "lsp.open"],
   [/^(agent|agentMcp)\./, "agents.list"],
-  [/^remote\.status$/, "agents.list"],
+  // A terminal that gave up reconnecting starts again when its Space's connection comes back.
+  [/^remote\.status$/, ["agents.list", "pty.create"]],
   [/^task\./, "tasks.list"],
   [/^notes\./, "notes.list"],
 ];
@@ -111,7 +112,7 @@ const EVENT_NEEDS: Array<[RegExp, RpcMethodName | null]> = [
 /** May `tool` receive the Core event `event`? (null tool = trusted → always.) */
 export function eventAllowed(tool: string | null, event: string): boolean {
   if (!tool) return true;
-  for (const [re, need] of EVENT_NEEDS) if (re.test(event)) return need === null || isAllowed(tool, need);
+  for (const [re, need] of EVENT_NEEDS) if (re.test(event)) return need === null || [need].flat().some((m) => isAllowed(tool, m));
   return false;
 }
 
