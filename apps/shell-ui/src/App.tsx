@@ -1200,7 +1200,11 @@ const PAGE_RADIUS = settings.pageCorners;
             ref={card}
             at={anchor}
             items={downloads}
-            act={(id, action) => host.send({ type: "download.act", id, action })}
+            act={(id, action) => {
+              host.send({ type: "download.act", id, action });
+              // A file being dragged out: the popover goes, so that the page under it can take the drop.
+              if (action === "drag") setShowDownloads(false);
+            }}
             menu={(at, entries) => showMenu(command, at, entries)}
             openSource={(url) => {
               setShowDownloads(false);

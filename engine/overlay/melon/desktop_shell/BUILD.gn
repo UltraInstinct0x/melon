@@ -150,6 +150,7 @@ source_set("melon_desktop") {
     "//skia",
     "//third_party/blink/public:blink_headers",
     "//third_party/blink/public/common",
+    "//third_party/boringssl",
     "//third_party/cld_3/src/src:cld_3",
     "//third_party/widevine/cdm:headers",
     "//ui/aura",
@@ -183,7 +184,10 @@ source_set("melon_desktop") {
       "mfreadwrite.lib",
       "mfuuid.lib",
     ]
-    deps += [ "//third_party/libyuv" ]
+    deps += [
+      "//chrome/browser/webshare:impl",
+      "//third_party/libyuv",
+    ]
   } else {
     sources += [
       "platform/linux/frame_linux.cc",
@@ -194,6 +198,7 @@ source_set("melon_desktop") {
       "shell/capture_recorder_linux.cc",
     ]
     deps += [
+      "//components/dbus",
       "//components/viz/common",
       "//dbus",
       "//ui/gfx/x",

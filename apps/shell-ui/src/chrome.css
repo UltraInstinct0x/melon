@@ -1970,3 +1970,9 @@
 .dl-pop li.missing > :first-child {
   opacity: 0.45;
 }
+/* The file's own thumbnail or icon (DownloadThumb: 34 pt, fitted). */
+.dl-pop .file .picture {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+}

@@ -9,9 +9,11 @@
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
+#include "base/task/cancelable_task_tracker.h"
 #include "base/values.h"
 #include "components/download/public/common/download_item.h"
 #include "content/public/browser/download_manager.h"
+#include "ui/gfx/native_ui_types.h"
 
 class Profile;
 
@@ -24,8 +26,10 @@ class DownloadWatcher : public content::DownloadManager::Observer,
   DownloadWatcher(Profile* profile, Sink sink);
   ~DownloadWatcher() override;
 
-  // "cancel" | "pause" | "resume" | "open" | "show" | "remove"
-  void Act(const std::string& guid, const std::string& action);
+  // "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry" |
+  // "thumbnail" | "drag" | "share". `window` is the shell window (the share sheet's), `view` its UI (where a drag of
+  // the file starts).
+  void Act(const std::string& guid, const std::string& action, gfx::NativeWindow window, gfx::NativeView view);
 
   // content::DownloadManager::Observer:
   void OnDownloadCreated(content::DownloadManager*,
@@ -43,6 +47,7 @@ class DownloadWatcher : public content::DownloadManager::Observer,
   raw_ptr<Profile> profile_;
   raw_ptr<content::DownloadManager> manager_;
   Sink sink_;
+  base::CancelableTaskTracker icons_;
   base::WeakPtrFactory<DownloadWatcher> weak_factory_{this};
 };
 

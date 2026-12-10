@@ -2,9 +2,9 @@ import type { DownloadState } from "@melon/bridge";
 import { forwardRef, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
-import { FILE_MANAGER } from "./os";
+import { FILE_MANAGER, onLinux } from "./os";
 
-type Action = "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry";
+type Action = "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry" | "thumbnail" | "drag" | "share";
 
 interface Props {
   items: readonly DownloadState[];
@@ -17,8 +17,8 @@ interface Props {
   openSource?(url: string): void;
 }
 
-/** The row's right-click menu (DownloadsPopover.menu): what applies to the download in its current state. (No Share:
- *  Windows has no share sheet for a file outside a page.) */
+/** The row's right-click menu (DownloadsPopover.menu): what applies to the download in its current state. (Share is
+ *  Windows' share sheet; Linux desktops have none.) */
 export function downloadMenu(d: DownloadState, act: (id: string, action: Action) => void, openSource?: (url: string) => void): MenuEntry[] {
   const file = d.state === "done" && !!d.path && !d.missing;
   const going = d.state === "active" || d.state === "paused";
@@ -28,6 +28,7 @@ export function downloadMenu(d: DownloadState, act: (id: string, action: Action)
     out.push({ label: "Open", icon: "arrow.up.right", run: () => act(d.id, "open") });
     out.push({ label: "Open With…", icon: "arrow.up.right", run: () => act(d.id, "openWith") });
     out.push({ label: "Show in folder", icon: "folder", run: () => act(d.id, "show") });
+    if (!onLinux) out.push(null, { label: "Share…", icon: "square.and.arrow.up", run: () => act(d.id, "share") });
     out.push(null, { label: "Copy", icon: "doc.on.doc", keys: "Ctrl+C", run: () => act(d.id, "copy") }, null);
   } else if (going) {
     out.push(
@@ -47,7 +48,7 @@ export function downloadMenu(d: DownloadState, act: (id: string, action: Action)
   const source = d.source && /^https?:/i.test(d.source) ? d.source : undefined;
   out.push({ label: "Open Source Page", icon: "globe", disabled: !source || !openSource, run: () => source && openSource?.(source) });
   out.push(null);
-  if (file) out.push({ label: "Move to Recycle Bin", icon: "trash", keys: "Ctrl+Delete", destructive: true, run: () => act(d.id, "trash") });
+  if (file) out.push({ label: onLinux ? "Move to Trash" : "Move to Recycle Bin", icon: "trash", keys: "Ctrl+Delete", destructive: true, run: () => act(d.id, "trash") });
   if (!going) out.push({ label: "Remove from List", icon: "minus", keys: "Delete", run: () => act(d.id, "remove") });
   return out;
 }
@@ -106,12 +107,12 @@ const KIND: Record<string, string> = {
 
 /** A page with its corner folded, its kind drawn on it, and the download's state as a badge (DownloadThumb): a progress
  * ring while it runs or waits, the failure mark when it failed. */
-export function FileTile({ name, state, progress }: { name: string; state: DownloadState["state"]; progress: number }) {
+export function FileTile({ name, state, progress, picture }: { name: string; state: DownloadState["state"]; progress: number; picture?: string }) {
   const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
   const kind = KIND[ext] ?? "file";
   return (
     <span className="file">
-      <svg viewBox="0 0 28 34" aria-hidden="true">
+      {picture && state === "done" ? <img className="picture" alt="" src={picture} draggable={false} /> : <svg viewBox="0 0 28 34" aria-hidden="true">
         <path className="sheet" d="M3 1.5h15.500L25.500 8.500V32.500H3z" />
         <path className="fold" d="M18.500 1.500V8.500h7" />
         {kind === "zip" && <path className="mark" d="M14 4v2M14 7.500v2M14 11v2M12.500 14.500h3v4h-3z" />}
@@ -127,7 +128,7 @@ export function FileTile({ name, state, progress }: { name: string; state: Downl
             {ext.slice(0, 4).toUpperCase()}
           </text>
         )}
-      </svg>
+      </svg>}
       {(state === "active" || state === "paused") && (
         <i className="badge">
           <svg className="ring" viewBox="0 0 12 12" aria-hidden="true">
@@ -152,6 +153,15 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
   const [leaving, setLeaving] = useState<ReadonlySet<string>>(new Set());
   const speedOf = useSpeeds(items);
   const shown = items.filter((d) => d.state !== "cancelled").slice(0, 12);
+  // The finished files' thumbnails or icons, asked for once each.
+  const asked = useRef(new Set<string>());
+  useEffect(() => {
+    for (const d of shown) {
+      if (d.state !== "done" || d.missing || d.thumbnail || asked.current.has(d.id)) continue;
+      asked.current.add(d.id);
+      act(d.id, "thumbnail");
+    }
+  });
   const live = shown.filter((d) => d.state === "active");
   const total = live.reduce((sum, d) => sum + speedOf(d), 0);
   const summary =
@@ -183,7 +193,7 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
           const d = shown[i]!;
           act(d.id, d.state === "done" ? "open" : "show");
         } else if (e.key === "Delete" && e.ctrlKey && i >= 0 && shown[i]!.state === "done" && !shown[i]!.missing) {
-          // Ctrl+Delete: to the Recycle Bin (the Mac's ⌘⌫).
+          // Ctrl+Delete: to the Recycle Bin, Linux's Trash (the Mac's ⌘⌫).
           act(shown[i]!.id, "trash");
         } else if (e.key === "c" && e.ctrlKey && i >= 0 && shown[i]!.state === "done" && !shown[i]!.missing) {
           act(shown[i]!.id, "copy");
@@ -263,13 +273,12 @@ export const Downloads = forwardRef<HTMLDivElement, Props>(function Downloads({ 
               // A finished file drags out as the file (Explorer, a mail, a chat), as the Mac's row does.
               draggable={d.state === "done" && !!d.path && !d.missing}
               onDragStart={(e) => {
-                const url = `file:///${d.path.replace(/\\/g, "/").replace(/^\/+/, "")}`;
-                e.dataTransfer.setData("DownloadURL", `application/octet-stream:${d.name}:${url}`);
-                e.dataTransfer.setData("text/uri-list", url);
-                e.dataTransfer.effectAllowed = "copy";
+                // The window starts the file's own drag (Chrome's, as its downloads page does).
+                e.preventDefault();
+                act(d.id, "drag");
               }}
             >
-              <FileTile name={d.name} state={d.state} progress={d.total > 0 ? d.received / d.total : 0} />
+              <FileTile name={d.name} state={d.state} picture={d.missing ? undefined : d.thumbnail} progress={d.total > 0 ? d.received / d.total : 0} />
               <div className="what">
                 <strong title={d.path}>{d.name || "Download"}</strong>
                 {going && d.total > 0 && (

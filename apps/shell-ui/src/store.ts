@@ -349,8 +349,10 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
         } else if (event.type === "download.state") {
           const { type: _, ...item } = event;
           setDownloads((all) =>
-            all.some((d) => d.id === item.id) ? all.map((d) => (d.id === item.id ? item : d)) : [item, ...all],
+            all.some((d) => d.id === item.id) ? all.map((d) => (d.id === item.id ? { ...item, thumbnail: d.thumbnail } : d)) : [item, ...all],
           );
+        } else if (event.type === "download.thumbnail") {
+          setDownloads((all) => all.map((d) => (d.id === event.id ? { ...d, thumbnail: event.data } : d)));
         } else if (event.type === "download.removed") {
           setDownloads((all) => all.filter((d) => d.id !== event.id));
         } else if (event.type === "permission.request") {

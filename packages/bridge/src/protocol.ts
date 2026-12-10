@@ -110,7 +110,7 @@ export type Command =
   | { type: "password.act"; page: PageId; action: "save" | "never" | "dismiss" }
   /** Act on a download: cancel, pause, resume, open the file, show it in its folder, or forget it. */
   /** "folder" opens the Downloads folder (any id). */
-  | { type: "download.act"; id: string; action: "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry" }
+  | { type: "download.act"; id: string; action: "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry" | "thumbnail" | "drag" | "share" }
   /** The answer to a permission.request. */
   | { type: "permission.respond"; id: string; allow: boolean }
   /** Automatic Picture in Picture on a tab switch: `enter` on the tab left behind, not on the one in front. */
@@ -306,6 +306,8 @@ export interface DownloadState {
   source?: string;
   /** Finished, but the file is no longer where it was saved. */
   missing?: boolean;
+  /** The file's thumbnail or icon, a data: URL (asked for with `download.act` "thumbnail"). */
+  thumbnail?: string;
 }
 
 export type Event =
@@ -324,6 +326,7 @@ export type Event =
   | { type: "page.focused"; page: PageId }
   | ({ type: "download.state" } & DownloadState)
   | { type: "download.removed"; id: string }
+  | { type: "download.thumbnail"; id: string; data: string }
   | { type: "extensions.list"; page: PageId; items: readonly { id: string; name: string; icon: string; enabled?: boolean; hasOptions?: boolean; hasSidePanel?: boolean; panelOpen?: boolean }[] }
   /** `newTab`: chosen with a middle click or Ctrl; `shift`: with Shift. */
   | { type: "menu.picked"; token: string; index: number; newTab?: boolean; shift?: boolean }

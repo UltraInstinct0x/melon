@@ -2376,7 +2376,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     PasswordAction(command);
   } else if (type == "download.act") {
     for (auto& [profile, watcher] : downloads_) {
-      watcher->Act(String(command, "id"), String(command, "action"));
+      watcher->Act(String(command, "id"), String(command, "action"), widget->GetNativeWindow(),
+                   ui_contents_->GetNativeView());
       if (String(command, "action") == "folder") {
         break;  // One folder window, not one per profile.
       }
