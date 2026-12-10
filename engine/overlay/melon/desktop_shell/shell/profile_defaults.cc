@@ -14,6 +14,8 @@
 #include "chrome/common/pref_names.h"
 #include "components/password_manager/core/common/password_manager_pref_names.h"
 #include "components/prefs/pref_service.h"
+#include "extensions/browser/extension_util.h"
+#include "extensions/common/features/feature_developer_mode_only.h"
 #include "melon/desktop_shell/shell/content_blocker.h"
 #include "melon/desktop_shell/shell/settings_prefs.h"
 #include "third_party/blink/public/common/peerconnection/webrtc_ip_handling_policy.h"
@@ -65,6 +67,12 @@ void ApplyProfileDefaults(Profile* profile) {
   }
   prefs->SetDefaultPrefValue(prefs::kWebRTCIPHandlingPolicy,
                              base::Value(blink::kWebRTCIPHandlingDefault));
+  // Developer mode on, as on macOS (melon_engine.mm): without it Chrome disables an unpacked extension as soon as
+  // Load Unpacked Extension… has installed it.
+  if (!prefs->GetBoolean(prefs::kExtensionsUIDeveloperMode)) {
+    prefs->SetBoolean(prefs::kExtensionsUIDeveloperMode, true);
+  }
+  extensions::SetCurrentDeveloperMode(extensions::util::GetBrowserContextId(profile), true);
   // Settings ▸ General ▸ Search suggestions, once the shell UI has said.
   ApplySettingsPrefs(profile);
   ApplyContentBlocker(profile);

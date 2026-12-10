@@ -941,7 +941,7 @@ const PAGE_RADIUS = settings.pageCorners;
           runExtension={(id, rect) => activeId && command({ type: "extension.act", page: activeId, id, x: Math.round(rect.x), y: Math.round(rect.bottom), width: Math.round(rect.width), height: 0 })}
           extensionMenu={(id, e) => {
             const x = activeId ? (extensions[activeId] ?? []).find((y) => y.id === id) : undefined;
-            if (activeId && x) showMenu(command, e, extensionMenu(menus.ctx, activeId, x));
+            if (activeId && x) showMenu(command, e, extensionMenu(menus.ctx, activeId, x, false));
           }}
           openExtensions={() => openTab("chrome://extensions", "tab")}
           dragging={setDragTab}
@@ -1583,8 +1583,8 @@ const PAGE_RADIUS = settings.pageCorners;
           </div>
         </div>
       )}
-      {prompts.active && !bar && !panel && !showSettings && (
-        prompts.render(
+      {(prompts.active || translator.active) && !bar && !panel && !showSettings && (
+        (prompts.active ? prompts : translator).render(
           card,
           (() => {
             const f = (JSON.parse(frames) as { page: string; y: number; x: number; width: number }[]).find((x) => x.page === activeId);

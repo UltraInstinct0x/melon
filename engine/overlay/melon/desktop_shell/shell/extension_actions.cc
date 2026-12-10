@@ -39,6 +39,7 @@
 #include "extensions/common/icons/extension_icon_set.h"
 #include "extensions/common/manifest_handlers/icons_handler.h"
 #include "extensions/common/manifest_handlers/options_page_info.h"
+#include "extensions/browser/disable_reason.h"
 #include "extensions/browser/extension_registrar.h"
 #include "extensions/browser/uninstall_reason.h"
 #include "extensions/common/mojom/view_type.mojom.h"
@@ -415,24 +416,41 @@ GURL SidePanelUrl(Profile* profile, const extensions::Extension& ext, int tab_id
 base::ListValue ListExtensionActions(Profile* profile) {
   base::ListValue out;
   auto* registry = profile ? extensions::ExtensionRegistry::Get(profile) : nullptr;
-  auto* actions =
-      profile ? extensions::ExtensionActionManager::Get(profile) : nullptr;
-  if (!registry || !actions) {
+  if (!registry) {
     return out;
   }
-  for (const auto& ext : registry->enabled_extensions()) {
-    if (!actions->GetExtensionAction(*ext)) {
-      continue;
+  // Turned-off extensions stay in the grid (faded, with Enabled in their menu), as on macOS.
+  auto add = [&](const extensions::ExtensionSet& set, bool enabled) {
+    for (const auto& ext : set) {
+      // Not ExtensionActionManager, which has no action for an extension that is turned off.
+      if (!extensions::ActionInfo::GetExtensionActionInfo(ext.get())) {
+        continue;
+      }
+      base::DictValue item;
+      item.Set("id", ext->id());
+      item.Set("name", ext->name());
+      item.Set("icon", IconOf(*ext));
+      item.Set("enabled", enabled);
+      item.Set("hasOptions", extensions::OptionsPageInfo::HasOptionsPage(ext.get()));
+      item.Set("hasSidePanel", extensions::SidePanelInfo::HasSidePanel(ext.get()));
+      out.Append(std::move(item));
     }
-    base::DictValue item;
-    item.Set("id", ext->id());
-    item.Set("name", ext->name());
-    item.Set("icon", IconOf(*ext));
-    item.Set("hasOptions", extensions::OptionsPageInfo::HasOptionsPage(ext.get()));
-    item.Set("hasSidePanel", extensions::SidePanelInfo::HasSidePanel(ext.get()));
-    out.Append(std::move(item));
-  }
+  };
+  add(registry->enabled_extensions(), true);
+  add(registry->disabled_extensions(), false);
   return out;
+}
+
+void SetExtensionEnabled(Profile* profile, const std::string& id, bool enabled) {
+  auto* registrar = extensions::ExtensionRegistrar::Get(profile);
+  if (!registrar) {
+    return;
+  }
+  if (enabled) {
+    registrar->EnableExtension(id);
+  } else {
+    registrar->DisableExtension(id, {extensions::disable_reason::DISABLE_USER_ACTION});
+  }
 }
 
 void RunExtensionAction(Profile* profile,

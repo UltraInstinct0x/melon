@@ -4,6 +4,7 @@ import type { MenuEntry } from "../menu.js";
 import type { Space } from "../spaces.js";
 import { isToolURL, toolFor } from "../tools.js";
 import { hasShareableLink, titleOf, type CommandContext } from "./commands.js";
+import { isPinned, togglePinned } from "../pinnedExtensions.js";
 
 /**
  * The sidebar's and the panes' right-click menus, item for item as macOS builds them (paths are
@@ -443,13 +444,34 @@ export function pageControlsMore(ctx: MenuContext, extensions: { loadUnpacked?()
   ];
 }
 
-/** An extension's action button (UI/ExtensionsUI.swift:87-94). */
-export function extensionMenu(ctx: MenuContext, page: string, extension: { id: string; hasOptions?: boolean; hasSidePanel?: boolean; panelOpen?: boolean }): MenuEntry[] {
+/** An extension's menu: on its tile in the controls popover (`grid`) or its pinned button in the toolbar, as macOS's
+ * ExtensionTile and ExtensionToolbarButton (UI/BrowserControls.swift), plus Open Side Panel. */
+export function extensionMenu(
+  ctx: MenuContext,
+  page: string,
+  extension: { id: string; enabled?: boolean; hasOptions?: boolean; hasSidePanel?: boolean; panelOpen?: boolean },
+  grid: boolean,
+): MenuEntry[] {
+  const enabled = extension.enabled !== false;
   return [
-    ...(extension.hasSidePanel
+    ...(grid
+      ? [
+          { label: isPinned(extension.id) ? "Unpin from Toolbar" : "Pin to Toolbar", run: () => togglePinned(extension.id) },
+          {
+            label: "Enabled",
+            checked: enabled,
+            run: () => {
+              ctx.command({ type: "extension.manage", page, id: extension.id, action: enabled ? "disable" : "enable" });
+              // As on macOS, open pages reload so content scripts come and go with the extension.
+              for (const t of ctx.tabs.tabs) if (/^https?:/.test(t.url) && !t.asleep) ctx.command({ type: "page.reload", page: t.id });
+            },
+          },
+        ]
+      : [{ label: "Unpin from Toolbar", run: () => togglePinned(extension.id) }]),
+    ...(extension.hasSidePanel && enabled
       ? [{ label: extension.panelOpen ? "Close Side Panel" : "Open Side Panel", run: () => ctx.command({ type: "extension.sidepanel", page, id: extension.id }) }]
       : []),
-    ...(extension.hasOptions !== false
+    ...(extension.hasOptions !== false && enabled
       ? [{ label: "Options", run: () => ctx.command({ type: "extension.manage", page, id: extension.id, action: "options" }) }]
       : []),
     { label: "Remove", destructive: true, run: () => ctx.command({ type: "extension.manage", page, id: extension.id, action: "remove" }) },

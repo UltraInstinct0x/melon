@@ -3,6 +3,7 @@ import { forwardRef, useState, type MouseEvent } from "react";
 import { Icon, type IconName } from "./icons.js";
 import { phrase, describe, type PendingPermission } from "./permissions.js";
 import { Toggle } from "./settingsKit.js";
+import { usePinnedExtensions } from "./pinnedExtensions.js";
 
 type Choice = "ask" | "allow" | "block";
 const PERMISSIONS: { kind: string; name: string; icon: IconName }[] = [
@@ -21,9 +22,9 @@ interface Props {
   /** A permission the page asks for now, answered at the top (PermissionRequestBanner). */
   request?: PendingPermission;
   answer(allow: boolean): void;
-  extensions: readonly { id: string; name: string; icon: string }[];
+  extensions: readonly { id: string; name: string; icon: string; enabled?: boolean }[];
   runExtension(id: string, at: DOMRect): void;
-  /** An extension's Options / Remove menu (right-click on its tile, as macOS ExtensionsUI). */
+  /** An extension's Pin / Enabled / Options / Remove menu (right-click on its tile, as macOS BrowserControls). */
   extensionMenu?(id: string, e: MouseEvent<HTMLElement>): void;
   openExtensions(): void;
   zoom(action: "in" | "out" | "reset"): void;
@@ -63,6 +64,7 @@ export const PageControls = forwardRef<HTMLDivElement, Props>(function PageContr
   const hasPage = !!page.url;
   const local = !!page.url && /^http:\/\/(localhost|127\.|\[::1\])/.test(page.url);
   const [showAll, setShowAll] = useState(false);
+  const pins = usePinnedExtensions();
   // Permissions this site has an answer for show by themselves; the rest stay behind the disclosure.
   const decided = PERMISSIONS.filter((p) => (page.permissions?.[p.kind] ?? "ask") !== "ask");
   const shown = showAll ? PERMISSIONS : decided;
@@ -132,13 +134,19 @@ export const PageControls = forwardRef<HTMLDivElement, Props>(function PageContr
           </span>
         ) : (
           props.extensions.map((x) => (
-            <button key={x.id} className="tile" title={x.name} onClick={(e) => props.runExtension(x.id, e.currentTarget.getBoundingClientRect())}
+            <button key={x.id} className={x.enabled === false ? "tile off" : "tile"} title={x.name} aria-label={x.enabled === false ? `${x.name}, disabled` : x.name}
+              onClick={(e) => x.enabled !== false && props.runExtension(x.id, e.currentTarget.getBoundingClientRect())}
               onContextMenu={(e) => {
                 e.preventDefault();
                 props.extensionMenu?.(x.id, e);
               }}
             >
               {x.icon ? <img src={x.icon} alt="" /> : <Icon name="puzzlepiece.extension.fill" size={15} />}
+              {pins.has(x.id) && (
+                <span className="pin" aria-hidden>
+                  <Icon name="pin.fill" size={7} />
+                </span>
+              )}
             </button>
           ))
         )}

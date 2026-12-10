@@ -787,6 +787,21 @@
   width: 22px;
   height: 22px;
 }
+.controls-pop .exts .tile {
+  position: relative;
+}
+/* A turned-off extension (macOS ExtensionTile) and the mark of one pinned to the toolbar. */
+.controls-pop .exts .tile.off > img,
+.controls-pop .exts .tile.off > svg {
+  opacity: 0.4;
+}
+.controls-pop .exts .tile .pin {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: grid;
+  color: var(--accent, var(--m-color-text-muted));
+}
 .controls-pop .exts .tile:not(:disabled):hover,
 .controls-pop .exts .add:not(:disabled):hover {
   background: var(--m-color-elevated-hover);

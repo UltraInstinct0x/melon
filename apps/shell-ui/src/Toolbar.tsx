@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
 import type { MenuContext } from "./menus/contextMenus.js";
+import { usePinnedExtensions } from "./pinnedExtensions.js";
 import { isStartURL, isToolURL, toolFor } from "./tools.js";
 
 /** What the toolbar needs from the window beyond the sidebar's props. */
@@ -23,9 +24,9 @@ interface Props {
   tabs: TabsState;
   page?: Partial<PageState & { progress: number }>;
   downloads: readonly DownloadState[];
-  extensions: readonly { id: string; name: string; icon: string }[];
+  extensions: readonly { id: string; name: string; icon: string; enabled?: boolean }[];
   runExtension(id: string, at: DOMRect): void;
-  /** An extension button's right-click menu (Open Side Panel, Options, Remove). */
+  /** An extension button's right-click menu (Unpin from Toolbar, Open Side Panel, Options, Remove). */
   extensionMenu?(id: string, e: React.MouseEvent<HTMLElement>): void;
   showControls(): void;
   showDownloads(): void;
@@ -132,6 +133,9 @@ export function Toolbar(props: Props) {
   const historyMenu = useHistoryMenu(props.menus?.backForwardMenu);
   const activeId = tabs.active[tabs.space];
   const active = tabs.tabs.find((t) => t.id === activeId);
+  // Only the extensions pinned to the toolbar (macOS PinnedExtensionsStrip); the controls popover has all of them.
+  const pins = usePinnedExtensions();
+  const pinned = props.extensions.filter((x) => pins.has(x.id) && x.enabled !== false);
   const url = active?.url ?? "";
   const tool = active ? toolFor(url) : undefined;
   const web = !!active && !isToolURL(url) && !isStartURL(url) && !!url;
@@ -257,9 +261,9 @@ export function Toolbar(props: Props) {
       >
         <Icon name="rectangle.split.2x1" size={13} />
       </button>
-      {props.extensions.length > 0 && (
+      {pinned.length > 0 && (
         <div className="extensions">
-          {props.extensions.map((x) => (
+          {pinned.map((x) => (
             <button key={x.id} title={x.name} aria-label={x.name} onClick={(e) => props.runExtension(x.id, e.currentTarget.getBoundingClientRect())} onContextMenu={(e) => { e.preventDefault(); props.extensionMenu?.(x.id, e); }}>
               {x.icon ? <img src={x.icon} alt="" /> : <Icon name="puzzlepiece.extension.fill" size={15} />}
             </button>

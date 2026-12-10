@@ -25,7 +25,7 @@ class Widget;
 
 namespace melon {
 
-// [{id, name, icon (data: URL), hasOptions, hasSidePanel}]
+// [{id, name, icon (data: URL), enabled, hasOptions, hasSidePanel}]
 base::ListValue ListExtensionActions(Profile* profile);
 
 // Clicks an extension's action for the tab `active`. `anchor` is in screen coordinates; the popup hangs from its
@@ -69,6 +69,9 @@ void LoadExtensionFromCommandLine(Profile* profile);
 
 // An extension's options page, or an empty URL when it has none.
 GURL ExtensionOptionsPage(Profile* profile, const std::string& id);
+
+// Turns an extension on or off (Enabled in its menu).
+void SetExtensionEnabled(Profile* profile, const std::string& id, bool enabled);
 
 // Uninstalls an extension the person added (Remove in its menu).
 void RemoveExtension(Profile* profile, const std::string& id);
