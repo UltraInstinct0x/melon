@@ -358,6 +358,8 @@ final class CloudSync: ObservableObject {
     @discardableResult
     private func scan() -> Bool {
         guard let keyring, state.rebasePull != true else { return false }     // locked, or the merge pull hasn't run yet
+        creating = creating.filter { Date().timeIntervalSince($0.value) < 15 }     // one that failed to be made mustn't hold sync
+        if !creating.isEmpty { scheduleScan(); return false }
         migrateSpaceSync()
         guard var snap = snapshot() else { return false }
         let extras = SyncExtras.shared.snapshot(server: server, keyring: keyring)
@@ -915,11 +917,12 @@ final class CloudSync: ObservableObject {
                                          origin: mine ? "local" : "remote")
                     sync.accountAccess = (d["access"] as? [String: Any])?["account"] as? Bool
                     syncOverride[c.id] = true
+                    creating[c.id] = Date()
                     let binding = loc.folder(me: me, spaceId: c.id, accountAccess: sync.accountAccess ?? true)
                     model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: nil, icon: d["icon"] as? String,
                                       accent: d["accent"] as? String, accent2: d["accent2"] as? String,
                                       background: d["background"] as? String, sync: sync,
-                                      folderBinding: binding, created: { [weak self] _ in self?.rankSpaces() })
+                                      folderBinding: binding, created: { [weak self] _ in self?.spaceCreated(c.id) })
                 } else {
                     // A local project folder only binds when that path exists on this device; a Space on an SSH server
                     // keeps its server and remote path (the path is on the server, never on this Mac: it used to be
@@ -938,10 +941,11 @@ final class CloudSync: ObservableObject {
                     // Available on all my devices: the copy runs on its server directly (account access), no grant needed;
                     // otherwise an SSH Space connects over the same SSH host (this Mac's own SSH config and keys).
                     let binding = mine ? nil : Self.accountBinding(c.id, record: d)
+                    creating[c.id] = Date()
                     model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: binding == nil ? path : nil, icon: d["icon"] as? String,
                                       accent: d["accent"] as? String, accent2: d["accent2"] as? String,
                                       background: d["background"] as? String, ssh: binding == nil ? remoteSSH?.ssh : nil, sync: sync,
-                                      folderBinding: binding, created: { [weak self] _ in self?.rankSpaces() })
+                                      folderBinding: binding, created: { [weak self] _ in self?.spaceCreated(c.id) })
                 }
             } else if model.spaces.count > 1, model.spaces.contains(where: { $0.id == c.id }) {
                 for t in browser.tabs where t.spaceId == c.id { browser.closeTab(t.id, force: true) }
@@ -1182,6 +1186,15 @@ final class CloudSync: ObservableObject {
             }
         }
         return patch
+    }
+
+    /// Spaces being made from records. Creating one is asynchronous, so until all are in and ranked the sidebar's order
+    /// isn't the account's: a scan then would send that half-made order to every device as a reorder.
+    private var creating: [String: Date] = [:]
+
+    private func spaceCreated(_ id: String) {
+        creating[id] = nil
+        rankSpaces()
     }
 
     /// Spaces in their synced order: the ones with an agreed position take the places such Spaces hold, in position
