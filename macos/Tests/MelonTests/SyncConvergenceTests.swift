@@ -258,3 +258,14 @@ final class SpaceLookSyncTests: XCTestCase {
         XCTAssertTrue(CloudSync.lookPatch(space, record: ["name": "Work"], previous: nil).isEmpty)
     }
 }
+
+final class SyncProfileNameTests: XCTestCase {
+    func testEveryDevicesDefaultProfileIsNamedDefaultInRecords() {
+        let mine = "2e10ae74", theirs = "5849e391"
+        let wire = SyncExtras.wireProfile(mine, defaultId: mine)
+        XCTAssertEqual(wire, "default")
+        XCTAssertEqual(SyncExtras.localProfile(wire, defaultId: theirs), theirs)
+        XCTAssertEqual(SyncExtras.wireProfile("space-own", defaultId: mine), "space-own")
+        XCTAssertEqual(SyncExtras.localProfile("space-own", defaultId: theirs), "space-own")
+    }
+}

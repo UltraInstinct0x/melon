@@ -15,6 +15,9 @@ import Security
 ///   never looks like it lost its extensions. Missing Web Store extensions are installed when their Space is opened.
 /// - passwords: one record per login (`<profile>\n<origin>\n<username>`). The sync state on disk keeps a login without
 ///   its password (see `VaultLogic.storedForm`).
+///
+/// Every device's Default profile has an id of its own, so records name it "default" (as Windows, Linux and iOS do);
+/// other profiles keep their id, which is the Space's for a Space with its own profile.
 @MainActor
 final class SyncExtras: ObservableObject {
     static let shared = SyncExtras()
@@ -25,6 +28,30 @@ final class SyncExtras: ObservableObject {
     /// Asks CloudSync to look for changes again (a password or extension list arrived).
     var onChange: (() -> Void)?
 
+    // MARK: The Default profile
+
+    /// This Mac's Default profile (nil until the Core answers: passwords and extensions wait for it).
+    private var defaultProfileId: String?
+    private var waiting: [(String, String, [String: Any]?, [String: Any]?)] = []
+    private var readingDefault = false
+
+    nonisolated static func wireProfile(_ profile: String, defaultId: String) -> String { profile == defaultId ? "default" : profile }
+    nonisolated static func localProfile(_ profile: String, defaultId: String) -> String { profile == "default" ? defaultId : profile }
+
+    private func readDefaultProfile() {
+        guard defaultProfileId == nil, !readingDefault, let client = model?.client else { return }
+        readingDefault = true
+        Task { @MainActor in
+            let list = await client.tryCall("profiles.list", params: [:], as: [ProfileInfo].self) ?? []
+            readingDefault = false
+            guard let id = (list.first { $0.name == "Default" } ?? list.first)?.id else { return }
+            defaultProfileId = id
+            for (col, rid, data, previous) in waiting { apply(col: col, id: rid, data: data, previous: previous) }
+            waiting = []
+            onChange?()
+        }
+    }
+
     // MARK: Snapshot
 
     /// Records for the collections the server supports, and a test for which existing records this snapshot speaks for
@@ -32,8 +59,11 @@ final class SyncExtras: ObservableObject {
     func snapshot(server: Set<String>, keyring: Keyring) -> (records: [String: String], covers: (String, [String: Any]?) -> Bool) {
         var out: [String: String] = [:]
         var coveredProfiles: Set<String> = []
-        let history = server.contains("history"), exts = server.contains("extensions")
-        let pw = server.contains("passwords") && passwordsReady
+        readDefaultProfile()
+        let defaultId = defaultProfileId ?? ""
+        let excluded = excludedProfiles()
+        let history = server.contains("history"), exts = server.contains("extensions") && !defaultId.isEmpty
+        let pw = server.contains("passwords") && passwordsReady && !defaultId.isEmpty
         func rid(_ col: String, _ natural: String) -> String? { VaultLogic.recordId(keyring, collection: col, naturalKey: natural) }
 
         if history, let items = browser?.history?.items {
@@ -46,21 +76,23 @@ final class SyncExtras: ObservableObject {
             }
         }
         if exts {
-            for (profile, list) in extensionsByProfile {
+            for (profile, list) in extensionsByProfile where !excluded.contains(profile) {
                 coveredProfiles.insert(profile)
+                let wire = Self.wireProfile(profile, defaultId: defaultId)
                 for (ext, name) in list {
-                    guard let id = rid("extensions", "\(profile):\(ext)") else { continue }
-                    out["extensions/\(id)"] = CloudSync.canonical(["profileId": profile, "extId": ext, "name": name])
+                    guard let id = rid("extensions", "\(wire):\(ext)") else { continue }
+                    out["extensions/\(id)"] = CloudSync.canonical(["profileId": wire, "extId": ext, "name": name])
                 }
             }
         }
         if pw {
-            for (profile, logins) in passwordsByProfile {
+            for (profile, logins) in passwordsByProfile where !excluded.contains(profile) {
+                let wire = Self.wireProfile(profile, defaultId: defaultId)
                 for l in logins {
-                    guard let id = rid("passwords", VaultLogic.passwordNaturalKey(profile: profile, origin: l.origin, username: l.username))
+                    guard let id = rid("passwords", VaultLogic.passwordNaturalKey(profile: wire, origin: l.origin, username: l.username))
                     else { continue }
                     seenPasswords.insert(id)
-                    out["passwords/\(id)"] = CloudSync.canonical(["profileId": profile, "origin": l.origin, "username": l.username,
+                    out["passwords/\(id)"] = CloudSync.canonical(["profileId": wire, "origin": l.origin, "username": l.username,
                                                                    "password": l.password, "blocked": l.blocked])
                 }
             }
@@ -71,10 +103,13 @@ final class SyncExtras: ObservableObject {
             case "history": return false   // never sent as deleted: Macs keep different recent visits
             case "extensions":
                 // Gone only if this Mac had it: one still installing (or that can't install here) isn't a removal.
-                guard exts, let profile = data?["profileId"] as? String, let ext = data?["extId"] as? String,
-                      coveredProfiles.contains(profile) else { return false }
-                return self.seenHere[profile]?.contains(ext) == true
-            case "passwords": return pw && self.seenPasswords.contains(id)   // gone only if this Mac had it
+                guard exts, let wire = data?["profileId"] as? String, let ext = data?["extId"] as? String else { return false }
+                let profile = Self.localProfile(wire, defaultId: defaultId)
+                return coveredProfiles.contains(profile) && self.seenHere[profile]?.contains(ext) == true
+            case "passwords":
+                // Gone only if this Mac had it, and not because its Space's sync was switched off.
+                if let wire = data?["profileId"] as? String, excluded.contains(Self.localProfile(wire, defaultId: defaultId)) { return false }
+                return pw && self.seenPasswords.contains(id)
             default: return false
             }
         }
@@ -85,6 +120,12 @@ final class SyncExtras: ObservableObject {
     // MARK: Applying remote changes
 
     func apply(col: String, id: String, data: [String: Any]?, previous: [String: Any]?) {
+        if col != "history", defaultProfileId == nil {
+            waiting.append((col, id, data, previous))
+            readDefaultProfile()
+            return
+        }
+        let defaultId = defaultProfileId ?? ""
         switch col {
         case "history":
             guard let d = data, let url = d["url"] as? String else { return }   // a trimmed or cleared visit stays here
@@ -93,7 +134,8 @@ final class SyncExtras: ObservableObject {
             pendingHistory.append(e)
         case "extensions":
             let d = data ?? previous
-            guard let profile = d?["profileId"] as? String, let ext = d?["extId"] as? String else { return }
+            guard let wire = d?["profileId"] as? String, let ext = d?["extId"] as? String else { return }
+            let profile = Self.localProfile(wire, defaultId: defaultId)
             if data != nil { pendingInstalls[profile, default: []].insert(ext); pendingRemovals[profile]?.remove(ext) }
             else { pendingRemovals[profile, default: []].insert(ext); pendingInstalls[profile]?.remove(ext) }
             applyExtensionChanges()
@@ -101,15 +143,16 @@ final class SyncExtras: ObservableObject {
             // Before the vault (the one merge a first device does), records are `{v:1, box}` under the old password sync key.
             let login = data.flatMap { d in d["box"] is String ? Self.openLegacy(d) : d }
             if let p = login {
-                guard let profile = p["profileId"] as? String, let origin = p["origin"] as? String else { return }
+                guard let wire = p["profileId"] as? String, let origin = p["origin"] as? String else { return }
+                let profile = Self.localProfile(wire, defaultId: defaultId)
                 let entry = ["origin": origin, "username": p["username"] as? String ?? "", "password": p["password"] as? String ?? "",
                              "blocked": (p["blocked"] as? Bool ?? false) ? "1" : "0"]
                 _ = EngineBridge.shared.engine?.importPasswords?([entry], intoProfileId: profile)
             } else if data == nil, let p = previous.flatMap({ $0["box"] is String ? Self.openLegacy($0) : $0 }),
-                      let profile = p["profileId"] as? String, let origin = p["origin"] as? String {
+                      let wire = p["profileId"] as? String, let origin = p["origin"] as? String {
                 EngineBridge.shared.engine?.removePasswords?([["origin": origin, "username": p["username"] as? String ?? "",
                                                                "blocked": (p["blocked"] as? Bool ?? false) ? "1" : "0"]],
-                                                             fromProfileId: profile)
+                                                             fromProfileId: Self.localProfile(wire, defaultId: defaultId))
             }
             passwordsFetchedAt = .distantPast   // read the store again so the snapshot matches
         default: break
@@ -196,11 +239,19 @@ final class SyncExtras: ObservableObject {
         }
     }
 
-    /// Every profile a Space uses (its own id unless it shares another profile), plus the default one.
+    /// Every profile a synced Space uses (its own id unless it shares another profile), plus the default one.
     private func knownProfiles() -> [String] {
-        var set: Set<String> = ["default"]
-        for s in model?.spaces ?? [] { set.insert(SpaceProfiles.map[s.id] ?? s.id) }
+        var set: Set<String> = []
+        if let id = defaultProfileId { set.insert(id) }
+        for s in model?.spaces ?? [] where s.isSynced { set.insert(SpaceProfiles.map[s.id] ?? s.id) }
         return set.sorted()
+    }
+
+    /// Profiles only Spaces with sync switched off use: their passwords and extensions stay on this Mac.
+    private func excludedProfiles() -> Set<String> {
+        let spaces = model?.spaces ?? []
+        let synced = Set(spaces.filter(\.isSynced).map { SpaceProfiles.map[$0.id] ?? $0.id })
+        return Set(spaces.map { SpaceProfiles.map[$0.id] ?? $0.id }).subtracting(synced)
     }
 
     /// Read the stores again on the next snapshot (a record must be re-sealed from the store).

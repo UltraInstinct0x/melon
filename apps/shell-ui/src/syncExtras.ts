@@ -4,6 +4,9 @@
  * profiles (`sync.*` bridge commands); the Core seals and merges the records (core/src/cloud/extras.ts).
  *
  * Only profiles of Spaces that sync take part: a Space switched off keeps its passwords, extensions and visits to itself.
+ *
+ * Every device's Default profile has an id of its own, so records name it "default" (as macOS and iOS do); other
+ * profiles keep their id, which is the Space's for a Space with its own profile.
  */
 import type { Host, SyncLogin, SyncVisit } from "@melon/bridge";
 import { callCore } from "./core.js";
@@ -34,6 +37,8 @@ const str = (v: unknown) => (typeof v === "string" ? v : "");
 /** The profile a Space uses (its own unless it shares another). */
 export const profileOf = (s: Space) => s.profileId || s.id;
 
+const DEFAULT_PROFILE = "default";
+
 export class SyncExtras {
   private history = new Map<string, readonly SyncVisit[]>();
   private passwords = new Map<string, readonly SyncLogin[]>();
@@ -45,6 +50,9 @@ export class SyncExtras {
   private deviceAt = 0;
   private signature = "";
   private stop: (() => void) | null = null;
+  /** This device's Default profile (null until the Core answers: passwords and extensions wait for it). */
+  private defaultId: string | null = null;
+  private waiting: [readonly ExtrasChange[], readonly Space[]][] = [];
 
   constructor(
     private readonly host: Host,
@@ -74,8 +82,26 @@ export class SyncExtras {
     return JSON.stringify([this.wanted.map((p) => [p, this.history.get(p), this.passwords.get(p), this.extensions.get(p)])]);
   }
 
+  private wire = (p: string) => (p === this.defaultId ? DEFAULT_PROFILE : p);
+  private local = (p: string) => (p === DEFAULT_PROFILE ? (this.defaultId ?? p) : p);
+
+  private async readDefaultProfile(): Promise<void> {
+    if (this.defaultId) return;
+    try {
+      const list = await callCore<{ id: string; name: string }[]>(this.host, "profiles.list", {}, 4000);
+      const id = (list.find((p) => p.name === "Default") ?? list[0])?.id;
+      if (!id || this.defaultId) return;
+      this.defaultId = id;
+      for (const [changes, spaces] of this.waiting.splice(0)) this.apply(changes, spaces);
+      this.changed();
+    } catch {
+      // The Core isn't up yet; asked again at the next refresh.
+    }
+  }
+
   /** Ask the engine again (at most once a minute unless `force`): Chrome's stores have no change feed to listen to. */
   refresh(spaces: readonly Space[], force = false): void {
+    void this.readDefaultProfile();
     const synced = spaces.filter((s) => s.sync?.enabled !== false);
     const profiles = [...new Set(synced.map(profileOf))].sort();
     const same = JSON.stringify(profiles) === JSON.stringify(this.wanted);
@@ -115,7 +141,7 @@ export class SyncExtras {
   snapshot(spaces: readonly Space[]): ExtrasSnapshot {
     const synced = new Set(spaces.filter((s) => s.sync?.enabled !== false).map(profileOf));
     const all = new Set(spaces.map(profileOf));
-    const out: ExtrasSnapshot = { excludedProfiles: [...all].filter((p) => !synced.has(p)) };
+    const out: ExtrasSnapshot = { excludedProfiles: [...all].filter((p) => !synced.has(p)).map(this.wire) };
     const profiles = this.wanted.filter((p) => synced.has(p));
     const ready = <T,>(m: Map<string, T>) => profiles.length > 0 && profiles.every((p) => m.has(p));
     if (ready(this.history)) {
@@ -129,14 +155,16 @@ export class SyncExtras {
       const top = [...merged.values()].sort((a, b) => b.date - a.date).slice(0, HISTORY_MAX);
       out.history = Object.fromEntries(top.map((v) => [v.url, { url: v.url, title: v.title || v.url, date: v.date, ...(v.visits ? { visits: v.visits } : {}) }]));
     }
-    if (ready(this.extensions)) {
+    if (this.defaultId && ready(this.extensions)) {
       out.extensions = {};
-      for (const p of profiles) for (const x of this.extensions.get(p) ?? []) out.extensions[`${p}:${x.id}`] = { profileId: p, extId: x.id, name: x.name };
+      for (const p of profiles)
+        for (const x of this.extensions.get(p) ?? []) out.extensions[`${this.wire(p)}:${x.id}`] = { profileId: this.wire(p), extId: x.id, name: x.name };
     }
-    if (ready(this.passwords)) {
+    if (this.defaultId && ready(this.passwords)) {
       out.passwords = {};
       for (const p of profiles)
-        for (const l of this.passwords.get(p) ?? []) out.passwords[`${p}\n${l.origin}\n${l.username}`] = { profileId: p, origin: l.origin, username: l.username, password: l.password, blocked: l.blocked };
+        for (const l of this.passwords.get(p) ?? [])
+          out.passwords[`${this.wire(p)}\n${l.origin}\n${l.username}`] = { profileId: this.wire(p), origin: l.origin, username: l.username, password: l.password, blocked: l.blocked };
     }
     if (this.device) {
       const d = this.device;
@@ -147,6 +175,11 @@ export class SyncExtras {
 
   /** Other devices' changes, written into the profiles (history into each syncing profile; the rest into the one named). */
   apply(changes: readonly ExtrasChange[], spaces: readonly Space[]): void {
+    if (!this.defaultId && changes.some((c) => c.collection !== "history")) {
+      this.waiting.push([changes.filter((c) => c.collection !== "history"), spaces]);
+      changes = changes.filter((c) => c.collection === "history");
+      void this.readDefaultProfile();
+    }
     const synced = [...new Set(spaces.filter((s) => s.sync?.enabled !== false).map(profileOf))];
     const visits = changes.filter((c) => c.collection === "history" && c.data).map((c) => c.data as unknown as SyncVisit);
     if (visits.length) for (const p of synced) this.host.send({ type: "sync.history.import", profile: p, items: visits });
@@ -155,7 +188,7 @@ export class SyncExtras {
     const installing = new Set<string>();
     for (const c of changes) {
       const d = c.data ?? c.previous;
-      const profile = str(d?.profileId);
+      const profile = this.local(str(d?.profileId));
       if (!d || !profile || !synced.includes(profile)) continue; // a profile this computer has no Space for, or doesn't sync
       if (c.collection === "extensions") {
         const id = str(d.extId);
