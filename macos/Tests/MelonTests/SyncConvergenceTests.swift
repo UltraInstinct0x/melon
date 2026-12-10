@@ -302,6 +302,20 @@ final class SyncConvergenceTests: XCTestCase {
         XCTAssertEqual(a.browser.info(y)?.url, "https://y.test/mine")
     }
 
+    /// A loaded page off screen: the other device's new address, then that page's name in a later record.
+    func testALoadedHiddenTabTakesTheNameThatArrivesAfterTheAddress() {
+        var t = TabInfo(id: UUID(), title: "Old", url: "https://a.test/old")
+        BrowserModel.takeSynced(&t, url: "https://a.test/new", title: "Old", loaded: true, onScreen: false)
+        XCTAssertEqual(t.syncedURL, "https://a.test/new")
+        BrowserModel.takeSynced(&t, url: nil, title: "New", loaded: true, onScreen: false)
+        XCTAssertEqual(t.title, "New")
+        XCTAssertEqual(t.url, "https://a.test/old")
+        // The page being looked at keeps its own name; the new page's is kept for a relaunch or its next opening.
+        BrowserModel.takeSynced(&t, url: nil, title: "Other", loaded: true, onScreen: true)
+        XCTAssertEqual(t.title, "New")
+        XCTAssertEqual(t.syncedTitle, "Other")
+    }
+
     func testOwnProfileIsWrittenOnlyWhenChosen() {
         XCTAssertNil(CloudSync.recordOwnProfile(own: false, was: nil, prior: nil))
         XCTAssertEqual(CloudSync.recordOwnProfile(own: true, was: nil, prior: nil), true)

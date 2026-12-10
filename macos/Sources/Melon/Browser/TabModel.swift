@@ -70,6 +70,8 @@ struct TabInfo: Identifiable, Equatable {
     /// Another device moved this tab to this address while its page was loaded here but not on screen: it loads when the
     /// tab is opened (loading it right away made sites that rewrite their own address push it back, a loop).
     var syncedURL: String?
+    /// That page's name, while this one is on screen (off screen the row takes it as its title).
+    var syncedTitle: String?
 
     /// A Favorite or a Pinned-section tab: one with a page of its own (`pinnedURL`), as Arc's pinned tabs have. A tool tab
     /// has one too (the folder Files shows, the session an agents tab shows), except the tools whose page is a live
@@ -900,9 +902,11 @@ final class BrowserModel: ObservableObject {
         // Another device's newer address for this tab, waiting while it was in the background: load it now.
         // (A page on screen is left alone: focusing its pane isn't opening it.)
         if let i = tabIndex[id], tabs.indices.contains(i), !paneOrder.contains(id), let pending = tabs[i].syncedURL {
+            let name = tabs[i].syncedTitle
             tabs[i].syncedURL = nil
+            tabs[i].syncedTitle = nil
             if let h = hosts[id] { if let u = URL(string: pending), pending != tabs[i].url { navigate(h, to: u) } }
-            else { tabs[i].url = pending }        // its page was unloaded meanwhile: it wakes on the new address
+            else { tabs[i].url = pending; if let name { tabs[i].title = name } }   // unloaded meanwhile: it wakes on the new address
         }
         // Show where the tab lives: its Space, and the folders it sits in opened.
         if let t = info(id) {
@@ -2353,7 +2357,7 @@ final class BrowserModel: ObservableObject {
             // Another device moved this tab on: what the hidden page still reports about itself no longer names it.
         } else {
             // Navigated here meanwhile (the page on screen): this Mac's page is the newer one.
-            if merged.syncedURL != nil, urlChanged { merged.syncedURL = nil }
+            if merged.syncedURL != nil, urlChanged { merged.syncedURL = nil; merged.syncedTitle = nil }
             merged.url = info.url
             merged.title = info.title
         }
@@ -2572,7 +2576,8 @@ final class BrowserModel: ObservableObject {
             return SavedTab(id: t.id.uuidString, url: t.syncedURL ?? t.url, pinned: t.pinned, folderId: t.folderId?.uuidString, spaceId: t.spaceId,
                             toolKind: isTool ? tool : nil, splitId: t.splitId?.uuidString,
                             hideHeader: t.hideHeader ? true : nil, lastActive: t.lastActiveAt.timeIntervalSince1970,
-                            listPinned: t.listPinned ? true : nil, title: t.title, customTitle: t.customTitle,
+                            listPinned: t.listPinned ? true : nil,
+                            title: t.syncedURL == nil ? t.title : t.syncedTitle ?? t.title, customTitle: t.customTitle,
                             active: fronts.contains(t.id) ? true : nil,
                             pinnedURL: t.pinnedURL, pinnedTitle: t.pinnedTitle,
                             favicon: t.faviconURL.flatMap { $0.utf8.count <= SavedTab.maxFaviconBytes ? $0 : nil },
@@ -3155,23 +3160,31 @@ extension BrowserModel {
             // The same pinned page under its newer title (else the two Macs swapped titles back and forth).
             t.pinnedTitle = pinnedTitle
         }
-        if let url, t.url != url, URL(string: url) != nil {
-            if hosts[id] != nil {
-                // A loaded page isn't moved under anyone: remembered, loaded when the tab is next opened (see
-                // `syncedURL`). Off screen, the row already says where it will be.
-                t.syncedURL = url
-                if !paneOrder.contains(id), let title, !title.isEmpty { t.title = title }
-            } else {
-                t.url = url; t.title = title ?? url
-            }
-        } else {
-            if url != nil { t.syncedURL = nil }
-            // A name that arrived after its page (a slow page, an app renaming itself): a page not loaded here takes it.
-            if hosts[id] == nil, let title, !title.isEmpty { t.title = title }
-        }
+        Self.takeSynced(&t, url: url, title: title, loaded: hosts[id] != nil, onScreen: paneOrder.contains(id))
         guard t != tabs[j] else { return }
         tabs[j] = t
         persistSession()
+    }
+
+    /// Another device's address and title for a tab (nil: it didn't change there). A loaded page isn't moved under
+    /// anyone: the address is remembered and loaded when the tab is next opened (see `syncedURL`); off screen, the row
+    /// already says where it will be, also when that page's name arrives after its address.
+    static func takeSynced(_ t: inout TabInfo, url: String?, title: String?, loaded: Bool, onScreen: Bool) {
+        if let url, t.url != url, URL(string: url) != nil {
+            if loaded {
+                t.syncedURL = url
+                t.syncedTitle = onScreen ? title : nil
+                if !onScreen, let title, !title.isEmpty { t.title = title }
+            } else {
+                t.url = url; t.title = title ?? url
+            }
+            return
+        }
+        if url != nil { t.syncedURL = nil; t.syncedTitle = nil }
+        // A name that arrived after its page (a slow page, an app renaming itself).
+        guard let title, !title.isEmpty else { return }
+        if !loaded || (t.syncedURL != nil && !onScreen) { t.title = title }
+        else if t.syncedURL != nil { t.syncedTitle = title }
     }
 
     /// The pinned URL a synced record gives a tab that just went back into its folder (it waited in Today, where a tab

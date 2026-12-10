@@ -6,7 +6,8 @@ import MelonVault
 /// Test-only control of the vault in an isolated test instance (`MELON_TEST_VAULT_CTL=<file>`), so an end-to-end run
 /// needs no clicks: the recovery key is taken as saved, key requests are approved, and commands appended to the control
 /// file run once each (`newtab <url>`, `signout <deviceId>`, `reopen`, `sync`, and for seeding an account:
-/// `signin <email> <code>`, `tab <spaceId> <url> [pin]`, `tool <spaceId> <kind> [query] [pin]`). The first device's
+/// `signin <email> <code>`, `tab <spaceId> <url> [pin]`, `tool <spaceId> <kind> [query] [pin]`, and the sidebar ones
+/// below (`<tab>` is a row's place or the end of its address): `rename`, `folder`, `split`, `fav`, `closetab`… The first device's
 /// recovery words go to `MELON_TEST_VAULT_RECOVERY_OUT` when it's set. A status file (`MELON_TEST_VAULT_STATUS`)
 /// reports the vault and what this Mac has (passwords only as a hash). Inert unless the variable is set.
 @MainActor
@@ -58,6 +59,13 @@ enum VaultTestHook {
         }
     }
 
+    /// A row of the current Space: by its place, or by how its address ends.
+    private static func tab(_ ref: String) -> UUID? {
+        guard let b = SyncExtras.shared.browser else { return nil }
+        if let n = Int(ref) { return n < b.visibleTabs.count ? b.visibleTabs[n].id : nil }
+        return b.visibleTabs.first { $0.url.hasSuffix("/" + ref) }?.id
+    }
+
     private static func run(_ line: String) {
         NSLog("%@", "[Melon] vault test hook: \(line)")
         let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
@@ -93,6 +101,41 @@ enum VaultTestHook {
             if a.count == 2, let b = SyncExtras.shared.browser, a[0] < b.visibleTabs.count {
                 b.moveTab(b.visibleTabs[a[0]].id, before: a[1] < b.visibleTabs.count ? b.visibleTabs[a[1]].id : nil)
             }
+        case "rename":        // `rename <tab> <name>`
+            let a = parts.count == 2 ? parts[1].split(separator: " ", maxSplits: 1).map(String.init) : []
+            if a.count == 2, let id = tab(a[0]) { SyncExtras.shared.browser?.renameTab(id, to: a[1]) }
+        case "folder":        // `folder <name> <tab>…`: a new folder holding those rows
+            let a = parts.count == 2 ? parts[1].split(separator: " ").map(String.init) : []
+            let ids = a.dropFirst().compactMap { tab($0) }
+            if let first = ids.first, let b = SyncExtras.shared.browser {
+                let f = b.newFolder(named: a[0], containing: first, edit: false)
+                ids.dropFirst().forEach { b.setFolder($0, f) }
+            }
+        case "renamefolder", "delfolder":      // `renamefolder <name> <new name>`, `delfolder <name>`
+            let a = parts.count == 2 ? parts[1].split(separator: " ").map(String.init) : []
+            if let b = SyncExtras.shared.browser, let f = b.folders.first(where: { $0.name == a.first }) {
+                if parts[0] == "delfolder" { b.deleteFolder(f.id, keepContents: true) }
+                else if a.count == 2 { b.renameFolder(f.id, to: a[1]) }
+            }
+        case "split":         // `split <tab> <onto tab>`
+            let a = parts.count == 2 ? parts[1].split(separator: " ").compactMap { tab(String($0)) } : []
+            if a.count == 2, let b = SyncExtras.shared.browser { b.select(a[1]); b.splitTabs(a[0], with: a[1]) }
+        case "unsplit":
+            if parts.count == 2, let id = tab(parts[1]) { SyncExtras.shared.browser?.separateFromSplit(id) }
+        case "fav", "listpin":      // `fav <tab> <0|1>` (the Favorites), `listpin <tab> <0|1>` (the Pinned section)
+            let a = parts.count == 2 ? parts[1].split(separator: " ").map(String.init) : []
+            if a.count == 2, let id = tab(a[0]), let b = SyncExtras.shared.browser {
+                if parts[0] == "fav" { b.setPinned(id, a[1] == "1") } else { b.setListPinned(id, a[1] == "1") }
+            }
+        case "closetab":      // `closetab <tab>`
+            if parts.count == 2, let id = tab(parts[1]) { SyncExtras.shared.browser?.closeTab(id) }
+        case "before":        // `before <tab> <tab>`: drag the first row above the second
+            let a = parts.count == 2 ? parts[1].split(separator: " ").compactMap { tab(String($0)) } : []
+            if a.count == 2 { SyncExtras.shared.browser?.moveTab(a[0], before: a[1]) }
+        case "show":          // `show <tab>`
+            if parts.count == 2, let id = tab(parts[1]) { SyncExtras.shared.browser?.select(id) }
+        case "inspace":       // `inspace <space id>`: switch to that Space
+            if parts.count == 2 { SyncExtras.shared.model?.activeSpaceId = parts[1]; SyncExtras.shared.browser?.currentSpaceId = parts[1] }
         case "go":            // navigate the active tab (builds history)
             if parts.count == 2, let u = URL(string: parts[1]), let b = SyncExtras.shared.browser, let id = b.activeTabId {
                 b.host(for: id)?.load(u)
@@ -118,6 +161,8 @@ enum VaultTestHook {
             // `space <id> <folder> [background]` (background: "glass", "flat"…)
             let a = parts.count == 2 ? parts[1].split(separator: " ", maxSplits: 2).map(String.init) : []
             if a.count >= 2 { SyncExtras.shared.model?.createSpace(id: a[0], name: "Test", folder: a[1], background: a.count == 3 ? a[2] : nil) }
+        case "syncspace":     // `syncspace <id>`: what the Space editor's Sync switch does
+            if parts.count == 2 { CloudSync.shared.enableSync(parts[1]) }
         case "record":        // `record tab|window|display`: record the active tab; `stoprecord` stops and opens the editor
             if let b = SyncExtras.shared.browser, let id = b.activeTabId {
                 let scope: ScreenRecorder.Scope = parts.count == 2 && parts[1] == "window" ? .window : parts.count == 2 && parts[1] == "display" ? .display : .tab
