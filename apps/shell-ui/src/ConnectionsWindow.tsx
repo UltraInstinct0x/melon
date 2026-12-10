@@ -1182,7 +1182,7 @@ function EnvironmentCard({
                 {env.serverUpdate.reason ?? (env.serverUpdate.needsSignIn ? "Updating it signs in over SSH (Melon asks for the password)." : "It keeps working until then.")}
               </small>
             </div>
-            <Btn disabled={m.busy.has(`u:${id}`)} onClick={() => void m.run(`u:${id}`, "remote.updateEnvironment", { environmentId: id }, 10 * 60_000)}>
+            <Btn disabled={m.busy.has(`u:${id}`)} onClick={() => void m.run(`u:${id}`, "remote.updateEnvironment", { environmentId: id }, 20 * 60_000)}>
               Update…
             </Btn>
           </div>
