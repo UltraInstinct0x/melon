@@ -248,7 +248,7 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
           next = into;
         } else if (next.tabs.some((t) => t.id === id && t.space === space)) {
           next = reduce(next, { type: "reorder", id, before: action.before, favorite: false, pinned: true });
-          next = reduce(next, { type: "folder.set", id, folder: container });
+          next = putInFolder(next, id, container);
         } else continue;
         moved.push(id);
       }
@@ -273,15 +273,22 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
         splits: withoutFromSplits(state.splits, tab.id),
       };
     }
-    case "pin":
-      return {
+    case "pin": {
+      const tab = state.tabs.find((t) => t.id === action.id);
+      if (!tab) return state;
+      const next = {
         ...state,
         tabs: state.tabs.map((t) =>
-          t.id === action.id
-            ? { ...t, pinned: action.pinned || undefined, favorite: undefined, home: action.pinned ? t.url : undefined, asleep: undefined, folder: action.pinned ? t.folder : undefined }
+          t === tab
+            ? { ...t, pinned: action.pinned || undefined, favorite: undefined, home: action.pinned ? (t.home ?? t.url) : undefined, asleep: undefined, folder: action.pinned ? t.folder : undefined }
             : t,
         ),
       };
+      // As on macOS (togglePinnedSection): pinned, it goes last in the Pinned section; unpinned, first in Today.
+      if (action.pinned) return tab.pinned && !tab.favorite ? next : placedLast(next, tab.space, tab.id, tab.folder);
+      const first = next.tabs.find((t) => t.space === tab.space && t.id !== tab.id && !t.pinned && !t.favorite);
+      return tab.pinned || tab.favorite ? reduce(next, { type: "reorder", id: tab.id, before: first?.id, favorite: false, pinned: false }) : next;
+    }
     case "favorite":
       return {
         ...state,
@@ -297,21 +304,24 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       const parent = action.parent && state.folders.some((f) => f.id === action.parent && f.space === space) ? action.parent : undefined;
       const folders = [...state.folders, { id: action.id, space, name: action.name, ...(parent ? { parent } : {}) }];
       const next = { ...state, folders };
-      return action.tab ? reduce(next, { type: "folder.set", id: action.tab, folder: action.id }) : next;
+      return action.tab && next.tabs.some((t) => t.id === action.tab && t.space === space) ? putInFolder(next, action.tab, action.id) : next;
     }
     case "folder.rename":
       return { ...state, folders: state.folders.map((f) => (f.id === action.id ? { ...f, name: action.name } : f)) };
     case "folder.toggle":
       return { ...state, folders: state.folders.map((f) => (f.id === action.id ? { ...f, collapsed: !f.collapsed || undefined } : f)) };
     case "folder.delete": {
-      // What it held moves up a level.
-      const gone = state.folders.find((f) => f.id === action.id);
-      if (!gone) return state;
-      return {
-        ...state,
-        folders: state.folders.filter((f) => f !== gone).map((f) => (f.parent === gone.id ? { ...f, parent: gone.parent } : f)),
-        tabs: state.tabs.map((t) => (t.folder === action.id ? { ...t, folder: gone.parent } : t)),
-      };
+      // What it holds goes with it, as on macOS (deleteFolder): its tabs close and the folders inside it go.
+      if (!state.folders.some((f) => f.id === action.id)) return state;
+      const doomed = new Set([action.id]);
+      for (let grew = true; grew; ) {
+        const more = state.folders.filter((f) => f.parent && doomed.has(f.parent) && !doomed.has(f.id));
+        grew = more.length > 0;
+        for (const f of more) doomed.add(f.id);
+      }
+      let next = state;
+      for (const t of state.tabs) if (t.folder && doomed.has(t.folder)) next = reduce(next, { type: "close", id: t.id, force: true });
+      return { ...next, folders: next.folders.filter((f) => !doomed.has(f.id)) };
     }
     case "folder.move": {
       const folder = state.folders.find((f) => f.id === action.id);
@@ -330,17 +340,18 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       return { ...state, tabs: state.tabs.map((t) => (t.id === action.id ? { ...t, name: name || undefined } : t)) };
     }
     case "folder.set": {
+      // Move to Folder: last in it. Remove from Folder: just after the folder it was in (macOS moveToFolder).
       const tab = state.tabs.find((t) => t.id === action.id);
       if (!tab) return state;
+      const old = state.folders.find((f) => f.id === tab.folder);
       const folder = action.folder && state.folders.some((f) => f.id === action.folder && f.space === tab.space) ? action.folder : undefined;
-      const tabs = state.tabs.map((t) =>
-        t === tab
-          ? folder
-            ? { ...t, folder, pinned: true, favorite: undefined, home: t.home ?? t.url }
-            : { ...t, folder: undefined }
-          : t,
-      );
-      return { ...state, tabs };
+      if (folder) return folder === old?.id ? state : placedLast(putInFolder(state, tab.id, folder), tab.space, tab.id, folder);
+      if (!old) return state;
+      const parent = state.folders.some((f) => f.id === old.parent) ? old.parent : undefined;
+      const next = putInFolder(state, tab.id, parent);
+      const line = containerItems(next, tab.space, parent);
+      const rest = line.filter((id) => id !== tab.id);
+      return { ...next, pinnedOrder: pinnedPlacing([tab.id], line, rest[rest.indexOf(old.id) + 1], next.pinnedOrder ?? []) };
     }
     case "archive": {
       const tab = state.tabs.find((t) => t.id === action.id);
@@ -476,6 +487,20 @@ export function sidebarOrder(state: TabsState, space = state.space): Tab[] {
   walk(undefined, 0);
   return [...here.filter((t) => t.favorite), ...out, ...here.filter((t) => !t.favorite && !t.pinned)];
 }
+
+/** The tab's folder membership alone; a tab in a folder is a pinned one. */
+function putInFolder(state: TabsState, id: string, folder: string | undefined): TabsState {
+  return {
+    ...state,
+    tabs: state.tabs.map((t) => (t.id !== id ? t : folder ? { ...t, folder, pinned: true, favorite: undefined, home: t.home ?? t.url } : { ...t, folder: undefined })),
+  };
+}
+
+/** The pinned order with `id` last in its container. */
+const placedLast = (state: TabsState, space: string, id: string, container: string | undefined): TabsState => ({
+  ...state,
+  pinnedOrder: pinnedPlacing([id], containerItems(state, space, container), undefined, state.pinnedOrder ?? []),
+});
 
 /** What a container of a Space's Pinned section shows, folder and tab ids mixed (absent parent: its top level). */
 export function containerItems(state: TabsState, space: string, parent?: string): string[] {

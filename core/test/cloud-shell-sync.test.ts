@@ -197,7 +197,7 @@ test("Windows and Linux shells: order, folders, splits and looks follow in every
   A.act({ type: "folder.new", id: "d1", name: "Docs", space: "s1" });
   A.act({ type: "pinned.place", ids: ["p3"], container: "d1" });
   // The folder sits between the two loose pinned tabs.
-  A.act({ type: "pinned.place", ids: ["p1"], before: "d1" });
+  A.act({ type: "pinned.place", ids: ["p2"] });
   for (const id of ["t1", "t2", "t3", "t4"]) A.open(id, "s1");
   A.act({ type: "split", id: "t4", target: "t3", edge: "right" });
   A.open("u1", "s2");

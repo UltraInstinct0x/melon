@@ -1,5 +1,5 @@
 import type { DownloadState, PageState } from "@melon/bridge";
-import { isAwayFromHome, leaves, onScreen, splitHolding, splitLabel, type Folder, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
+import { containerItems, isAwayFromHome, leaves, onScreen, splitHolding, splitLabel, type Folder, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AgentBadgeView, badgeForRun, EMPTY as EMPTY_BADGE, merge as mergeBadges, runOf, useAgentBadges } from "./agentBadges.js";
@@ -359,16 +359,20 @@ export function Sidebar(props: Props) {
 
   // MARK: The lines, as macOS lays them out
 
-  // The Pinned section: each container's folders, then its loose tabs; an open folder's contents right under it, a level in.
+  // The Pinned section: each container's folders and tabs in their shared order; an open folder's contents right under it,
+  // a level in.
   const containerOf = (t: Tab) => (t.folder && folderIds.has(t.folder) ? t.folder : undefined);
   const parentOf = (f: Folder) => (f.parent && folderIds.has(f.parent) ? f.parent : undefined);
   const lines: Line[] = [];
   const addLines = (parent: string | undefined, depth: number) => {
-    for (const f of folders.filter((f) => parentOf(f) === parent)) {
-      lines.push({ kind: "folder", folder: f, depth });
-      if (!f.collapsed && depth < 24) addLines(f.id, depth + 1);
+    for (const id of containerItems(tabs, tabs.space, parent)) {
+      const folder = folders.find((f) => f.id === id);
+      const tab = folder ? undefined : pinned.find((t) => t.id === id);
+      if (folder) {
+        lines.push({ kind: "folder", folder, depth });
+        if (!folder.collapsed && depth < 24) addLines(folder.id, depth + 1);
+      } else if (tab) lines.push({ kind: "tab", tab, depth });
     }
-    for (const t of pinned.filter((t) => containerOf(t) === parent)) lines.push({ kind: "tab", tab: t, depth });
   };
   addLines(undefined, 0);
 
@@ -412,22 +416,12 @@ export function Sidebar(props: Props) {
   };
 
   // MARK: Drops
-  const place = (ids: string[], container: string | undefined, before: string | undefined) => {
-    for (const id of ids) {
-      dispatch({ type: "reorder", id, before, favorite: false, pinned: true });
-      dispatch({ type: "folder.set", id, folder: container });
-    }
-  };
-  /** The pinned tab after `id` in its container (for a drop after it), if any. */
-  const nextInContainer = (id: string, container: string | undefined, skip: string[]) => {
-    const list = pinned.filter((t) => containerOf(t) === container && (t.id === id || !skip.includes(t.id)));
-    const i = list.findIndex((t) => t.id === id);
-    return i >= 0 ? list[i + 1]?.id : undefined;
-  };
-  const firstInContainer = (container: string | undefined, skip: string[]) => pinned.find((t) => containerOf(t) === container && !skip.includes(t.id))?.id;
-  const nextFolder = (f: Folder) => {
-    const sibs = folders.filter((x) => parentOf(x) === parentOf(f));
-    return sibs[sibs.indexOf(f) + 1]?.id;
+  const place = (ids: readonly string[], container: string | undefined, before: string | undefined) => dispatch({ type: "pinned.place", ids, container, before });
+  /** What follows `id` in its container's line, leaving out the ones moving (for a drop after it), if anything. */
+  const itemAfter = (id: string, container: string | undefined, moving: readonly string[]) => {
+    const line = containerItems(tabs, tabs.space, container).filter((x) => x === id || !moving.includes(x));
+    const i = line.indexOf(id);
+    return i >= 0 ? line[i + 1] : undefined;
   };
 
   /** What a Pinned-section line does with drops (SidebarView.swift:567-634). */
@@ -480,26 +474,14 @@ export function Sidebar(props: Props) {
         setOver(null);
         const d: Dragged = dragged ?? { kind: "tab", id: e.dataTransfer.getData(TAB_TYPE) };
         dragged = null;
-        if (d.kind === "folder") {
-          if (line.kind === "folder" && zone === "middle") dispatch({ type: "folder.move", id: d.id, parent: line.folder.id });
-          else if (line.kind === "folder" && zone === "after" && open)
-            dispatch({ type: "folder.move", id: d.id, parent: line.folder.id, before: folders.find((f) => parentOf(f) === line.folder.id)?.id });
-          else if (line.kind === "folder") dispatch({ type: "folder.move", id: d.id, parent: container, before: zone === "before" ? line.folder.id : nextFolder(line.folder) });
-          // Over a tab: the folder goes after its container's folders.
-          else dispatch({ type: "folder.move", id: d.id, parent: container });
-          return;
-        }
         const ids = d.kind === "tabs" ? d.ids : [d.id];
-        if (line.kind === "tab") {
-          if (zone === "middle" && d.kind === "tab") {
-            dispatch({ type: "split", id: d.id, target: line.tab.id, edge: leading ? "left" : "right" });
-            return;
-          }
-          place(ids, container, zone === "before" ? line.tab.id : nextInContainer(line.tab.id, container, ids));
-          return;
-        }
-        if (zone === "middle" || (zone === "after" && open)) place(ids, line.folder.id, firstInContainer(line.folder.id, ids));
-        else place(ids, container, firstInContainer(container, ids));
+        const own = line.kind === "tab" ? line.tab.id : line.folder.id;
+        if (line.kind === "tab" && zone === "middle" && d.kind === "tab") dispatch({ type: "split", id: d.id, target: line.tab.id, edge: leading ? "left" : "right" });
+        else if (line.kind === "folder" && zone === "middle") place(ids, line.folder.id, undefined);
+        else if (zone === "before") place(ids, container, own);
+        // Below an open folder's row: first inside it.
+        else if (line.kind === "folder" && open) place(ids, line.folder.id, containerItems(tabs, tabs.space, line.folder.id).find((x) => !ids.includes(x)));
+        else place(ids, container, itemAfter(own, container, ids));
       },
     };
   };

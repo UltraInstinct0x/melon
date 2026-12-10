@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { leaves } from "../src/panes.js";
-import { containerItems, emptyTabs, onScreen, reduce, sidebarOrder, splitLabel, type TabsAction } from "../src/tabs.js";
+import { containerItems, emptyTabs, onScreen, reduce, sidebarOrder, splitLabel, type TabsAction, type TabsState } from "../src/tabs.js";
 
 const run = (...actions: TabsAction[]) => actions.reduce(reduce, emptyTabs("s"));
 const open = (id: string, extra: object = {}): TabsAction => ({ type: "open", id, url: "u", ...extra });
@@ -74,8 +74,7 @@ test("a tab in a folder is pinned, sleeps when closed, and leaves with the folde
   assert.equal(reduce(state, { type: "close", id: "a" }).tabs[0]!.asleep, true);
   const gone = reduce(state, { type: "folder.delete", id: "f" });
   assert.equal(gone.folders.length, 0);
-  assert.equal(gone.tabs[0]!.folder, undefined);
-  assert.equal(gone.tabs[0]!.pinned, true);
+  assert.equal(gone.tabs.length, 0);
   assert.equal(reduce(state, { type: "folder.toggle", id: "f" }).folders[0]!.collapsed, true);
   assert.equal(reduce(state, { type: "folder.set", id: "a" }).tabs[0]!.folder, undefined);
 });
@@ -152,6 +151,9 @@ test("a pinned tab placed above a folder stays there, and another device's mix i
   let s = emptyTabs("a");
   for (const id of ["p1", "p2"]) s = reduce(reduce(s, { type: "open", id, url: "u" }), { type: "pin", id, pinned: true });
   s = reduce(s, { type: "folder.new", id: "f", name: "F" });
+  // A new folder comes after the tabs pinned so far, as on macOS.
+  assert.deepEqual(containerItems(s, "a"), ["p1", "p2", "f"]);
+  s = reduce(s, { type: "pinned.place", ids: ["f"], before: "p1" });
   assert.deepEqual(containerItems(s, "a"), ["f", "p1", "p2"]);
   s = reduce(s, { type: "pinned.place", ids: ["p2"], before: "f" });
   assert.deepEqual(containerItems(s, "a"), ["p2", "f", "p1"]);
@@ -175,9 +177,9 @@ test("a loaded page that is hidden takes another device's address when it is nex
 test("the Pinned section lists folders (nested, with their tabs) before loose pinned tabs, as macOS", () => {
   const state = run(
     open("a"), open("b"), open("c"), open("d"),
-    { type: "pin", id: "a", pinned: true },
     { type: "folder.new", id: "f", name: "F", tab: "b" },
     { type: "folder.new", id: "g", name: "G", tab: "c", parent: "f" },
+    { type: "pin", id: "a", pinned: true },
   );
   assert.deepEqual(sidebarOrder(state).map((t) => t.id), ["c", "b", "a", "d"]);
 });
@@ -189,4 +191,22 @@ test("a split keeps the name and icon it is given until they are cleared", () =>
   assert.deepEqual(splitLabel(state, "a"), { name: "Docs", icon: "📚" });
   state = reduce(reduce(state, { type: "split.label", id: "a", name: "" }), { type: "split.label", id: "a", icon: "" });
   assert.equal(splitLabel(state, "a"), undefined);
+});
+
+test("pinning, unpinning and folders move a tab where macOS puts it", () => {
+  const line = (s: TabsState, parent?: string) => containerItems(s, s.space, parent);
+  const today = (s: TabsState) => s.tabs.filter((t) => !t.pinned && !t.favorite).map((t) => t.id);
+  let s = run(open("a"), open("b"), open("c"), open("d"), { type: "pin", id: "c", pinned: true }, { type: "pin", id: "a", pinned: true });
+  assert.deepEqual(line(s), ["c", "a"]);
+  s = reduce(s, { type: "folder.new", id: "f", name: "Work" });
+  s = reduce(s, { type: "pinned.place", ids: ["f"], before: "a" });
+  assert.deepEqual(line(s), ["c", "f", "a"]);
+  s = reduce(reduce(s, { type: "folder.set", id: "c", folder: "f" }), { type: "folder.set", id: "b", folder: "f" });
+  assert.deepEqual(line(s, "f"), ["c", "b"]);
+  s = reduce(s, { type: "folder.set", id: "c" });
+  assert.deepEqual(line(s), ["f", "c", "a"]);
+  s = reduce(s, { type: "pin", id: "a", pinned: false });
+  assert.deepEqual(today(s), ["a", "d"]);
+  s = reduce(s, { type: "folder.delete", id: "f" });
+  assert.deepEqual(s.tabs.map((t) => t.id).sort(), ["a", "c", "d"]);
 });
