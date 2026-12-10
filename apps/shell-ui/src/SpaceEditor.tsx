@@ -7,6 +7,7 @@
 import type { Host } from "@melon/bridge";
 import { forwardRef, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { useCloudStatus } from "./Account.js";
+import type { StopMode } from "./Sync.js";
 import type { Environment } from "./Connections.js";
 import { callCore } from "./core.js";
 import { editSshConfig, RemoteHostSetup } from "./RemoteHostSetup.js";
@@ -119,7 +120,6 @@ const sameLocation = (a: Location, b: Location) =>
 const lastPart = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 const folderName = (p: string) => (p === "~" || p === "" ? "Home" : lastPart(p));
 
-type StopMode = "keepCopies" | "removeEverywhere" | "detachHere";
 
 // MARK: - Editor
 
@@ -284,6 +284,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
       profileId: profileId === "__own__" ? undefined : profileId === "" ? (space ? defaultProfileId : undefined) : profileId,
       importExtensions: importExt && profileIsScoped,
       sync: syncToSave(),
+      stopSync: !space ? undefined : wasSynced && !syncOn ? (stopMode ?? (isCopy ? "detachHere" : "keepCopies")) : !wasSynced && syncOn ? "on" : undefined,
       locationChanged: space ? changed : true,
     });
   }

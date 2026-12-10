@@ -120,6 +120,17 @@ export function useCloudSession(host: Host, spaces: readonly Space[]) {
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 const owned = (s: Space) => s.sync?.origin !== "remote";
 
+/**
+ * A Space's sync switched off or back on (CloudSync.swift `stopSync` / `enableSync`), before the Space itself is saved.
+ * "removeEverywhere" deletes its copies and takes back the access they were given; its files and processes stay.
+ */
+export async function setSpaceSync(host: Host, spaceId: string, mode: StopMode | "on"): Promise<void> {
+  if (mode === "on") return void (await callCore(host, "cloud.sync.resumeSpace", { spaceId }, 8000).catch(() => undefined));
+  await callCore(host, "cloud.sync.stopSpace", { spaceId, mode }, 30_000).catch(() => undefined);
+  if (mode === "removeEverywhere") await callCore(host, "remote.revokeGrant", { spaceId }, 60_000).catch(() => undefined);
+}
+export type StopMode = "keepCopies" | "removeEverywhere" | "detachHere";
+
 /** Keeps the Core's sync in step with the tabs: pushes snapshots, applies what other devices changed. */
 export function useCloudSync(
   host: Host,

@@ -55,6 +55,8 @@ export interface SyncState {
   paused?: boolean;
   /** Tool tab records this device has had as tabs: closing one here deletes it, whoever wrote it. */
   shown?: string[];
+  /** Spaces just switched off for sync (`stopSpace`), until the shell's snapshots say so themselves. */
+  stopped?: string[];
 }
 const freshState = (accountId: string | null = null): SyncState => ({ accountId, cursor: 0, base: {}, outbox: {}, clockMs: 0, clockCounter: 0 });
 
@@ -202,6 +204,14 @@ export class CloudSync {
   }
 
   // ── lifecycle ──
+  /** A stopped Space switched back on. */
+  resumeSpace(spaceId: string): void {
+    this.load();
+    if (!this.state.stopped?.includes(spaceId)) return;
+    this.state.stopped = this.state.stopped.filter((id) => id !== spaceId);
+    this.save();
+  }
+
   /** Sign-in, sign-out, the pause switch or the configuration changed. */
   accountChanged(): void {
     this.load();
@@ -286,6 +296,13 @@ export class CloudSync {
       return { queued: false, ignored: "not ready" };
     }
     const excluded = new Set((snap.excludedSpaces ?? []).filter((x) => typeof x === "string"));
+    // A snapshot taken before the shell heard of a stop must not send the Space again.
+    const stopped = (this.state.stopped ?? []).filter((id) => !excluded.has(id));
+    for (const id of stopped) excluded.add(id);
+    if ((this.state.stopped?.length ?? 0) !== stopped.length) {
+      this.state.stopped = stopped;
+      this.save();
+    }
     const cur = new Map<string, string>();
     const cols = new Set<string>();
     this.excludedProfiles = new Set((snap.excludedProfiles ?? []).filter((x) => typeof x === "string"));
@@ -836,6 +853,8 @@ export class CloudSync {
       .filter(([key, rec]) => spaceOf(split(key)[0], split(key)[1], parse(rec.data) ?? {}) === spaceId && rec.data !== null)
       .map(([key]) => key);
     this.excluded.add(spaceId);
+    this.state.stopped = [...new Set([...(this.state.stopped ?? []), spaceId])];
+    for (const key of this.current.keys()) if (spaceOf(split(key)[0], split(key)[1], parse(this.current.get(key)) ?? {}) === spaceId) this.current.delete(key);
     for (const key of keys) {
       if (mode === "removeEverywhere") {
         const tomb = { data: null, hlc: tick(this.state, this.me) };

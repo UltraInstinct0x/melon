@@ -3,6 +3,7 @@
  * rows and dialogs (UI/VaultViews.swift): sign in with an emailed code, then the account, the sync switch, where this
  * computer stands with the end-to-end key, the devices, sign out and delete. Everything runs in the Core (`cloud.*`).
  */
+import { setSpaceSync } from "./Sync.js";
 import type { Host } from "@melon/bridge";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { callCore } from "./core.js";
@@ -289,6 +290,7 @@ function SyncedSpaces({
           ...(s.sync?.accountAccess !== undefined ? { accountAccess: s.sync.accountAccess } : {}),
         }
       : { ...(s.sync ?? { enabled: false }), enabled: false, detachedAt: now };
+    await setSpaceSync(host, s.id, on ? "on" : s.sync?.origin === "remote" ? "detachHere" : "keepCopies");
     await callCore(host, "spaces.update", { id: s.id, patch: { sync } }, 8000).catch(() =>
       setOverride((o) => ({ ...o, [s.id]: !on })),
     );

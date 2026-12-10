@@ -59,6 +59,8 @@ export interface SpaceInput {
   sync?: SpaceSync;
   /** On a non-Default profile: fill it with the Default profile's extensions (macOS importExtensionsFromDefault). */
   importExtensions?: boolean;
+  /** The Space's sync was switched off (and what becomes of its copies) or back on. */
+  stopSync?: "keepCopies" | "removeEverywhere" | "detachHere" | "on";
   /** False when the location wasn't touched: an edit then leaves the folder binding as it is. */
   locationChanged?: boolean;
 }

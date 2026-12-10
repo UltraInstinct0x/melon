@@ -32,7 +32,7 @@ const hostOf = (url?: string) => {
   }
 };
 import { CaptureChooser, RegionSelect, useRecording, type CaptureStep } from "./Capture.js";
-import { useCloudSession, useCloudSync } from "./Sync.js";
+import { setSpaceSync, useCloudSession, useCloudSync } from "./Sync.js";
 import { useUpdate } from "./Updates.js";
 import { useShell } from "./store.js";
 import { CommandBar } from "./CommandBar.js";
@@ -1565,6 +1565,8 @@ const PAGE_RADIUS = settings.pageCorners;
                       if (target && patch.folder) patch.folder = { ...patch.folder, remoteSpaceId: bar.id! };
                       // A location chosen here is the newest for every device of the account (spaceLocation.ts).
                       const location = patch.folder !== undefined ? await locationForEdit(host, editing, bar.id!, patch.folder, target) : undefined;
+                      // Before the Space is saved: what happens to its synced records and copies.
+                      if (input.stopSync) await setSpaceSync(host, bar.id!, input.stopSync);
                       await update(bar.id!, location ? { ...patch, location } : patch);
                       importInto(input.ownProfile ? bar.id! : (input.profileId ?? editing?.profileId));
                     })()

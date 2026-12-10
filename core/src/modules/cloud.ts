@@ -192,6 +192,7 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
       return { changes, ...(changes.length ? service.sync.context(changes) : {}) };
     },
     "cloud.sync.records": (p: P) => ({ records: service.sync.records(String(p.collection ?? "")) }),
+    "cloud.sync.resumeSpace": (p: P) => (service.sync.resumeSpace(String(p.spaceId ?? "")), service.sync.getStatus()),
     "cloud.sync.stopSpace": (p: P) =>
       on(async () => {
         const mode = p.mode === "removeEverywhere" || p.mode === "detachHere" ? p.mode : "keepCopies";

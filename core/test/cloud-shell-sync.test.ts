@@ -352,3 +352,43 @@ test("records written the Mac's way are shown as they are and never written back
   await macSync();
   assert.equal(model.tooltabs.T, undefined);
 });
+
+test("a Space switched off is removed from the other devices only when asked to be", { timeout: 120_000 }, async (t) => {
+  if (!cloud) return t.skip("no local melon-cloud (set MELON_CLOUD_DIR)");
+  const owner = new Shell("owner");
+  await owner.svc.account.start(`stop-${Date.now()}@example.com`);
+  const mail = owner.svc.account.pendingEmail!;
+  await owner.svc.account.verify(cloud.codeFor(mail));
+  await owner.svc.sync.syncNow();
+  await owner.svc.vault.createVault(true);
+  owner.addSpace("k", "Keep");
+  owner.addSpace("r", "Remove");
+  owner.open("kt", "k");
+  owner.open("rt", "r");
+  await settle(owner);
+  const other = new Shell("other");
+  await other.svc.account.start(mail);
+  await other.svc.account.verify(cloud.codeFor(mail));
+  await other.svc.sync.syncNow();
+  await admit(owner.svc, other.svc);
+  await settle(owner, other);
+  assert.deepEqual(other.spaces.map((s) => s.name), ["Keep", "Remove"]);
+
+  for (const [id, mode] of [["k", "keepCopies"], ["r", "removeEverywhere"]] as const) {
+    await owner.svc.sync.stopSpace(id, mode);
+    // A snapshot the shell took before saving the Space's switch must not bring the records back.
+    owner.push();
+    owner.spaces.find((s) => s.id === id)!.sync = { enabled: false };
+  }
+  await settle(owner, other);
+  assert.deepEqual(other.spaces.map((s) => s.name), ["Keep"]);
+  assert.deepEqual(other.tabs.tabs.map((x) => x.id), ["kt"]);
+  assert.deepEqual(owner.tabs.tabs.map((x) => x.id), ["kt", "rt"], "the Space stays where it was switched off");
+  await quiet(owner, other);
+
+  // Back on: it is sent again.
+  owner.svc.sync.resumeSpace("r");
+  owner.spaces.find((s) => s.id === "r")!.sync = { enabled: true };
+  await settle(owner, other);
+  assert.deepEqual(other.spaces.map((s) => s.name).sort(), ["Keep", "Remove"]);
+});
