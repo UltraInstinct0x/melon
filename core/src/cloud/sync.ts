@@ -15,6 +15,7 @@ import type { CloudClient } from "./client.js";
 import { CloudError } from "./errors.js";
 import { hlcDevice, observe, tick } from "./hlc.js";
 import { EXTRA_COLLECTIONS, isExtraCollection, isSyncCollection, type ExtraCollection, type RemoteChange, type RecordData, type SyncCollection, type SyncHost, type SyncSnapshot, SYNC_COLLECTIONS } from "./host.js";
+import { normalize, type BrowserRows, type Rows } from "./records.js";
 import { DEVICE_KEY_PREFIX, HISTORY_MAX, historyCutoff, historyToWrite, profileOfRecord, recordIdFor, storedForm } from "./extras.js";
 import type { CloudStore } from "./store.js";
 import type { CloudVault } from "./vault.js";
@@ -28,7 +29,7 @@ interface Rec {
 }
 interface PendingChange {
   data: string | null;
-  /** The agreed text before this change, kept for a deleted extension or password. */
+  /** The agreed text before this change, kept for a Space and for a deleted extension or password. */
   previous?: string;
   hlc: string;
   deviceId: string;
@@ -52,6 +53,8 @@ export interface SyncState {
   pending?: Record<string, PendingChange>;
   /** Sync switched off by the person (kept across restarts). */
   paused?: boolean;
+  /** Tool tab records this device has had as tabs: closing one here deletes it, whoever wrote it. */
+  shown?: string[];
 }
 const freshState = (accountId: string | null = null): SyncState => ({ accountId, cursor: 0, base: {}, outbox: {}, clockMs: 0, clockCounter: 0 });
 
@@ -91,14 +94,6 @@ const parse = (s: string | null | undefined): RecordData | null => {
   }
 };
 
-/**
- * A Space record's fields about WHERE it runs (its explicit `location` and the older fields derived from it, docs/REMOTE-
- * PROTOCOL.md §7.1) and its background. A host that doesn't manage them (Windows, Linux) leaves them out of its snapshot;
- * they are carried from the last agreed record, so its own edits (a rename, a reorder) never drop a location another
- * device chose.
- */
-const CARRIED_SPACE_FIELDS = ["location", "environment", "folderPath", "ssh", "environmentId", "serverSpaceId", "serverName", "ownerDeviceId", "background"];
-
 export class CloudSync {
   private state: SyncState = freshState();
   private loaded = false;
@@ -117,8 +112,14 @@ export class CloudSync {
   /** Remote changes were taken in since the host's last snapshot: that snapshot predates them, so it isn't diffed (it would
    *  read what the host hasn't applied yet as deleted) until the host sends a new one. */
   private stale = false;
-  /** What each record looked like at the last scan (this device's own view of it). */
+  /** What each record looked like at the last scan, as the shell sent it (this device's own view of it). */
   private lastLocal = new Map<string, string>();
+  /** The shell's records of the current snapshot, before `normalize`. */
+  private raw = new Map<string, string>();
+  /** Per tab record, the address this device's tab had at the last snapshot (records.ts). */
+  private seenURL = new Map<string, string>();
+  /** A pull is going: its pages are handed to the shell together, so a tab never arrives before its Space. */
+  private pulling = false;
   /** Records another device just changed, with what this device had then: while it still has exactly that, the difference
    *  from the record is a field the host didn't take in, not an edit (it would make two devices overwrite each other forever). */
   private keptAfterApply = new Map<string, string>();
@@ -236,6 +237,7 @@ export class CloudSync {
   }
 
   private resetTransient(): void {
+    this.seenURL.clear();
     this.lastLocal.clear();
     this.keptAfterApply.clear();
     this.unreadable.clear();
@@ -303,18 +305,24 @@ export class CloudSync {
       this.extraNatural.set(col, natural);
       cols.add(col);
     }
+    const rows: BrowserRows = {};
+    const raw = new Map<string, string>();
     for (const col of SYNC_COLLECTIONS) {
       const m = snap[col];
       if (!m || typeof m !== "object") continue;
       cols.add(col);
+      const list: Rows = new Map();
       for (const [id, data] of Object.entries(m)) {
         if (!id || id.length > 128 || !data || typeof data !== "object" || Array.isArray(data)) continue;
         if (excluded.has(spaceOf(col, id, data))) continue;
-        let rec = data as RecordData;
-        if (col === "spaces") {
-          const agreed = parse(this.state.base[`${col}/${id}`]?.data);
-          for (const k of CARRIED_SPACE_FIELDS) if (rec[k] === undefined && agreed?.[k] !== undefined) rec = { ...rec, [k]: agreed[k] };
-        }
+        list.set(id, data as RecordData);
+        raw.set(`${col}/${id}`, canon(data));
+      }
+      rows[col] = list;
+    }
+    const normalized = normalize(rows, (key) => parse(this.state.base[key]?.data) ?? undefined, this.seenURL);
+    for (const col of SYNC_COLLECTIONS) {
+      for (const [id, rec] of normalized[col] ?? []) {
         const text = canon(rec);
         if (text.length > MAX_DATA) {
           logWarn("cloud", `${col} record ${id} is too large to sync; skipped`);
@@ -323,6 +331,7 @@ export class CloudSync {
         cur.set(`${col}/${id}`, text);
       }
     }
+    this.raw = raw;
     this.current = cur;
     this.snapshotCollections = cols;
     this.excluded = excluded;
@@ -353,7 +362,8 @@ export class CloudSync {
     for (const [key, data] of current) {
       const col = split(key)[0];
       if (!syncing(col)) continue;
-      this.lastLocal.set(key, data);
+      const mine = this.raw.get(key) ?? data;
+      this.lastLocal.set(key, mine);
       if (isExtraCollection(col)) this.seen.add(key);
       const stored = storedForm(keyring, col, data);
       if (this.state.base[key]?.data === stored) {
@@ -362,7 +372,7 @@ export class CloudSync {
       }
       const kept = this.keptAfterApply.get(key);
       if (kept !== undefined) {
-        if (kept === data) continue; // nothing changed here since the other device's change
+        if (kept === mine) continue; // nothing changed here since the other device's change
         this.keptAfterApply.delete(key);
       }
       const hlc = tick(clock, this.me);
@@ -370,6 +380,13 @@ export class CloudSync {
       this.state.outbox[key] = { data: sealedNow(key, data), hlc };
       changed = true;
     }
+    const shown = new Set(this.state.shown ?? []);
+    const nowShown = [...current.keys()].filter((k) => k.startsWith("tooltabs/"));
+    if (nowShown.some((k) => !shown.has(k))) {
+      nowShown.forEach((k) => shown.add(k));
+      changed = true;
+    }
+    this.state.shown = [...shown].filter((k) => this.state.base[k]?.data != null).slice(-500);
     // The guard against a change bouncing back only covers a copy the host still holds: once it's gone from the snapshot
     // (the remote removal was applied), putting it back by hand is a new change.
     for (const key of [...this.keptAfterApply.keys()]) if (!current.has(key) && syncing(split(key)[0])) this.keptAfterApply.delete(key);
@@ -392,9 +409,11 @@ export class CloudSync {
       // by a device that had it: one still arriving, or on a profile that isn't loaded, isn't a removal.
       if (col === "history") continue;
       if ((col === "extensions" || col === "passwords") && !this.seen.has(key)) continue;
-      // Another device's tool tabs and split layouts never become tabs here: missing from this device is how they always
-      // look, not a deletion. Only their own device removes them. The same goes for the device directory.
-      if ((col === "tooltabs" || col === "splits" || col === "prefs") && hlcDevice(rec.hlc) !== this.me) continue;
+      // Another device's tool tabs and split layouts this one never showed (a Space with no folder keeps them per device):
+      // missing here is how they look, not a deletion. One it showed and closed is. Splits and the device directory are
+      // only removed by their own device.
+      if ((col === "splits" || col === "prefs") && hlcDevice(rec.hlc) !== this.me) continue;
+      if (col === "tooltabs" && hlcDevice(rec.hlc) !== this.me && !shown.has(key)) continue;
       // A Space switched off for sync leaves quietly: its copies elsewhere are the person's call.
       const profile = profileOfRecord(col, parse(rec.data));
       const sid = spaceOf(col, split(key)[1], parse(rec.data) ?? {});
@@ -567,6 +586,16 @@ export class CloudSync {
   /** `legacy`: no vault exists yet, records are readable as they are. Otherwise every record is opened with the keyring. */
   private async pull(legacy = false): Promise<void> {
     if (!legacy && !this.keyring) return;
+    this.pulling = true;
+    try {
+      await this.pullPages(legacy);
+    } finally {
+      this.pulling = false;
+      this.emitPending();
+    }
+  }
+
+  private async pullPages(legacy: boolean): Promise<void> {
     let full = false;
     let seen = new Set<string>();
     let first = true;
@@ -713,7 +742,10 @@ export class CloudSync {
       if (o && o.hlc >= hlc) continue;
       if (r.deviceId === me && b?.hlc === hlc) continue;
       const text = data ? canon(data) : null;
-      const previous = text === null && (col === "extensions" || col === "passwords") ? (b?.data ?? undefined) : undefined;
+      // What the shell had before: to find a deleted extension or password, and what a Space record no longer says. A change
+      // still waiting keeps the one from before the first.
+      const previous =
+        col === "spaces" ? (pending[key]?.previous ?? b?.data ?? undefined) : text === null && (col === "extensions" || col === "passwords") ? (b?.data ?? undefined) : undefined;
       // A password is kept on disk without its password: the base holds its digest, the pending change the sealed record.
       this.state.base[key] = { data: storedForm(this.keyring, col, text), hlc };
       delete this.state.outbox[key];
@@ -727,13 +759,14 @@ export class CloudSync {
     if (any) {
       this.stale = true;
       this.save();
-      this.emitPending();
+      if (!this.pulling) this.emitPending();
     }
   }
 
   /** Everything the host hasn't acknowledged, parents first for upserts and children first for deletions. */
   pendingChanges(): RemoteChange[] {
     this.load();
+    if (this.pulling) return [];
     const all: readonly string[] = [...SYNC_COLLECTIONS, ...EXTRA_COLLECTIONS];
     const order = (c: string) => all.indexOf(c);
     const keyring = this.keyring;
@@ -754,6 +787,75 @@ export class CloudSync {
     const del = list.filter((c) => c.data === null).sort((a, b) => order(b.collection) - order(a.collection));
     return [...up, ...del];
   }
+  /**
+   * What the shell needs besides the pending changes: the agreed positions (by id), and the splits those changes touch, as
+   * the records form them (macOS CloudSync `applyBrowserRecords`).
+   */
+  context(changes: RemoteChange[]): { orders: Record<string, number>; splitGroups: { members: string[]; tree?: unknown }[] } {
+    const orders: Record<string, number> = {};
+    const members = new Map<string, string[]>();
+    const wanted = new Set<string>();
+    for (const c of changes) {
+      if (c.collection === "splits" && c.data) wanted.add(c.id);
+      if ((c.collection === "tabs" || c.collection === "tooltabs") && typeof c.data?.splitId === "string") wanted.add(c.data.splitId);
+    }
+    for (const [key, rec] of Object.entries(this.state.base)) {
+      const [col, id] = split(key);
+      if (rec.data === null || (col !== "spaces" && col !== "folders" && col !== "tabs" && col !== "tooltabs")) continue;
+      const d = parse(rec.data);
+      if (typeof d?.order === "number") orders[id] = d.order;
+      if (typeof d?.splitId === "string" && wanted.has(d.splitId)) members.set(d.splitId, [...(members.get(d.splitId) ?? []), id]);
+    }
+    const splitGroups = [...members].map(([g, ids]) => {
+      const tree = parse(this.state.base[`splits/${g}`]?.data)?.tree;
+      return { members: ids.sort(), ...(tree ? { tree } : {}) };
+    });
+    return { orders, splitGroups };
+  }
+
+  /** The agreed records of one browser collection (what the shell repairs its Spaces from). */
+  records(collection: string): { id: string; data: RecordData }[] {
+    this.load();
+    if (!(SYNC_COLLECTIONS as readonly string[]).includes(collection)) return [];
+    const out: { id: string; data: RecordData }[] = [];
+    for (const [key, rec] of Object.entries(this.state.base)) {
+      const [col, id] = split(key);
+      const d = col === collection ? parse(rec.data) : null;
+      if (d) out.push({ id, data: d });
+    }
+    return out;
+  }
+
+  /**
+   * A Space stops syncing here (macOS CloudSync `stopSync`): `removeEverywhere` deletes its records so the copies go;
+   * `keepCopies` makes the service forget them, so the copies elsewhere become their own; `detachHere` only unlinks.
+   */
+  async stopSpace(spaceId: string, mode: "keepCopies" | "removeEverywhere" | "detachHere"): Promise<void> {
+    this.load();
+    const keys = Object.entries(this.state.base)
+      .filter(([key, rec]) => spaceOf(split(key)[0], split(key)[1], parse(rec.data) ?? {}) === spaceId && rec.data !== null)
+      .map(([key]) => key);
+    this.excluded.add(spaceId);
+    for (const key of keys) {
+      if (mode === "removeEverywhere") {
+        const tomb = { data: null, hlc: tick(this.state, this.me) };
+        this.state.base[key] = tomb;
+        this.state.outbox[key] = { ...tomb };
+      } else {
+        delete this.state.base[key];
+        delete this.state.outbox[key];
+      }
+      delete this.state.pending?.[key];
+    }
+    this.save();
+    if (mode === "keepCopies" && keys.length) {
+      const forget = keys.map((k) => ({ collection: split(k)[0], id: split(k)[1] }));
+      for (let i = 0; i < forget.length; i += 500)
+        await this.client.json("POST", "/v1/sync/forget", { auth: true, body: { keys: forget.slice(i, i + 500) } }).catch((e) => logWarn("cloud", "couldn't make the copies independent", e));
+    }
+    this.syncSoon();
+  }
+
   private emitPending(): void {
     const changes = this.pendingChanges();
     if (changes.length) {

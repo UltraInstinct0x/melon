@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { leaves } from "../src/panes.js";
-import { emptyTabs, onScreen, reduce, sidebarOrder, splitLabel, type TabsAction } from "../src/tabs.js";
+import { containerItems, emptyTabs, onScreen, reduce, sidebarOrder, splitLabel, type TabsAction } from "../src/tabs.js";
 
 const run = (...actions: TabsAction[]) => actions.reduce(reduce, emptyTabs("s"));
 const open = (id: string, extra: object = {}): TabsAction => ({ type: "open", id, url: "u", ...extra });
@@ -124,11 +124,52 @@ test("changes from another device add, update and remove tabs and folders", () =
 
 test("a split from another device joins tabs this device has", () => {
   let s = reduce(reduce(emptyTabs("a"), { type: "open", id: "t1", url: "https://one.test" }), { type: "open", id: "t2", url: "https://two.test" });
-  s = reduce(s, { type: "remote", tabs: [], folders: [], goneTabs: [], goneFolders: [], splits: [{ axis: "horizontal", children: [{ tab: "t1" }, { tab: "t2" }], fractions: [0.5, 0.5] }] });
-  assert.deepEqual(leaves(s.splits[0]!), ["t1", "t2"]);
-  // A split naming a tab this device doesn't have is not taken.
-  s = reduce(s, { type: "remote", tabs: [], folders: [], goneTabs: [], goneFolders: [], splits: [{ axis: "vertical", children: [{ tab: "t1" }, { tab: "zz" }], fractions: [0.5, 0.5] }] });
-  assert.equal(s.splits.length, 1);
+  const nothing = { type: "remote" as const, tabs: [], folders: [], goneTabs: [], goneFolders: [] };
+  s = reduce(s, { ...nothing, splitGroups: [{ members: ["t1", "t2"], tree: { vertical: false, children: [{ tab: "t2" }, { tab: "t1" }], fractions: [0.4, 0.6] } }] });
+  assert.deepEqual(leaves(s.splits[0]!), ["t2", "t1"]);
+  // A split naming only one tab this device has is not taken.
+  s = reduce(s, { ...nothing, splitGroups: [{ members: ["t1", "zz"] }] });
+  assert.deepEqual(leaves(s.splits[0]!), ["t2", "t1"]);
+  s = reduce(s, { ...nothing, unsplit: ["t1"] });
+  assert.equal(s.splits.length, 0);
+});
+
+test("another device's order applies, and a move made here that was not sent yet stays", () => {
+  const remote = { type: "remote" as const, folders: [], goneTabs: [], goneFolders: [] };
+  let s = emptyTabs("a");
+  for (const id of ["a1", "a2", "a3"]) s = reduce(s, { type: "open", id, url: `https://${id}.test` });
+  const tab = (id: string) => ({ ...s.tabs.find((t) => t.id === id)! });
+  // The other device moved a3 to the top.
+  s = reduce(s, { ...remote, tabs: [tab("a3")], orders: { a1: 1, a2: 2, a3: 0.5 } });
+  assert.deepEqual(s.tabs.map((t) => t.id), ["a3", "a1", "a2"]);
+  // Here a2 goes first; the other device renames a1 before that is sent.
+  s = reduce(s, { type: "reorder", id: "a2", before: "a3", favorite: false });
+  s = reduce(s, { ...remote, tabs: [{ ...tab("a1"), name: "One" }], orders: { a1: 1, a2: 2, a3: 0.5 } });
+  assert.deepEqual(s.tabs.map((t) => t.id), ["a2", "a3", "a1"]);
+});
+
+test("a pinned tab placed above a folder stays there, and another device's mix is shown", () => {
+  let s = emptyTabs("a");
+  for (const id of ["p1", "p2"]) s = reduce(reduce(s, { type: "open", id, url: "u" }), { type: "pin", id, pinned: true });
+  s = reduce(s, { type: "folder.new", id: "f", name: "F" });
+  assert.deepEqual(containerItems(s, "a"), ["f", "p1", "p2"]);
+  s = reduce(s, { type: "pinned.place", ids: ["p2"], before: "f" });
+  assert.deepEqual(containerItems(s, "a"), ["p2", "f", "p1"]);
+  // Agreed so far: p2, f, p1. The other device then moved p2 to the end; only its record changes.
+  const tabs = [{ ...s.tabs.find((t) => t.id === "p2")! }];
+  s = reduce(s, { type: "remote", tabs, folders: [], goneTabs: [], goneFolders: [], orders: { p2: 4, f: 2, p1: 3 } });
+  assert.deepEqual(containerItems(s, "a"), ["f", "p1", "p2"]);
+});
+
+test("a loaded page that is hidden takes another device's address when it is next shown", () => {
+  let s = reduce(reduce(emptyTabs("a"), { type: "open", id: "t1", url: "https://one.test" }), { type: "open", id: "t2", url: "https://two.test" });
+  const move = (id: string) => ({ ...s.tabs.find((t) => t.id === id)!, url: `https://${id}.test/next` });
+  s = reduce(s, { type: "remote", tabs: [move("t1"), move("t2")], folders: [], goneTabs: [], goneFolders: [], loaded: ["t1", "t2"] });
+  const [t1, t2] = s.tabs;
+  assert.equal(t1!.url, "https://one.test");
+  assert.equal(t1!.syncedUrl, "https://t1.test/next");
+  assert.equal(t2!.url, "https://two.test");
+  assert.equal(t2!.syncedUrl, undefined);
 });
 
 test("the Pinned section lists folders (nested, with their tabs) before loose pinned tabs, as macOS", () => {

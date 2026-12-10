@@ -118,6 +118,6 @@ export async function applyArc(
     for (const t of s.open) tabs.push(await tab(t, {}));
   }
   await reload();
-  dispatch({ type: "remote", tabs, folders, goneTabs: [], goneFolders: [], splits: [] });
+  dispatch({ type: "remote", tabs, folders, goneTabs: [], goneFolders: [] });
   return { spaces: made, tabs: tabs.length };
 }

@@ -2,7 +2,8 @@
  * The tabs of one window: which exist in which Space, what is on screen, and splits. Pure: `reduce` returns the next
  * state, and what the native shell must do follows from comparing the two.
  */
-import { flattened, leaf, leaves, removing, resizing, splitInserting, transposed, withinLimits, type PaneEdge, type PaneNode } from "./panes.js";
+import { fromSaved, flattened, leaf, leaves, removing, resizing, split, splitInserting, transposed, withinLimits, type PaneEdge, type PaneNode, type SavedPane } from "./panes.js";
+import { mergingPositions, orderValues, pinnedChildren, pinnedPlacing, sortedInGroups } from "./order.js";
 
 export interface Tab {
   id: string;
@@ -27,6 +28,8 @@ export interface Tab {
   name?: string;
   /** The pane's address bar is hidden (Hide Address Bar). */
   hideHeader?: boolean;
+  /** The page another device moved this tab to, while its page here is loaded but hidden: opened when the tab is shown. */
+  syncedUrl?: string;
 }
 
 /** A named, collapsible group of a Space's pinned tabs. */
@@ -63,6 +66,8 @@ export interface TabsState {
   archive: readonly Archived[];
   /** The name and icon given to splits, by `splitKey` (macOS's SplitLayout name/icon, kept on this device). */
   splitLabels?: Readonly<Record<string, { name?: string; icon?: string }>>;
+  /** How folders and tabs mix inside a container of the Pinned section (macOS `pinnedOrder`); unlisted: folders first. */
+  pinnedOrder?: readonly string[];
 }
 
 export type TabsAction =
@@ -90,8 +95,24 @@ export type TabsAction =
   | { type: "archive.remove"; id: string }
   /** Archives the tabs left alone for longer than `after` ms. */
   | { type: "sweep"; now: number; after: number }
-  /** Changes made on another device: tabs and folders to add or replace (by id), and ones deleted there. */
-  | { type: "remote"; tabs: readonly Tab[]; folders: readonly Folder[]; goneTabs: readonly string[]; goneFolders: readonly string[]; splits?: readonly PaneNode[] }
+  /**
+   * Changes made on another device: tabs and folders to add or replace (by id), ones deleted there, the synced positions
+   * (`orders`, by tab and folder id), the splits their records form, and the tabs their records take out of a split.
+   * `loaded` are the tabs with a page now (set by the store).
+   */
+  | {
+      type: "remote";
+      tabs: readonly Tab[];
+      folders: readonly Folder[];
+      goneTabs: readonly string[];
+      goneFolders: readonly string[];
+      orders?: Readonly<Record<string, number>>;
+      splitGroups?: readonly SplitGroup[];
+      unsplit?: readonly string[];
+      loaded?: readonly string[];
+    }
+  /** Moves tabs and folders of the Pinned section into a container (absent: its top level), before an item or last. */
+  | { type: "pinned.place"; ids: readonly string[]; container?: string; before?: string }
   | { type: "space"; space: string }
   | { type: "update"; id: string; url?: string; title?: string; icon?: string }
   | { type: "favorite"; id: string; favorite: boolean }
@@ -115,6 +136,12 @@ export type TabsAction =
   | { type: "split.move"; id: string; space: string }
   /** Adds a split of open tabs of one Space (a duplicated split); tabs already in a split leave it. */
   | { type: "split.add"; node: PaneNode };
+
+/** The tabs another device's records put in one split, and how its split record lays them out. */
+export interface SplitGroup {
+  members: readonly string[];
+  tree?: SavedPane;
+}
 
 export const emptyTabs = (space: string): TabsState => ({ tabs: [], space, active: {}, splits: [], folders: [], archive: [] });
 
@@ -187,6 +214,8 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
             ? {
                 ...t,
                 url: action.url ?? t.url,
+                // Where another device moved it has been reached.
+                syncedUrl: action.url !== undefined && action.url === t.syncedUrl ? undefined : t.syncedUrl,
                 title: action.title ?? t.title,
                 icon: action.icon ?? t.icon,
               }
@@ -201,7 +230,31 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       const pinned = action.favorite ? false : (action.pinned ?? tab.pinned);
       const moved = { ...tab, favorite: action.favorite || undefined, pinned: pinned || undefined, home: pinned || action.favorite ? (tab.home ?? tab.url) : undefined, asleep: pinned ? tab.asleep : undefined, folder: pinned ? tab.folder : undefined };
       const tabs = at < 0 ? [...rest, moved] : [...rest.slice(0, at), moved, ...rest.slice(at)];
-      return { ...state, tabs };
+      // Its old place among the Pinned section's rows no longer applies.
+      return { ...state, tabs, ...(state.pinnedOrder?.includes(tab.id) ? { pinnedOrder: state.pinnedOrder.filter((id) => id !== tab.id) } : {}) };
+    }
+    case "pinned.place": {
+      const first = state.tabs.find((t) => t.id === action.ids[0]) ?? state.folders.find((f) => f.id === action.ids[0]);
+      if (!first) return state;
+      const space = first.space;
+      const container = action.container && state.folders.some((f) => f.id === action.container && f.space === space) ? action.container : undefined;
+      let next = state;
+      const moved: string[] = [];
+      for (const id of action.ids) {
+        if (id === action.before) continue;
+        if (next.folders.some((f) => f.id === id)) {
+          const into = reduce(next, { type: "folder.move", id, parent: container });
+          if (into === next) continue;
+          next = into;
+        } else if (next.tabs.some((t) => t.id === id && t.space === space)) {
+          next = reduce(next, { type: "reorder", id, before: action.before, favorite: false, pinned: true });
+          next = reduce(next, { type: "folder.set", id, folder: container });
+        } else continue;
+        moved.push(id);
+      }
+      if (!moved.length) return state;
+      const siblings = containerItems(next, space, container);
+      return { ...next, pinnedOrder: pinnedPlacing(moved, siblings, action.before, next.pinnedOrder ?? []) };
     }
     case "move": {
       const tab = state.tabs.find((t) => t.id === action.id);
@@ -307,27 +360,8 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       });
       return { ...opened, tabs: opened.tabs.map((t) => (t.id === action.tab ? { ...t, title: entry.title, icon: entry.icon } : t)) };
     }
-    case "remote": {
-      const upsert = <T extends { id: string }>(list: readonly T[], incoming: readonly T[], merge: (old: T, next: T) => T) => {
-        const known = new Set(list.map((x) => x.id));
-        return [...list.map((x) => { const n = incoming.find((i) => i.id === x.id); return n ? merge(x, n) : x; }), ...incoming.filter((i) => !known.has(i.id))];
-      };
-      let next: TabsState = {
-        ...state,
-        folders: upsert(state.folders.filter((f) => !action.goneFolders.includes(f.id)), action.folders, (o, n) => (o.parent && !("parent" in n) ? { ...n, parent: o.parent } : n)),
-        // The local page's own state (icon, last use, whether its page is closed) survives an update from elsewhere.
-        tabs: upsert(state.tabs, action.tabs, (old, n) => ({ ...old, ...n, icon: old.icon, seen: old.seen, asleep: n.pinned ? old.asleep : undefined })),
-      };
-      for (const id of action.goneTabs) next = reduce(next, { type: "close", id, force: true });
-      // A split from elsewhere replaces any local one that shares a pane with it; it only keeps the tabs this device has.
-      for (const node of action.splits ?? []) {
-        const mine = new Set(leaves(node));
-        if (leaves(node).every((id) => next.tabs.some((t) => t.id === id))) {
-          next = { ...next, splits: [...next.splits.filter((sp) => !leaves(sp).some((id) => mine.has(id))), node] };
-        }
-      }
-      return { ...next, tabs: next.tabs.map((t) => (t.folder && !next.folders.some((f) => f.id === t.folder) ? { ...t, folder: undefined } : t)) };
-    }
+    case "remote":
+      return applyRemote(state, action);
     case "archive.clear":
       return { ...state, archive: action.space ? state.archive.filter((a) => a.space !== action.space) : [] };
     case "archive.remove":
@@ -412,9 +446,8 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
 }
 
 /**
- * A Space's tabs in the order the sidebar shows them: Favorites, Pinned, then Today. In Pinned each container lists its
- * folders first (each followed by its own contents, nested), then its loose tabs, as macOS's `pinnedChildren`
- * (TabModel.swift:1364-1373, PinnedOrder.swift:21-29: folders before tabs when unranked). ⌘1…⌘9 and Next/Previous Tab
+ * A Space's tabs in the order the sidebar shows them: Favorites, Pinned, then Today. In Pinned each container's folders and
+ * tabs mix as `pinnedOrder` ranks them (unranked: folders first), as macOS's `pinnedChildren`. ⌘1…⌘9 and Next/Previous Tab
  * walk this order, as macOS's `visibleTabs`.
  */
 export function sidebarOrder(state: TabsState, space = state.space): Tab[] {
@@ -426,16 +459,144 @@ export function sidebarOrder(state: TabsState, space = state.space): Tab[] {
   const parentOf = (f: Folder) => (f.parent && ids.has(f.parent) ? f.parent : undefined);
   const out: Tab[] = [];
   const seen = new Set<string>();
+  const byId = new Map(pinned.map((t) => [t.id, t]));
   const walk = (parent: string | undefined, depth: number) => {
-    for (const f of folders.filter((f) => parentOf(f) === parent)) {
-      if (seen.has(f.id) || depth > 24) continue;
-      seen.add(f.id);
-      walk(f.id, depth + 1);
+    for (const item of pinnedChildren(
+      folders.filter((f) => parentOf(f) === parent).map((f) => f.id),
+      pinned.filter((t) => containerOf(t) === parent).map((t) => t.id),
+      state.pinnedOrder ?? [],
+    )) {
+      if (item.kind === "tab") out.push(byId.get(item.id)!);
+      else if (!seen.has(item.id) && depth <= 24) {
+        seen.add(item.id);
+        walk(item.id, depth + 1);
+      }
     }
-    out.push(...pinned.filter((t) => containerOf(t) === parent));
   };
   walk(undefined, 0);
   return [...here.filter((t) => t.favorite), ...out, ...here.filter((t) => !t.favorite && !t.pinned)];
+}
+
+/** What a container of a Space's Pinned section shows, folder and tab ids mixed (absent parent: its top level). */
+export function containerItems(state: TabsState, space: string, parent?: string): string[] {
+  const folders = state.folders.filter((f) => f.space === space);
+  const ids = new Set(folders.map((f) => f.id));
+  const inside = (p: string | undefined) => (p && ids.has(p) ? p : undefined);
+  return pinnedChildren(
+    folders.filter((f) => inside(f.parent) === parent).map((f) => f.id),
+    state.tabs.filter((t) => t.space === space && t.pinned && !t.favorite && inside(t.folder) === parent).map((t) => t.id),
+    state.pinnedOrder ?? [],
+  ).map((i) => i.id);
+}
+
+/** The sidebar section a tab's row is ordered within (macOS `applySyncedOrder`). */
+const tabGroup = (t: Tab) => `${t.space}|${t.favorite ? "favorites" : t.folder ? `folder:${t.folder}` : t.pinned ? "pinned" : "today"}`;
+const folderGroup = (f: Folder) => `${f.space}|${f.parent ?? ""}`;
+
+/**
+ * Synced position values for every tab and folder where it is now, group by group (macOS `localOrders`): agreed values stay
+ * wherever they're still in order, rows moved here since get values fitting their new place; only rows with an agreed
+ * value get one. A move made here that no snapshot has taken in yet survives another device's change.
+ */
+export function localOrders(state: TabsState, agreed: (id: string) => number | undefined): Map<string, number> {
+  const groups: string[][] = [];
+  for (const space of new Set([...state.tabs.map((t) => t.space), ...state.folders.map((f) => f.space)])) {
+    groups.push(state.tabs.filter((t) => t.space === space && t.favorite).map((t) => t.id));
+    const listed = new Set<string>();
+    const walk = (parent: string | undefined, depth: number) => {
+      const line = containerItems(state, space, parent).filter((id) => !listed.has(id));
+      line.forEach((id) => listed.add(id));
+      groups.push(line);
+      if (depth < 24) for (const id of line) if (state.folders.some((f) => f.id === id)) walk(id, depth + 1);
+    };
+    walk(undefined, 0);
+    groups.push(state.folders.filter((f) => f.space === space && !listed.has(f.id)).map((f) => f.id));
+    groups.push(state.tabs.filter((t) => t.space === space && !t.favorite && !listed.has(t.id)).map((t) => t.id));
+  }
+  const out = new Map<string, number>();
+  for (const g of groups)
+    for (const [id, v] of orderValues(g, agreed)) if (agreed(id) !== undefined && !out.has(id)) out.set(id, v);
+  return out;
+}
+
+function applyRemote(state: TabsState, action: Extract<TabsAction, { type: "remote" }>): TabsState {
+  const incoming = new Set([...action.tabs.map((t) => t.id), ...action.folders.map((f) => f.id)]);
+  const agreed = (id: string) => action.orders?.[id];
+  const local = localOrders(state, (id) => (incoming.has(id) ? undefined : agreed(id)));
+  const wasTab = new Map(state.tabs.map((t) => [t.id, tabGroup(t)]));
+  const wasFolder = new Map(state.folders.map((f) => [f.id, folderGroup(f)]));
+
+  const upsert = <T extends { id: string }>(list: readonly T[], next: readonly T[], merge: (old: T, next: T) => T) => {
+    const known = new Set(list.map((x) => x.id));
+    const by = new Map(next.map((x) => [x.id, x]));
+    return [...list.map((x) => (by.has(x.id) ? merge(x, by.get(x.id)!) : x)), ...next.filter((x) => !known.has(x.id))];
+  };
+  const shown = onScreen(state);
+  const visible = new Set(shown ? leaves(shown) : []);
+  const loaded = new Set(action.loaded ?? []);
+  let next: TabsState = {
+    ...state,
+    folders: upsert(state.folders.filter((f) => !action.goneFolders.includes(f.id)), action.folders, (_, n) => n),
+    // The local page's own state (icon, last use, whether its page is closed) survives an update from elsewhere. A loaded
+    // page isn't moved under anyone: hidden, it goes there when next shown; on screen, it stays (macOS updateSyncedTab).
+    tabs: upsert(state.tabs, action.tabs, (old, n) => {
+      const keep = loaded.has(old.id) && !old.asleep && n.url !== old.url;
+      return {
+        ...old,
+        ...n,
+        url: keep ? old.url : n.url,
+        title: keep ? old.title : n.title,
+        syncedUrl: keep && !visible.has(old.id) ? n.url : undefined,
+        icon: old.icon,
+        seen: old.seen,
+        hideHeader: old.hideHeader,
+        asleep: n.pinned || n.favorite ? old.asleep : undefined,
+      };
+    }),
+  };
+  for (const id of action.goneTabs) next = reduce(next, { type: "close", id, force: true });
+  // A tab whose folder isn't here (yet) shows unfiled.
+  next = { ...next, tabs: next.tabs.map((t) => (t.folder && !next.folders.some((f) => f.id === t.folder && f.space === t.space) ? { ...t, folder: undefined } : t)) };
+
+  // Splits: what the records say forms them; a split never spans Spaces.
+  const spaceOfTab = new Map(next.tabs.map((t) => [t.id, t.space]));
+  let splits = next.splits;
+  for (const id of action.unsplit ?? []) splits = withoutFromSplits(splits, id);
+  for (const group of action.splitGroups ?? []) {
+    const members = group.members.filter((id) => spaceOfTab.has(id));
+    if (members.length < 2 || members.some((id) => spaceOfTab.get(id) !== spaceOfTab.get(members[0]!))) continue;
+    const saved = group.tree ? fromSaved(group.tree, new Set(members)) : undefined;
+    const same = splits.find((s) => leaves(s).length === members.length && members.every((id) => leaves(s).includes(id)));
+    const node =
+      saved && "children" in saved && leaves(saved).length === members.length ? saved : (same ?? split("horizontal", members.map(leaf)));
+    for (const id of members) splits = withoutFromSplits(splits, id);
+    splits = [...splits, node];
+  }
+  splits = splits.filter((s) => new Set(leaves(s).map((id) => spaceOfTab.get(id))).size === 1);
+  next = { ...next, splits };
+
+  const position = (id: string, stayed: boolean) => (incoming.has(id) || !stayed ? agreed(id) : (local.get(id) ?? agreed(id)));
+  const tabValues = new Map<string, number>();
+  const tabById = new Map(next.tabs.map((t) => [t.id, t]));
+  for (const t of next.tabs) {
+    const v = position(t.id, wasTab.get(t.id) === tabGroup(t));
+    if (v !== undefined) tabValues.set(t.id, v);
+  }
+  const folderValues = new Map<string, number>();
+  const folderById = new Map(next.folders.map((f) => [f.id, f]));
+  for (const f of next.folders) {
+    const v = position(f.id, wasFolder.get(f.id) === folderGroup(f));
+    if (v !== undefined) folderValues.set(f.id, v);
+  }
+  const tabs = sortedInGroups(next.tabs.map((t) => t.id), (id) => tabGroup(tabById.get(id)!), (id) => tabValues.get(id), (id) => id.toUpperCase());
+  const folders = sortedInGroups(next.folders.map((f) => f.id), (id) => folderGroup(folderById.get(id)!), (id) => folderValues.get(id), (id) => id.toUpperCase());
+  const positions = new Map([...folderValues, ...tabValues]);
+  return {
+    ...next,
+    tabs: tabs.map((id) => tabById.get(id)!),
+    folders: folders.map((id) => folderById.get(id)!),
+    pinnedOrder: mergingPositions(positions, next.pinnedOrder ?? []),
+  };
 }
 
 /** The tabs a tab moves among with Move Up / Move Down: its section (and folder). */
@@ -462,6 +623,7 @@ export function moveTabAction(state: TabsState, id: string, dir: -1 | 1): TabsAc
   const i = line.findIndex((t) => t.id === id);
   // Up: before the neighbour above. Down: before the one past the neighbour below, or after the section's last tab.
   const before = dir < 0 ? line[i - 1]!.id : line[i + 2]?.id;
+  if (tab.pinned && !tab.favorite) return { type: "pinned.place", ids: [id], container: tab.folder, before };
   if (before !== undefined) return { type: "reorder", id, before, favorite: !!tab.favorite, pinned: !!tab.pinned };
   // Past the section's end: before whatever follows the last one in the whole list, else last.
   const last = line[line.length - 1]!;

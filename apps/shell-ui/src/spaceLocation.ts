@@ -171,3 +171,28 @@ export async function locationForEdit(
     ...base,
   };
 }
+
+type Rec = Record<string, unknown>;
+
+/** Whether a record describes a Space with no folder, from before explicit locations (SpaceLocation.recordHasNoFolder). */
+export function recordHasNoFolder(d: Rec, spaceId: string): boolean {
+  const location = readLocation(d.location);
+  if (location) return location.kind === "none";
+  const kind = (d.environment as { kind?: unknown } | undefined)?.kind;
+  const serverSpace = text(d.serverSpaceId);
+  return (kind === undefined || kind === "none") && !text(d.ssh) && !text(d.folderPath) && (!serverSpace || serverSpace === spaceId);
+}
+
+/**
+ * The folder a copy gets from a record without a location: on its server by id when the Space is available on all the
+ * account's devices, else over the same SSH host (CloudSync.accountBinding / sshFolder). Undefined: nothing to bind.
+ */
+export function recordBinding(d: Rec, spaceId: string): FolderBinding | undefined {
+  const account = (d.access as { account?: unknown } | undefined)?.account === true;
+  const env = text(d.environmentId);
+  const path = text(d.folderPath) ?? "~";
+  if (account && env?.startsWith("ms2_")) return { path, environmentId: env, remoteSpaceId: text(d.serverSpaceId) ?? spaceId };
+  const ssh = text(d.ssh);
+  if ((d.environment as { kind?: unknown } | undefined)?.kind === "ssh" && ssh) return { path, ssh, ...(text(d.serverSpaceId) ? { remoteSpaceId: text(d.serverSpaceId) } : {}) };
+  return undefined;
+}

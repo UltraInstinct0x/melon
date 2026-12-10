@@ -11,6 +11,8 @@ import { IS_PRIVATE, OPEN_URL, PRIVATE_SPACE, WINDOW_ROLE } from "./windowRole.j
 const KEY = "melon.shell.tabs";
 /** Each tab's Back/Forward list, and the Reopen Closed Tab list (the first window's, as its tabs are the session). */
 const SESSIONS_KEY = "melon.shell.sessions";
+/** The Spaces this window has had, so a deleted one is told from one that has not arrived yet. */
+const SPACES_KEY = "melon.shell.seenSpaces";
 const CLOSED_KEY = "melon.shell.closed";
 type Session = { entries: SessionEntry[]; index: number };
 type Closed = { url: string; space: string; session?: Session };
@@ -115,6 +117,11 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
         }
         if (tab && !tab.pinned && !tab.favorite) delete sessions.current[action.id];
       }
+      if (action.type === "remote") {
+        // A tab another device took to another Space is made again there: another Space is another profile.
+        for (const t of action.tabs) if (state.tabs.find((x) => x.id === t.id && x.space !== t.space)) moving.current(t.id);
+        return reduce(state, { ...action, loaded: [...created.current] });
+      }
       // What a tab was last used is kept so the ones left alone can be archived.
       if (action.type === "select" || action.type === "open") return reduce(state, { ...action, at: Date.now() });
       return reduce(state, action);
@@ -201,17 +208,36 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
 
   // A deleted Space takes its tabs and folders with it (the dialog says "N tabs close"); left in the saved session they stay
   // as tabs of a Space that no longer exists and the sync keeps them in the account, where a new device would restore them.
+  // Only a Space seen here counts as deleted: one whose record is still on its way must not take its tabs with it (that
+  // deleted them on every device).
+  const seenSpaces = useRef(new Set<string>(load<string[]>(SPACES_KEY, [])));
   useEffect(() => {
     if (WINDOW_ROLE !== "primary" || IS_PRIVATE || !spaces.length) return;
     const known = new Set(spaces.map((s) => s.id));
-    for (const t of tabs.tabs) if (t.space && !known.has(t.space)) dispatch({ type: "close", id: t.id, force: true });
-    for (const f of tabs.folders) if (f.space && !known.has(f.space)) dispatch({ type: "folder.delete", id: f.id });
+    const gone = (id: string) => !known.has(id) && seenSpaces.current.has(id);
+    for (const t of tabs.tabs) if (t.space && gone(t.space)) dispatch({ type: "close", id: t.id, force: true });
+    for (const f of tabs.folders) if (f.space && gone(f.space)) dispatch({ type: "folder.delete", id: f.id });
+    if (spaces.some((s) => !seenSpaces.current.has(s.id))) {
+      for (const s of spaces) seenSpaces.current.add(s.id);
+      localStorage.setItem(SPACES_KEY, JSON.stringify([...seenSpaces.current].slice(-300)));
+    }
   }, [spaces, tabs.tabs, tabs.folders, dispatch]);
 
   // A saved window may name a Space that is gone.
   useEffect(() => {
     if (spaces.length && !spaces.some((s) => s.id === tabs.space)) dispatch({ type: "space", space: spaces[0]!.id });
   }, [spaces, tabs.space, dispatch]);
+
+  // A page that was hidden when another device moved its tab goes there now that it is shown.
+  useEffect(() => {
+    const shown = onScreen(tabs);
+    for (const id of shown ? leaves(shown) : []) {
+      const tab = tabs.tabs.find((t) => t.id === id);
+      if (!tab?.syncedUrl) continue;
+      if (created.current.has(id)) host.send({ type: "page.navigate", page: id, url: tab.syncedUrl });
+      dispatch({ type: "update", id, url: tab.syncedUrl });
+    }
+  }, [host, tabs, dispatch]);
 
   useEffect(() => {
     const shown = onScreen(tabs);

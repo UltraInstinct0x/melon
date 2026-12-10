@@ -1,78 +1,14 @@
 import type { Host } from "@melon/bridge";
-import { fromSaved, leaves, toSaved, type Folder, type PaneNode, type SavedPane, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
+import type { TabsAction, TabsState } from "@melon/shell-model";
 import { useEffect, useMemo, useRef } from "react";
 import { useCloudStatus } from "./Account.js";
 import { callCore } from "./core.js";
-import type { Space } from "./spaces.js";
-import { applyIncoming, legacyFields, locationOf } from "./spaceLocation.js";
+import type { Space, SpacePatch } from "./spaces.js";
+import { adoptImageIcon, onImageIcons } from "./spaceIcons.js";
+import { locationOf, recordBinding, recordHasNoFolder } from "./spaceLocation.js";
 import { SyncExtras } from "./syncExtras.js";
 import { IS_PRIVATE, WINDOW_ROLE } from "./windowRole.js";
-import { toolFor, toolURL, type ToolKind } from "./tools.js";
-
-interface Change {
-  collection: string;
-  id: string;
-  data: Record<string, unknown> | null;
-  previous?: Record<string, unknown>;
-  hlc: string;
-}
-
-const syncable = (t: Tab) => !!t.url && !t.url.startsWith("melon:") && !t.url.startsWith("about:");
-const isTool = (t: Tab) => !!toolFor(t.url);
-/** A split's record id: its smallest pane id, which stays while the split does. */
-const splitIdOf = (node: PaneNode) => [...leaves(node)].sort()[0]!;
-
-/** The browser's state as the records the Core syncs (docs/CLOUD-CORE.md). Tool tabs and splits are left out: not diffed. */
-export function snapshotOf(tabs: TabsState, spaces: readonly Space[]) {
-  const rec = <T,>(list: readonly T[], id: (x: T) => string, data: (x: T, i: number) => object) =>
-    Object.fromEntries(list.map((x, i) => [id(x), data(x, i)]));
-  const splitOf = new Map<string, string>();
-  for (const sp of tabs.splits) for (const id of leaves(sp)) splitOf.set(id, splitIdOf(sp));
-  const spaceOfTab = new Map(tabs.tabs.map((t) => [t.id, t.space]));
-  return {
-    ready: spaces.length > 0,
-    // Spaces switched off for sync (their `sync.enabled` false, as the Mac stores it): the Core never pushes or takes in
-    // their records, and their copies elsewhere are kept.
-    excludedSpaces: spaces.filter((s) => s.sync?.enabled === false).map((s) => s.id),
-    tooltabs: rec(tabs.tabs.filter(isTool), (t) => t.id, (t, order) => {
-      const url = new URL(t.url.replace("melon://", "http://"));
-      return {
-        spaceId: t.space,
-        kind: toolFor(t.url)!.kind,
-        title: t.title,
-        order,
-        folderId: t.folder,
-        listPinned: !!t.pinned,
-        customTitle: t.name || undefined,
-        splitId: splitOf.get(t.id),
-        sid: url.searchParams.get("sid") ?? undefined,
-      };
-    }),
-    splits: rec(tabs.splits, splitIdOf, (sp) => {
-      const saved = toSaved(sp);
-      return { spaceId: spaceOfTab.get(leaves(sp)[0]!) ?? "", tree: saved, axisVertical: !!saved.vertical, fractions: saved.fractions };
-    }),
-    // A Space's location (the newest it has seen or set here) and the older fields derived from it; without one the Core
-    // keeps the record's as another device wrote them.
-    spaces: rec(spaces, (s) => s.id, (s, order) => {
-      const location = locationOf(s);
-      return { name: s.name, icon: s.icon, accent: s.accent, accent2: s.accent2 ?? undefined, order, ...(location ? { location, ...legacyFields(location) } : {}) };
-    }),
-    folders: rec(tabs.folders, (f) => f.id, (f, order) => ({ spaceId: f.space, name: f.name, order, collapsed: !!f.collapsed, parentId: f.parent })),
-    tabs: rec(tabs.tabs.filter(syncable), (t) => t.id, (t, order) => ({
-      spaceId: t.space,
-      url: t.home ?? t.url,
-      title: t.title,
-      pinned: !!t.favorite,
-      listPinned: !!t.pinned && !t.favorite,
-      folderId: t.folder,
-      pinnedURL: t.home,
-      customTitle: t.name || undefined,
-      splitId: splitOf.get(t.id),
-      order,
-    })),
-  };
-}
+import { rankedByOrder, remoteAction, snapshotOf, spacePatch, type Here, type Pending } from "./syncModel.js";
 
 interface SessionMaterial {
   signedIn: boolean;
@@ -181,7 +117,8 @@ export function useCloudSession(host: Host, spaces: readonly Space[]) {
   );
 }
 
-const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+const owned = (s: Space) => s.sync?.origin !== "remote";
 
 /** Keeps the Core's sync in step with the tabs: pushes snapshots, applies what other devices changed. */
 export function useCloudSync(
@@ -195,8 +132,8 @@ export function useCloudSync(
   // A private window is off the record: nothing in it is ever synced. Only the first window reads and writes the extras.
   const on = !!status?.signedIn && !IS_PRIVATE;
   const latest = useRef({ tabs, spaces });
-  const me = useRef<string | undefined>(undefined);
-  me.current = status?.deviceId ?? undefined;
+  const here = useRef<Here>({});
+  here.current.me = status?.deviceId ?? undefined;
   latest.current = { tabs, spaces };
   const busy = useRef(false);
 
@@ -204,15 +141,38 @@ export function useCloudSync(
   const pushRef = useRef<() => unknown>(() => undefined);
   const extras = useMemo(() => new SyncExtras(host, () => void pushRef.current()), [host]);
   const push = () =>
-    callCore(host, "cloud.snapshot", { ...snapshotOf(latest.current.tabs, latest.current.spaces), ...(WINDOW_ROLE === "primary" ? extras.snapshot(latest.current.spaces) : {}) }, 10_000).catch(() => undefined);
+    callCore(host, "cloud.snapshot", { ...snapshotOf(latest.current.tabs, latest.current.spaces, here.current), ...(WINDOW_ROLE === "primary" ? extras.snapshot(latest.current.spaces) : {}) }, 10_000).catch(() => undefined);
   pushRef.current = push;
+
+  // The server this computer's Spaces run on, and the ones it reaches: what a Space's record says about where it runs.
+  const serversKey = spaces.map((s) => `${s.folder?.environmentId ?? ""}${s.folder?.ssh ?? ""}`).join();
+  useEffect(() => {
+    if (!on) return;
+    const learn = async () => {
+      const before = JSON.stringify(here.current);
+      if (!here.current.serverId) {
+        const info = await callCore<{ serverId?: string; environmentId?: string; hostname?: string }>(host, "remote.info", {}, 8000).catch(() => undefined);
+        here.current.serverId = info?.serverId ?? info?.environmentId;
+        here.current.hostname = info?.hostname;
+      }
+      if (latest.current.spaces.some((s) => s.folder?.environmentId || s.folder?.ssh))
+        here.current.environments = await callCore<NonNullable<Here["environments"]>>(host, "remote.environments", {}, 8000).catch(() => here.current.environments ?? []);
+      if (JSON.stringify(here.current) !== before) void pushRef.current();
+    };
+    void learn();
+    const timer = setInterval(() => void learn(), 30_000);
+    return () => clearInterval(timer);
+  }, [host, on, serversKey]);
+
   useEffect(() => {
     if (!on || WINDOW_ROLE !== "primary") return;
     extras.start();
     extras.refresh(latest.current.spaces, true);
     const timer = setInterval(() => extras.refresh(latest.current.spaces), 5000);
+    const icons = onImageIcons(() => void pushRef.current());
     return () => {
       clearInterval(timer);
+      icons();
       extras.dispose();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -226,6 +186,37 @@ export function useCloudSync(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [on, tabs, spaces]);
 
+  /**
+   * Spaces from before this computer took in everything a record says: a copy without its server, a background or an
+   * uploaded icon it never received.
+   */
+  const repaired = useRef(false);
+  useEffect(() => {
+    if (!on || repaired.current || !spaces.length || WINDOW_ROLE !== "primary") return;
+    repaired.current = true;
+    void (async () => {
+      const { records } = await callCore<{ records: { id: string; data: Record<string, unknown> }[] }>(host, "cloud.sync.records", { collection: "spaces" }, 8000);
+      let changed = false;
+      for (const { id, data } of records) {
+        const s = latest.current.spaces.find((x) => x.id === id);
+        if (!s || s.sync?.enabled === false) continue;
+        adoptImageIcon(data.icon, data.iconImage);
+        const patch: SpacePatch = {};
+        if (!s.background && str(data.background)) patch.background = str(data.background);
+        if (!owned(s) && !locationOf(s) && !s.folder?.path && !s.folder?.environmentId && !s.folder?.ssh && !recordHasNoFolder(data, id)) {
+          const folder = recordBinding(data, id);
+          if (folder) patch.folder = folder;
+        }
+        if (Object.keys(patch).length) {
+          changed = true;
+          await callCore(host, "spaces.update", { id, patch }, 8000).catch(() => undefined);
+        }
+      }
+      if (changed) await reloadSpaces();
+    })().catch(() => (repaired.current = false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [on, spaces]);
+
   // What other devices changed is fetched, applied, acknowledged, and then a fresh snapshot is sent.
   useEffect(() => {
     if (!on) return;
@@ -233,77 +224,45 @@ export function useCloudSync(
       if (busy.current) return;
       busy.current = true;
       try {
-        const { changes } = await callCore<{ changes: Change[] }>(host, "cloud.sync.pending", {}, 6000);
+        const { changes, orders = {}, splitGroups = [] } = await callCore<Pending>(host, "cloud.sync.pending", {}, 6000);
         if (!changes?.length) return;
         const up = (c: string) => changes.filter((x) => x.collection === c && x.data);
         const gone = (c: string) => changes.filter((x) => x.collection === c && !x.data).map((x) => x.id);
-        const known = new Set(latest.current.spaces.map((s) => s.id));
-        for (const c of up("spaces")) {
+        const mySpaces = new Map(latest.current.spaces.map((s) => [s.id as string, s]));
+        const deviceId = here.current.me;
+        const touched = changes.some((c) => c.collection === "spaces");
+        for (const c of up("spaces").sort((a, b) => (orders[a.id] ?? 0) - (orders[b.id] ?? 0))) {
           const d = c.data!;
-          // Where it runs: a newer location someone chose rebinds the Space here (its folder, a server, or none).
-          const here = latest.current.spaces.find((s) => s.id === c.id);
-          const fields = { name: str(d.name) ?? "Space", icon: str(d.icon), accent: str(d.accent), accent2: str(d.accent2), ...applyIncoming(here, c.id, d, me.current) };
-          await callCore(host, known.has(c.id as never) ? "spaces.update" : "spaces.create", known.has(c.id as never) ? { id: c.id, patch: fields } : { id: c.id, ...fields, folder: fields.folder ?? undefined }, 8000).catch(() => undefined);
+          adoptImageIcon(d.icon, d.iconImage);
+          const mine = mySpaces.get(c.id);
+          const patch = spacePatch(mine, c.id, d, c.previous, deviceId);
+          await callCore(host, mine ? "spaces.update" : "spaces.create", mine ? { id: c.id, patch } : { id: c.id, ...patch, folder: patch.folder ?? undefined }, 8000).catch(() => undefined);
         }
-        for (const id of gone("spaces")) if (known.has(id as never)) await callCore(host, "spaces.delete", { id }, 8000).catch(() => undefined);
-        if (changes.some((c) => c.collection === "spaces")) await reloadSpaces();
+        if (touched) {
+          const list = await callCore<Space[]>(host, "spaces.list", {}, 4000);
+          // The last Space is never taken away: a window always has one.
+          let left = list.length;
+          for (const id of gone("spaces")) {
+            if (left <= 1 || !list.some((s) => s.id === id)) continue;
+            left--;
+            await callCore(host, "spaces.delete", { id }, 8000).catch(() => undefined);
+          }
+          const ids = list.map((s) => s.id as string).filter((id) => !gone("spaces").includes(id));
+          const ranked = rankedByOrder(ids, orders);
+          if (ranked.join() !== ids.join()) await callCore(host, "spaces.reorder", { order: ranked }, 8000).catch(() => undefined);
+          await reloadSpaces();
+        }
 
-        const folders: Folder[] = up("folders").map((c) => ({ id: c.id, space: str(c.data!.spaceId) ?? "", name: str(c.data!.name) ?? "Folder", collapsed: c.data!.collapsed ? true : undefined, parent: str(c.data!.parentId) }));
-        const remoteTabs: Tab[] = up("tabs").map((c) => {
-          const d = c.data!;
-          const folder = str(d.folderId);
-          const pinned = !!d.listPinned || !!folder || !!d.pinned;
-          return {
-            id: c.id,
-            space: str(d.spaceId) ?? "",
-            url: str(d.url) ?? "",
-            title: str(d.title) ?? "",
-            favorite: d.pinned ? true : undefined,
-            pinned: pinned && !d.pinned ? true : undefined,
-            home: pinned ? (str(d.pinnedURL) ?? str(d.url)) : undefined,
-            folder,
-            name: str(d.customTitle) || undefined,
-            asleep: pinned ? true : undefined,
-          };
-        });
-        const toolTabs: Tab[] = up("tooltabs").flatMap((c) => {
-          const d = c.data!;
-          const kind = str(d.kind) as ToolKind | undefined;
-          const space = str(d.spaceId);
-          if (!kind || !space || !toolFor(`melon://${kind}/`)) return [];
-          const sid = str(d.sid);
-          const url = sid && kind === "terminal" ? `melon://terminal/?sid=${sid}` : toolURL(kind);
-          const folder = str(d.folderId);
-          const pinned = !!d.listPinned || !!folder;
-          return [{ id: c.id, space, url, title: str(d.title) ?? "", name: str(d.customTitle) || undefined, pinned: pinned || undefined, home: pinned ? url : undefined, folder, asleep: pinned ? true : undefined }];
-        });
-        const nodes: PaneNode[] = up("splits").flatMap((c) => {
-          const live = new Set([...latest.current.tabs.tabs.map((t) => t.id), ...remoteTabs.map((t) => t.id), ...toolTabs.map((t) => t.id)]);
-          const node = c.data!.tree ? fromSaved(c.data!.tree as SavedPane, live) : undefined;
-          return node && "children" in node ? [node] : [];
-        });
         // The extras go to the profiles of the Spaces this computer has (those just made from this batch included).
-        const profiles: Pick<Space, "id" | "profileId" | "sync">[] = [...latest.current.spaces, ...up("spaces").filter((c) => !known.has(c.id as never)).map((c) => ({ id: c.id, profileId: c.id }))];
+        const profiles: Pick<Space, "id" | "profileId" | "sync">[] = [...latest.current.spaces, ...up("spaces").filter((c) => !mySpaces.has(c.id)).map((c) => ({ id: c.id, profileId: c.id }))];
         extras.apply(
           changes.filter((c) => c.collection === "history" || c.collection === "extensions" || c.collection === "passwords"),
           profiles as Space[],
         );
-        dispatch({
-          type: "remote",
-          tabs: [...remoteTabs, ...toolTabs].filter((t) => t.space),
-          folders: folders.filter((f) => f.space),
-          goneTabs: [...gone("tabs"), ...gone("tooltabs")],
-          goneFolders: gone("folders"),
-          splits: nodes,
-        });
-        // A split another device took apart: its panes are separated here.
-        for (const id of gone("splits")) {
-          const mine = latest.current.tabs.splits.find((sp) => splitIdOf(sp) === id);
-          if (mine) for (const tab of leaves(mine)) dispatch({ type: "unsplit", id: tab });
-        }
+        dispatch(remoteAction({ changes, orders, splitGroups }, latest.current.tabs, latest.current.spaces));
         await callCore(host, "cloud.sync.ack", { changes: changes.map(({ collection, id, hlc }) => ({ collection, id, hlc })) }, 8000);
         // The new state is read after React has applied the change.
-        setTimeout(() => void push(), 300);
+        setTimeout(() => void pushRef.current(), 300);
       } catch {
         // Tried again on the next round.
       } finally {

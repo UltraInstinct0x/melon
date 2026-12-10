@@ -187,7 +187,17 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
     "cloud.sync.pause": (p: P) => on(() => (service.sync.setPaused(p.paused !== false), service.sync.getStatus())),
     "cloud.sync.now": () => on(async () => (await service.sync.syncNow(), service.sync.getStatus())),
     /** Remote changes the shell hasn't acknowledged (read after a restart; also re-sent as `cloud.remote` events). */
-    "cloud.sync.pending": () => ({ changes: service.sync.pendingChanges() }),
+    "cloud.sync.pending": () => {
+      const changes = service.sync.pendingChanges();
+      return { changes, ...(changes.length ? service.sync.context(changes) : {}) };
+    },
+    "cloud.sync.records": (p: P) => ({ records: service.sync.records(String(p.collection ?? "")) }),
+    "cloud.sync.stopSpace": (p: P) =>
+      on(async () => {
+        const mode = p.mode === "removeEverywhere" || p.mode === "detachHere" ? p.mode : "keepCopies";
+        await service.sync.stopSpace(String(p.spaceId ?? ""), mode);
+        return service.sync.getStatus();
+      }),
     "cloud.sync.redeliver": () => ({ count: service.sync.redeliver() }),
     "cloud.sync.ack": (p: P) => {
       const items = Array.isArray(p.changes) ? (p.changes as { collection: string; id: string; hlc: string }[]) : [];

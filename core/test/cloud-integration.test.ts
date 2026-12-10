@@ -161,9 +161,11 @@ test("two devices: vault setup, approval, and two-way sync with a conflict and a
     await until(async () => (B.svc.vault.recheck(), await B.svc.sync.syncNow(), B.svc.vault.phase === "ready"), "B to get the key");
     assert.equal(B.svc.vault.keyring?.epoch, 1);
     await until(() => !!B.shell.model.spaces.s1, "B to receive Work");
-    assert.deepEqual(B.shell.model.spaces.s1, A.shell.model.spaces.s1);
-    assert.deepEqual(B.shell.model.folders.f1, A.shell.model.folders.f1);
-    assert.deepEqual(B.shell.model.tabs.t2, A.shell.model.tabs.t2);
+    // `order` leaves the shell as a place on screen and arrives as its synced value (records.ts).
+    const same = (b?: RecordData, a?: RecordData) => assert.deepEqual({ ...b, order: 0 }, { ...a, order: 0 });
+    same(B.shell.model.spaces.s1, A.shell.model.spaces.s1);
+    same(B.shell.model.folders.f1, A.shell.model.folders.f1);
+    same(B.shell.model.tabs.t2, A.shell.model.tabs.t2);
     assert.deepEqual(B.shell.model.splits.sp1, A.shell.model.splits.sp1);
     assert.ok(B.shell.model.tooltabs.tt1);
     // B's own Space (made while locked) now syncs too: it reaches A.
@@ -185,25 +187,25 @@ test("two devices: vault setup, approval, and two-way sync with a conflict and a
     assert.equal(A.shell.model.tabs.t3!.url, "https://example.org/c");
 
     // ── conflict: both edit t1's title while disconnected from each other; the later write wins everywhere ──
-    A.shell.model.tabs.t1 = { ...A.shell.model.tabs.t1!, title: "A edited on A" };
+    A.shell.model.tabs.t1 = { ...A.shell.model.tabs.t1!, customTitle: "A edited on A" };
     A.shell.push();
     await sleep(15);
-    B.shell.model.tabs.t1 = { ...B.shell.model.tabs.t1!, title: "A edited on B (later)" };
+    B.shell.model.tabs.t1 = { ...B.shell.model.tabs.t1!, customTitle: "A edited on B (later)" };
     B.shell.push();
     await A.svc.sync.syncNow(); // A pushes first
     await B.svc.sync.syncNow(); // B's write has the later clock: accepted
-    await until(async () => (await A.svc.sync.syncNow(), A.shell.model.tabs.t1!.title === "A edited on B (later)"), "A to take B's later write");
-    assert.equal(B.shell.model.tabs.t1!.title, "A edited on B (later)");
+    await until(async () => (await A.svc.sync.syncNow(), A.shell.model.tabs.t1!.customTitle === "A edited on B (later)"), "A to take B's later write");
+    assert.equal(B.shell.model.tabs.t1!.customTitle, "A edited on B (later)");
 
     // …and the other way round: the refused older write takes the newer record in.
-    B.shell.model.tabs.t1 = { ...B.shell.model.tabs.t1!, title: "B older" };
+    B.shell.model.tabs.t1 = { ...B.shell.model.tabs.t1!, customTitle: "B older" };
     B.shell.push();
     await sleep(15);
-    A.shell.model.tabs.t1 = { ...A.shell.model.tabs.t1!, title: "A newer" };
+    A.shell.model.tabs.t1 = { ...A.shell.model.tabs.t1!, customTitle: "A newer" };
     A.shell.push();
     await A.svc.sync.syncNow();
     await B.svc.sync.syncNow(); // refused (older hlc): B takes A's
-    await until(() => B.shell.model.tabs.t1!.title === "A newer", "B to take A's newer write");
+    await until(() => B.shell.model.tabs.t1!.customTitle === "A newer", "B to take A's newer write");
 
     // ── deletion: a tab closed on A closes on B; a folder removed on B disappears from A ──
     delete A.shell.model.tabs.t2;
@@ -214,13 +216,12 @@ test("two devices: vault setup, approval, and two-way sync with a conflict and a
     B.shell.push();
     await B.svc.sync.syncNow();
     await until(async () => (await A.svc.sync.syncNow(), !A.shell.model.folders.f1), "A to lose the folder");
-    // Tombstones for what other devices don't show: B never deletes A's tool tab just because its snapshot lacks it.
+    // A tool tab B has shown and then closed closes everywhere, as on the Mac.
     assert.ok(B.shell.model.tooltabs.tt1);
     B.shell.model.tooltabs = {};
     B.shell.push();
     await B.svc.sync.syncNow();
-    await A.svc.sync.syncNow();
-    assert.ok(A.shell.model.tooltabs.tt1, "another device's tool tab isn't deleted by a snapshot that lacks it");
+    await until(async () => (await A.svc.sync.syncNow(), !A.shell.model.tooltabs.tt1), "A to close the tool tab B closed");
 
     // ── a shell that isn't listening loses nothing: the change stays pending, and isn't read as a deletion ──
     B.shell.deaf = true;
