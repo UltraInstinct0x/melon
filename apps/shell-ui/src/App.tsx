@@ -1747,7 +1747,15 @@ const PAGE_RADIUS = settings.pageCorners;
                 }
               }}
               // Find File… is Melon's file picker, as on macOS.
-              openTool={(kind, how) => (kind === "search" && space?.folder ? setPicker(true) : openTab(toolURL(kind), how))}
+              openTool={(kind, how) => {
+                if (kind === "search" && space?.folder) return setPicker(true);
+                if (how !== "little") return openTab(toolURL(kind), how);
+                // Shift: a look in Little Melon, which can still keep it as a tab (macOS openTool's .little).
+                if (!space) return;
+                const peek = { url: toolURL(kind), context: { spaceId: space.id, theme: toolThemeFor(space) } };
+                if (activeId && active && !isShellURL(active.url)) command({ type: "page.peek", page: activeId, ...peek });
+                else command({ type: "little.open", profile: space.profileId, ...peek });
+              }}
               peek={(url, ask) => activeId && command({ type: "page.peek", page: activeId, url, ...(ask ? { ask } : {}) })}
               ask={settings.askProvider}
             />

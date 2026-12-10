@@ -14,6 +14,7 @@
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
 #include "ui/color/color_id.h"
 #include "net/base/filename_util.h"
+#include "net/base/url_util.h"
 #include "ui/shell_dialogs/select_file_dialog.h"
 #include "ui/shell_dialogs/select_file_policy.h"
 #include "extensions/browser/extension_registry.h"
@@ -208,6 +209,12 @@ bool IsPageURL(const GURL& url) {
 // A tool tab's address: one of Melon's own pages. Only the shell UI asks for one.
 bool IsToolURL(const GURL& url) {
   return url.is_valid() && url.SchemeIs("melon") && !url.host().empty();
+}
+
+// The addresses tools' window.open asked for, by the new page that is about to be adopted.
+std::map<content::WebContents*, GURL>& ToolOpens() {
+  static base::NoDestructor<std::map<content::WebContents*, GURL>> opens;
+  return *opens;
 }
 
 gfx::Rect RectFrom(const base::DictValue& d) {
@@ -889,6 +896,19 @@ class Page : public content::WebContentsObserver,
           /*max_bitmap_size=*/64, /*bypass_cache=*/false,
           base::BindOnce(&Page::OnIcon, weak_factory_.GetWeakPtr()));
       return;
+    }
+  }
+  // A window opened by a tool: its address is known here, before its tab is adopted with nothing loaded yet.
+  void DidOpenRequestedURL(content::WebContents* new_contents,
+                           content::RenderFrameHost*,
+                           const GURL& url,
+                           const content::Referrer&,
+                           WindowOpenDisposition,
+                           ui::PageTransition,
+                           bool,
+                           bool) override {
+    if (IsToolURL(url) && IsToolURL(contents()->GetLastCommittedURL())) {
+      ToolOpens()[new_contents] = url;
     }
   }
   void DidGetUserInteraction(const blink::WebInputEvent& event) override {
@@ -1793,12 +1813,37 @@ void ShellView::OnTabAdopted(content::WebContents* contents,
   if (opener && IsToolURL(opener->GetLastCommittedURL())) {
     SetPageContext(contents, PageContext(PageKeyFor(opener)));
   }
+  // A tool's modified click says where in `open=` (macOS openToolURL: bg, tab, split, peek); a file that a message
+  // links to asks `peek=1`.
+  std::string how;
+  GURL url = contents->GetVisibleURL();
+  if (auto asked = ToolOpens().find(contents); asked != ToolOpens().end()) {
+    url = asked->second;
+    ToolOpens().erase(asked);
+  }
+  if (IsToolURL(url)) {
+    std::string peek;
+    net::GetValueForKeyInQuery(url, "open", &how);
+    if (net::GetValueForKeyInQuery(url, "peek", &peek) && peek == "1") {
+      how = "peek";
+    }
+  }
+  if (how == "peek") {
+    PeekOptions options;
+    options.can_split = !IdOf(opener).empty();
+    options.light = light_;
+    ShowPeek(Profile::FromBrowserContext(contents->GetBrowserContext()), contents, url, options, IdOf(opener));
+    return;
+  }
   AddPage(id, contents);
   base::DictValue event = EventOf("page.adopted");
   event.Set("page", id);
   event.Set("opener", IdOf(opener));
-  event.Set("url", contents->GetVisibleURL().spec());
-  event.Set("background", !foreground);
+  event.Set("url", url.spec());
+  event.Set("background", how == "bg" || (how.empty() && !foreground));
+  if (how == "split") {
+    event.Set("split", true);
+  }
   SendEvent(std::move(event));
 }
 
@@ -2624,17 +2669,22 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     // A link from another app, with no page behind it: Little Melon in the Space's profile.
     const GURL url(String(command, "url"));
     HostBrowser* host = HostFor(String(command, "profile"));
-    if (host && host->browser() && url.SchemeIsHTTPOrHTTPS()) {
-      Peek(host->browser()->GetProfile(), url, std::string());
+    const base::DictValue* context = command.FindDict("context");
+    if (host && host->browser() && (url.SchemeIsHTTPOrHTTPS() || IsToolURL(url))) {
+      Peek(host->browser()->GetProfile(), url, std::string(),
+           context && IsToolURL(url) ? base::WriteJson(*context).value_or(std::string()) : std::string());
     }
   } else if (Page* page = Find(command)) {
     content::NavigationController& history = page->contents()->GetController();
     if (type == "page.peek") {
       const GURL url(String(command, "url"));
-      if (url.SchemeIsHTTPOrHTTPS()) {
+      if (url.SchemeIsHTTPOrHTTPS() || IsToolURL(url)) {
         const base::DictValue* ask = command.FindDict("ask");
-        PeekAt(String(command, "page"), url, std::string(), ask ? String(*ask, "question") : std::string(),
-               ask ? String(*ask, "provider") : std::string());
+        // A tool in Little Melon (Shift on its row in the command bar) works in the Space that asked for it.
+        const base::DictValue* context = command.FindDict("context");
+        PeekAt(String(command, "page"), url,
+               context && IsToolURL(url) ? base::WriteJson(*context).value_or(std::string()) : std::string(),
+               ask ? String(*ask, "question") : std::string(), ask ? String(*ask, "provider") : std::string());
       }
     } else if (type == "extension.loadUnpacked") {
       // Load Unpacked Extension…: a folder with a manifest.json, into the page's profile (chrome://extensions' own).

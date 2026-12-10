@@ -55,7 +55,7 @@ interface Props {
   /** The search address, `%s` for the query. */
   search: string;
   openURL(url: string, how: "here" | "tab" | "background" | "split"): void;
-  openTool(kind: ToolKind, how: "tab" | "split"): void;
+  openTool(kind: ToolKind, how: "tab" | "split" | "little"): void;
   select(id: string): void;
   /** Looks at an address in Little Melon. */
   peek(url: string, ask?: { question: string; provider: string }): void;
@@ -183,7 +183,7 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
     } else if (row.key.startsWith("chrome://")) {
       props.openURL(row.key, event.altKey ? "split" : "tab");
     } else if (COMMANDS.some((c) => c.kind === row.key)) {
-      props.openTool(row.key as ToolKind, event.altKey ? "split" : "tab");
+      props.openTool(row.key as ToolKind, little ? "little" : event.altKey ? "split" : "tab");
     } else row.run();
     props.close();
   };

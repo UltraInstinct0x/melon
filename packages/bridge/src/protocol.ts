@@ -65,7 +65,7 @@ export type Command =
   /** Start the Core again after it gave up (the sidebar's Retry). */
   | { type: "core.retry" }
   /** Little Melon for an address with no page behind it (a link from another app), in a Space's profile. */
-  | { type: "little.open"; url: string; profile: string }
+  | { type: "little.open"; url: string; profile: string; context?: { spaceId: string; theme: "light" | "dark" } }
   /**
    * Shows a native context menu at a point of the shell UI; `menu.picked` answers with the chosen item's position,
    * counted depth first through the submenus (separators and submenu rows count), or does not come if the menu is
@@ -91,7 +91,7 @@ export type Command =
   | { type: "extension.act"; page: PageId; id: string; x: number; y: number; width: number; height: number }
   /** Looks at an address in Little Melon (a small window of its own), in the profile of a page. */
   /** Little Melon; with `ask`, Quick Ask (the question answered by `provider` in a small card). */
-  | { type: "page.peek"; page: PageId; url: string; ask?: { question: string; provider: string } }
+  | { type: "page.peek"; page: PageId; url: string; ask?: { question: string; provider: string }; context?: { spaceId: string; theme: "light" | "dark" } }
   /** A Favorite's or pinned tab keeps its page: a link to another site opens in Little Melon instead (macOS keepsHomePage). */
   | { type: "page.home"; page: PageId; keeps: boolean }
   /** The Spaces Little Melon's Open in Space menu (Ctrl+Shift+O) lists. */
