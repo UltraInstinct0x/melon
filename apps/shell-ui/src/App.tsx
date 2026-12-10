@@ -211,7 +211,7 @@ export function App({ host }: { host: Host }) {
   );
   useEffect(() => {
     const report = () => {
-      const rects = [...document.querySelectorAll<HTMLElement>(".titlebar button, .titlebar .address, .toggle, .pane-header button, .window-buttons button, .sb-edge, .sb-window-edge")].map((el) => {
+      const rects = [...document.querySelectorAll<HTMLElement>(".titlebar button, .titlebar .address, .toggle, .pane-header button, .window-buttons button, .side-toolbar button, .side-toolbar .address, .shell.headless main, .sb-edge, .sb-window-edge")].map((el) => {
         const r = el.getBoundingClientRect();
         return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
       });
@@ -408,6 +408,9 @@ const PAGE_RADIUS = settings.pageCorners;
   }, []);
 
   const split = layout.panes.length > 1;
+  /** With the address in the sidebar a lone page has nothing to put above it, so it runs up the window (TabHostView
+      headerHidden). The window's own buttons, when they are on the right, keep a strip their own height. */
+  const headless = settings.addressBar === "sidebar" && !collapsed && !split && !welcome;
   const HEADER = settings.paneHeaders ? HEADER_HEIGHT : 0;
   /** A pane header narrower than 322 folds its navigation into the controls popover (ContentTopBar.swift:47-76). */
   const paneIsNarrow = (p: { x: number; y: number; width: number }) => {
@@ -838,7 +841,7 @@ const PAGE_RADIUS = settings.pageCorners;
 
   return (
     <div
-      className={`shell${welcome ? " guide" : ""}${split && HEADER > 0 ? " split" : ""}${shown ? "" : " empty"}${collapsed ? " collapsed" : ""}${collapsed && peek ? " peek" : ""}${desktopBlurred ? "" : " no-blur"}${windowState?.platform === "linux" ? ` linux${buttonLayout(windowState.buttons).left.length ? " wb-left" : ""}` : ""}${surface.dark ? " light" : ""} bg-${background.style} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
+      className={`shell${welcome ? " guide" : ""}${split && HEADER > 0 ? " split" : ""}${headless ? (windowState?.platform === "linux" && !buttonLayout(windowState.buttons).right.length ? " headless flush" : " headless") : ""}${shown ? "" : " empty"}${collapsed ? " collapsed" : ""}${collapsed && peek ? " peek" : ""}${desktopBlurred ? "" : " no-blur"}${windowState?.platform === "linux" ? ` linux${buttonLayout(windowState.buttons).left.length ? " wb-left" : ""}` : ""}${surface.dark ? " light" : ""} bg-${background.style} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
       style={
         {
           "--accent": preview ? hexColor(preview.accent) : accentOf(space),

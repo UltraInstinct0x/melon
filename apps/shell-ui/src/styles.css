@@ -109,6 +109,17 @@ input:focus-visible {
   align-items: center;
 }
 
+/* Address in the sidebar, one page: the strip above it is only as tall as the window's buttons (styles of
+   .window-buttons below), and no more than the page's own margin when the desktop puts them on the left. */
+.shell.headless {
+  grid-template-rows: 32px minmax(0, 1fr);
+}
+.shell.linux.headless {
+  grid-template-rows: 36px minmax(0, 1fr);
+}
+.shell.linux.headless.flush {
+  grid-template-rows: var(--page-margin, 8px) minmax(0, 1fr);
+}
 /* Hidden, the sidebar slides out under its column as the column closes (sidebar.css). */
 .shell.collapsed .titlebar {
   grid-column: 1 / -1;
