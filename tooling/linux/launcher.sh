@@ -59,6 +59,8 @@ REMOTE_SH
     ;;
   remove)
     lin_ssh 'rm -f ~/.local/share/applications/melon.desktop ~/.local/share/icons/hicolor/512x512/apps/melon.png
+      # A cache left behind still names the icon, and wins over an installed package'\''s: the launcher shows a blank.
+      d=~/.local/share/icons/hicolor; rm -f "$d/icon-theme.cache"; rmdir "$d/512x512/apps" "$d/512x512" "$d" 2>/dev/null
       export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
       gsettings set org.gnome.shell favorite-apps "$(gsettings get org.gnome.shell favorite-apps | sed "s/, .melon.desktop.//; s/.melon.desktop., //")" 2>/dev/null; echo removed' ;;
   *) echo "usage: launcher.sh [install|remove] [--favorite]" >&2; exit 2 ;;
