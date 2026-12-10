@@ -1,5 +1,5 @@
 import type { Command, DownloadState, Event, Host, PageState, SessionEntry } from "@melon/bridge";
-import { emptyTabs, leaves, onScreen, reduce, type TabsAction, type TabsState } from "@melon/shell-model";
+import { adoptSynced, emptyTabs, leaves, onScreen, reduce, syncedMoves, type TabsAction, type TabsState } from "@melon/shell-model";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PendingPermission } from "./permissions.js";
 import type { Space } from "./spaces.js";
@@ -26,6 +26,12 @@ function load<T>(key: string, fallback: T): T {
   }
 }
 
+/**
+ * Which run of the window this is and which save it is at, for sync (SyncSnapshot.saved): storage is written to disk a
+ * while after it is set, so an app that was killed comes back with an older save.
+ */
+export const saved = { window: crypto.randomUUID(), from: 0, rev: 0 };
+
 /** Set when nothing was saved: the first window opens one New Tab, as macOS's does without a session. */
 let fresh = false;
 
@@ -33,15 +39,17 @@ function restore(): TabsState {
   // A private window keeps nothing and starts from nothing (MainWindowController.Role.private).
   if (IS_PRIVATE) return emptyTabs(PRIVATE_SPACE.id);
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "") as TabsState;
+    const stored = JSON.parse(localStorage.getItem(KEY) ?? "") as TabsState & { rev?: number };
+    saved.from = saved.rev = stored.rev ?? 0;
     // Another window has the same Spaces with their Favorites, pinned tabs and folders, asleep, and none of the
     // first window's other tabs (macOS adopts them from the main window).
-    if (WINDOW_ROLE === "secondary" && Array.isArray(saved.tabs)) {
-      const kept = saved.tabs.filter((t) => t.favorite || t.pinned).map((t) => ({ ...t, asleep: true }));
-      return { ...emptyTabs(saved.space), tabs: kept, folders: saved.folders ?? [], splitLabels: saved.splitLabels };
+    if (WINDOW_ROLE === "secondary" && Array.isArray(stored.tabs)) {
+      const kept = stored.tabs.filter((t) => t.favorite || t.pinned).map((t) => ({ ...adoptSynced(t), asleep: true }));
+      return { ...emptyTabs(stored.space), tabs: kept, folders: stored.folders ?? [], splitLabels: stored.splitLabels };
     }
-    if (Array.isArray(saved.tabs) && saved.space) {
-      let state: TabsState = { ...saved, folders: saved.folders ?? [], archive: saved.archive ?? [] };
+    if (Array.isArray(stored.tabs) && stored.space) {
+      // No page is loaded yet: a tab another device moved simply is where it moved to.
+      let state: TabsState = { ...stored, tabs: stored.tabs.map(adoptSynced), folders: stored.folders ?? [], archive: stored.archive ?? [] };
       // A screenshot's or a recording's studio isn't brought back after a restart (TabModel.swift:2530).
       for (const t of state.tabs.filter((t) => /^melon:\/\/(screenshot|videostudio)\//.test(t.url)))
         state = reduce(state, { type: "close", id: t.id, force: true });
@@ -71,6 +79,8 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
   const [extensions, setExtensions] = useState<Record<string, readonly { id: string; name: string; icon: string; hasOptions?: boolean; hasSidePanel?: boolean; panelOpen?: boolean }[]>>({});
   const [permissions, setPermissions] = useState<readonly PendingPermission[]>([]);
   const created = useRef(new Set<string>());
+  /** The profile each page was made in. */
+  const madeIn = useRef(new Map<string, string>());
   const moving = useRef<(id: string) => void>(() => {});
   const closed = useRef<Closed[]>(load<Closed[]>(CLOSED_KEY, []));
   // Where each tab closed last stood, so one whose page answers "Stay" to "Leave site?" comes back in its place.
@@ -120,7 +130,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
       if (action.type === "remote") {
         // A tab another device took to another Space is made again there: another Space is another profile.
         for (const t of action.tabs) if (state.tabs.find((x) => x.id === t.id && x.space !== t.space)) moving.current(t.id);
-        return reduce(state, { ...action, loaded: [...created.current] });
+        return reduce(state, { ...action, loaded: [...created.current], at: Date.now() });
       }
       // What a tab was last used is kept so the ones left alone can be archived.
       if (action.type === "select" || action.type === "open") return reduce(state, { ...action, at: Date.now() });
@@ -178,6 +188,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
   useEffect(() => {
     moving.current = (id) => {
       if (!created.current.delete(id)) return;
+      madeIn.current.delete(id);
       host.send({ type: "page.close", page: id });
     };
   }, [host]);
@@ -193,7 +204,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
 
   // Only the first window's tabs are the session.
   useEffect(() => {
-    if (WINDOW_ROLE === "primary") localStorage.setItem(KEY, JSON.stringify(tabs));
+    if (WINDOW_ROLE === "primary") localStorage.setItem(KEY, JSON.stringify({ ...tabs, rev: ++saved.rev }));
   }, [tabs]);
 
   // Another window opens on a new tab, or on the address it was opened for.
@@ -228,34 +239,50 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
     if (spaces.length && !spaces.some((s) => s.id === tabs.space)) dispatch({ type: "space", space: spaces[0]!.id });
   }, [spaces, tabs.space, dispatch]);
 
-  // A page that was hidden when another device moved its tab goes there now that it is shown.
+  // A page another device moved goes there the next time its tab is shown, never under someone reading it.
   useEffect(() => {
-    const shown = onScreen(tabs);
-    for (const id of shown ? leaves(shown) : []) {
-      const tab = tabs.tabs.find((t) => t.id === id);
-      if (!tab?.syncedUrl) continue;
-      if (created.current.has(id)) host.send({ type: "page.navigate", page: id, url: tab.syncedUrl });
-      dispatch({ type: "update", id, url: tab.syncedUrl });
+    const { release, go } = syncedMoves(tabs);
+    for (const id of release) dispatch({ type: "release", id });
+    for (const { id, url } of go) {
+      if (created.current.has(id)) host.send({ type: "page.navigate", page: id, url });
+      dispatch({ type: "update", id, url });
     }
   }, [host, tabs, dispatch]);
 
   useEffect(() => {
+    // A Space given another profile ("Own profile", here or on another device): its pages are made again in it.
+    for (const id of created.current) {
+      const tab = tabs.tabs.find((t) => t.id === id);
+      const profile = spaces.find((s) => s.id === tab?.space)?.profileId;
+      if (!profile) continue;
+      const was = madeIn.current.get(id);
+      if (was === undefined) madeIn.current.set(id, profile);
+      else if (was !== profile) {
+        created.current.delete(id);
+        madeIn.current.delete(id);
+        host.send({ type: "page.close", page: id });
+      }
+    }
     const shown = onScreen(tabs);
     for (const id of shown ? leaves(shown) : []) {
       const tab = tabs.tabs.find((t) => t.id === id);
       const space = spaces.find((s) => s.id === tab?.space);
-      if (!tab || !space || created.current.has(id) || isStartURL(tab.url)) continue;
+      // Where it is to be: a tab with no page yet goes straight to where another device moved it.
+      const url = tab?.syncedUrl ?? tab?.url;
+      if (!tab || !space || url === undefined || created.current.has(id) || isStartURL(url)) continue;
       created.current.add(id);
+      madeIn.current.set(id, space.profileId);
       // Settings ▸ Appearance ▸ Mini apps: dark, light, or matching the Space's background.
       const theme = toolThemeFor(space);
-      const context = isToolURL(tab.url) ? ({ spaceId: space.id, theme } as const) : undefined;
+      const context = isToolURL(url) ? ({ spaceId: space.id, theme } as const) : undefined;
       const session = sessions.current[id];
-      const history = session && session.entries[session.index]?.url === tab.url ? session : undefined;
-      host.send({ type: "page.create", page: id, profile: space.profileId, url: tab.url, context, history: history?.entries, historyIndex: history?.index });
+      const history = session && session.entries[session.index]?.url === url ? session : undefined;
+      host.send({ type: "page.create", page: id, profile: space.profileId, url, context, history: history?.entries, historyIndex: history?.index });
     }
     for (const id of created.current) {
       if (tabs.tabs.some((t) => t.id === id && !t.asleep)) continue;
       created.current.delete(id);
+      madeIn.current.delete(id);
       host.send({ type: "page.close", page: id });
     }
   }, [host, tabs, spaces]);

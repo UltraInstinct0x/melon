@@ -101,6 +101,10 @@ export const hexColor = (hex: string) => (/^[0-9a-f]{3,8}$/i.test(hex) ? `#${hex
 
 export const accentOf = (space: Space | undefined) => (space?.accent ? hexColor(space.accent) : COLOR);
 
+const FIRST_KEY = "melon.shell.firstSpace";
+/** The Space this computer made on its first run (not sent to an account that has its own while it is still empty). */
+export const firstSpace = () => localStorage.getItem(FIRST_KEY) ?? undefined;
+
 /** The Spaces, which live in the Core. Empty until it has answered; a first run gets one. */
 export function useSpaces(host: Host) {
   const [spaces, setSpaces] = useState<readonly Space[]>([]);
@@ -113,6 +117,7 @@ export function useSpaces(host: Host) {
         let list = await callCore<Space[]>(host, "spaces.list", {}, 2000);
         if (!list.length) {
           list = [await callCore<Space>(host, "spaces.create", { name: "Melon", icon: "🍉" })];
+          localStorage.setItem(FIRST_KEY, list[0]!.id);
         }
         if (!gone) setSpaces(list);
       } catch {
@@ -127,6 +132,22 @@ export function useSpaces(host: Host) {
   const reload = useCallback(async () => {
     setSpaces(await callCore<Space[]>(host, "spaces.list", {}, 4000));
   }, [host]);
+
+  // A Space changed outside this window (another window of the app): read the list again.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unlisten = host.listen((e) => {
+      if (e.type !== "core.event" || (e.event !== "space.updated" && e.event !== "space.removed") || timer) return;
+      timer = setTimeout(() => {
+        timer = undefined;
+        void reload().catch(() => undefined);
+      }, 200);
+    });
+    return () => {
+      unlisten();
+      clearTimeout(timer);
+    };
+  }, [host, reload]);
 
   const create = useCallback(
     async (input: SpaceInput) => {

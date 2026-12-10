@@ -3,12 +3,14 @@ import type { TabsAction, TabsState } from "@melon/shell-model";
 import { useEffect, useMemo, useRef } from "react";
 import { useCloudStatus } from "./Account.js";
 import { callCore } from "./core.js";
-import type { Space, SpacePatch } from "./spaces.js";
+import { firstSpace, type Space, type SpacePatch } from "./spaces.js";
+import { saved } from "./store.js";
 import { adoptImageIcon, onImageIcons } from "./spaceIcons.js";
-import { healServer, locationOf, readLocation, recordBinding, recordHasNoFolder, relinquishes } from "./spaceLocation.js";
+import { healServer, locationOf, recordBinding, recordHasNoFolder } from "./spaceLocation.js";
 import { SyncExtras } from "./syncExtras.js";
+import { SyncLoop } from "./syncLoop.js";
 import { IS_PRIVATE, WINDOW_ROLE } from "./windowRole.js";
-import { rankedByOrder, remoteAction, snapshotOf, spacePatch, type Here, type Pending } from "./syncModel.js";
+import { snapshotOf, type Here } from "./syncModel.js";
 
 interface SessionMaterial {
   signedIn: boolean;
@@ -140,20 +142,57 @@ export function useCloudSync(
   reloadSpaces: () => Promise<void>,
 ) {
   const { status } = useCloudStatus(host, 5000);
-  // A private window is off the record: nothing in it is ever synced. Only the first window reads and writes the extras.
-  const on = !!status?.signedIn && !IS_PRIVATE;
+  // A private window is off the record: nothing in it is ever synced. Only the first window syncs: its tabs are the
+  // session, while another window has only part of them, and sent as the whole it would close the rest everywhere.
+  const on = !!status?.signedIn && !IS_PRIVATE && WINDOW_ROLE === "primary";
   const latest = useRef({ tabs, spaces });
   const here = useRef<Here>({});
   here.current.me = status?.deviceId ?? undefined;
+  here.current.firstSpace = firstSpace();
   latest.current = { tabs, spaces };
-  const busy = useRef(false);
+  const loop = useRef<SyncLoop>();
 
   // History, extensions, passwords and this computer in the device directory (syncExtras.ts).
   const pushRef = useRef<() => unknown>(() => undefined);
   const extras = useMemo(() => new SyncExtras(host, () => void pushRef.current()), [host]);
-  const push = () =>
-    callCore(host, "cloud.snapshot", { ...snapshotOf(latest.current.tabs, latest.current.spaces, here.current), ...(WINDOW_ROLE === "primary" ? extras.snapshot(latest.current.spaces) : {}) }, 10_000).catch(() => undefined);
-  pushRef.current = push;
+  pushRef.current = () => loop.current?.push();
+  const reload = useRef(reloadSpaces);
+  reload.current = reloadSpaces;
+  const act = useRef(dispatch);
+  act.current = dispatch;
+
+  // What other devices changed is applied as it is announced (and asked for now and then), and what changed here is sent.
+  useEffect(() => {
+    if (!on) return;
+    const l = new SyncLoop({
+      call: (method, params, timeout) => callCore(host, method as Parameters<typeof callCore>[1], params ?? {}, timeout),
+      tabs: () => latest.current.tabs,
+      spaces: () => latest.current.spaces,
+      me: () => here.current.me,
+      firstSpace: () => here.current.firstSpace,
+      snapshot: () => ({ ...snapshotOf(latest.current.tabs, latest.current.spaces, here.current), ...extras.snapshot(latest.current.spaces), saved: { ...saved } }),
+      dispatch: (action) => act.current(action),
+      reloadSpaces: () => reload.current(),
+      extras: (changes, list) => extras.apply(changes, list as Space[]),
+    });
+    loop.current = l;
+    const unlisten = host.listen((e) => {
+      if (e.type === "core.event" && e.event === "cloud.remote") void l.take();
+      // A restarted Core hasn't seen this window's tabs yet.
+      else if (e.type === "core.status" && e.state === "ready") void l.take().then(() => l.push());
+    });
+    void l.take();
+    // Timers are slowed in a covered window; announcements are not. These are the fallback.
+    const timer = setInterval(() => void l.take(), 2500);
+    const sweep = setInterval(() => void l.push(), 30_000);
+    return () => {
+      unlisten();
+      clearInterval(timer);
+      clearInterval(sweep);
+      l.stop();
+      loop.current = undefined;
+    };
+  }, [on, host, extras]);
 
   // The server this computer's Spaces run on, and the ones it reaches: what a Space's record says about where it runs.
   const serversKey = spaces.map((s) => `${s.folder?.environmentId ?? ""}${s.folder?.ssh ?? ""}`).join();
@@ -189,7 +228,7 @@ export function useCloudSync(
   }, [host, on, serversKey]);
 
   useEffect(() => {
-    if (!on || WINDOW_ROLE !== "primary") return;
+    if (!on) return;
     extras.start();
     extras.refresh(latest.current.spaces, true);
     const timer = setInterval(() => extras.refresh(latest.current.spaces), 5000);
@@ -203,12 +242,7 @@ export function useCloudSync(
   }, [on, extras]);
 
   // A change in what we have is sent about a second later.
-  useEffect(() => {
-    if (!on || busy.current) return;
-    const timer = setTimeout(() => void push(), 1000);
-    return () => clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [on, tabs, spaces]);
+  useEffect(() => loop.current?.changed(), [on, tabs, spaces]);
 
   /**
    * Spaces from before this computer took in everything a record says: a copy without its server, a background or an
@@ -226,6 +260,7 @@ export function useCloudSync(
         if (!s || s.sync?.enabled === false) continue;
         adoptImageIcon(data.icon, data.iconImage);
         const patch: SpacePatch = {};
+        if (data.ownProfile === true && s.profileId !== s.id) patch.profileId = "__own__";
         if (!s.background && str(data.background)) patch.background = str(data.background);
         if (!owned(s) && !locationOf(s) && !s.folder?.path && !s.folder?.environmentId && !s.folder?.ssh && !recordHasNoFolder(data, id)) {
           const folder = recordBinding(data, id);
@@ -280,66 +315,4 @@ export function useCloudSync(
     return () => clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [host, on]);
-
-  // What other devices changed is fetched, applied, acknowledged, and then a fresh snapshot is sent.
-  useEffect(() => {
-    if (!on) return;
-    const take = async () => {
-      if (busy.current) return;
-      busy.current = true;
-      try {
-        const { changes, orders = {}, splitGroups = [] } = await callCore<Pending>(host, "cloud.sync.pending", {}, 6000);
-        if (!changes?.length) return;
-        const up = (c: string) => changes.filter((x) => x.collection === c && x.data);
-        const gone = (c: string) => changes.filter((x) => x.collection === c && !x.data).map((x) => x.id);
-        const mySpaces = new Map(latest.current.spaces.map((s) => [s.id as string, s]));
-        const deviceId = here.current.me;
-        const touched = changes.some((c) => c.collection === "spaces");
-        for (const c of up("spaces").sort((a, b) => (orders[a.id] ?? 0) - (orders[b.id] ?? 0))) {
-          const d = c.data!;
-          adoptImageIcon(d.icon, d.iconImage);
-          const mine = mySpaces.get(c.id);
-          const patch = spacePatch(mine, c.id, d, c.previous, deviceId);
-          // Moved away from this computer on another device: it stops serving the Space to others.
-          const moved = (patch as { location?: unknown }).location;
-          const location = readLocation(moved);
-          if (location && relinquishes(mine, location, deviceId)) await callCore(host, "remote.revokeSpaceAccess", { spaceId: c.id }, 30_000).catch(() => undefined);
-          await callCore(host, mine ? "spaces.update" : "spaces.create", mine ? { id: c.id, patch } : { id: c.id, ...patch, folder: patch.folder ?? undefined }, 8000).catch(() => undefined);
-        }
-        if (touched) {
-          const list = await callCore<Space[]>(host, "spaces.list", {}, 4000);
-          // The last Space is never taken away: a window always has one.
-          let left = list.length;
-          for (const id of gone("spaces")) {
-            if (left <= 1 || !list.some((s) => s.id === id)) continue;
-            left--;
-            await callCore(host, "spaces.delete", { id }, 8000).catch(() => undefined);
-          }
-          const ids = list.map((s) => s.id as string).filter((id) => !gone("spaces").includes(id));
-          const ranked = rankedByOrder(ids, orders);
-          if (ranked.join() !== ids.join()) await callCore(host, "spaces.reorder", { order: ranked }, 8000).catch(() => undefined);
-          await reloadSpaces();
-        }
-
-        // The extras go to the profiles of the Spaces this computer has (those just made from this batch included).
-        const profiles: Pick<Space, "id" | "profileId" | "sync">[] = [...latest.current.spaces, ...up("spaces").filter((c) => !mySpaces.has(c.id)).map((c) => ({ id: c.id, profileId: c.id }))];
-        extras.apply(
-          changes.filter((c) => c.collection === "history" || c.collection === "extensions" || c.collection === "passwords"),
-          profiles as Space[],
-        );
-        dispatch(remoteAction({ changes, orders, splitGroups }, latest.current.tabs, latest.current.spaces));
-        await callCore(host, "cloud.sync.ack", { changes: changes.map(({ collection, id, hlc }) => ({ collection, id, hlc })) }, 8000);
-        // The new state is read after React has applied the change.
-        setTimeout(() => void pushRef.current(), 300);
-      } catch {
-        // Tried again on the next round.
-      } finally {
-        busy.current = false;
-      }
-    };
-    void take();
-    const timer = setInterval(() => void take(), 2500);
-    return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [on, host]);
 }

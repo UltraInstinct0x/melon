@@ -27,6 +27,8 @@ export interface Here {
   me?: string;
   serverId?: string;
   hostname?: string;
+  /** The Space this computer made on its first run. */
+  firstSpace?: string;
   environments?: readonly { environmentId: string; serverId?: string; sshHost?: string; name?: string }[];
 }
 
@@ -43,6 +45,21 @@ export function hasNoFolder(s: Space): boolean {
   return owned(s) && !s.folder?.path && !s.folder?.ssh && !s.folder?.environmentId;
 }
 
+/** A first-run Space as it was made: nothing set on it and nothing in it but the New Tab page. */
+export function isUntouched(tabs: TabsState, s: Space): boolean {
+  return (
+    s.name === "Melon" &&
+    (s.icon ?? "") === "🍉" &&
+    !s.folder?.path &&
+    !s.folder?.environmentId &&
+    !s.folder?.ssh &&
+    !s.accent &&
+    !s.background &&
+    !tabs.folders.some((f) => f.space === s.id) &&
+    tabs.tabs.every((t) => t.space !== s.id || (/^melon:\/\/start\/?$/.test(t.url) && !t.name && !t.pinned && !t.favorite))
+  );
+}
+
 /** A Space's record, as CloudSync.swift `snapshot` writes it. What is left out is carried by the Core. */
 export function spaceRecord(s: Space, order: number, here: Here): Record<string, unknown> {
   const d: Record<string, unknown> = {
@@ -52,6 +69,8 @@ export function spaceRecord(s: Space, order: number, here: Here): Record<string,
     accent2: s.accent2 || undefined,
     background: s.background || undefined,
     iconImage: syncIconData(s.icon),
+    // "Own profile" (own cookies, logins and extensions). The Core writes it only when it was chosen (records.ts).
+    ownProfile: s.profileId === s.id,
     order,
   };
   const location = locationOf(s);
@@ -97,6 +116,9 @@ function toolFields(url: string): Record<string, unknown> {
     params: Object.keys(params).length ? params : undefined,
   };
 }
+/** Which session and place a tool tab (or its record) shows, to compare the two. */
+const toolPlace = (d: Record<string, unknown>) =>
+  JSON.stringify([str(d.sid), str(d.runId), str(d.path), Object.entries((d.params ?? {}) as Record<string, unknown>).filter(([k, v]) => typeof v === "string" && v && !SHELL_PARAMS.includes(k)).sort(([a], [b]) => (a < b ? -1 : 1))]);
 /** The address of a tool tab another device made, on the same session. */
 function toolAddress(kind: ToolKind, d: Record<string, unknown>): string {
   const params: Record<string, string> = {};
@@ -142,7 +164,8 @@ export function snapshotOf(tabs: TabsState, spaces: readonly Space[], here: Here
   const tools = tabs.tabs.filter((t) => {
     const kind = toolFor(t.url)?.kind;
     const space = known.get(t.space);
-    return kind && kind !== "screenshot" && kind !== "videostudio" && !!space && !hasNoFolder(space);
+    // A Space that hasn't arrived yet doesn't count as folderless: leaving its tool tabs out would delete them everywhere.
+    return kind && kind !== "screenshot" && kind !== "videostudio" && !(space && hasNoFolder(space));
   });
   const placed = (t: Tab) => ({
     spaceId: t.space,
@@ -157,6 +180,7 @@ export function snapshotOf(tabs: TabsState, spaces: readonly Space[], here: Here
     // Spaces switched off for sync (their `sync.enabled` false, as the Mac stores it): the Core never pushes or takes in
     // their records.
     excludedSpaces: spaces.filter((s) => s.sync?.enabled === false).map((s) => s.id),
+    untouchedSpaces: spaces.filter((s) => s.id === here.firstSpace && isUntouched(tabs, s)).map((s) => s.id),
     tooltabs: rec(tools, (t) => t.id, (t) => ({ ...placed(t), kind: toolFor(t.url)!.kind, title: t.title, ...toolFields(t.url) })),
     splits: rec(tabs.splits, splitIdOf, (sp) => {
       const saved = toSaved(sp);
@@ -174,9 +198,21 @@ export function snapshotOf(tabs: TabsState, spaces: readonly Space[], here: Here
   };
 }
 
+/**
+ * What a record says about "Own profile", for this computer: `profileId` to set, or nothing. A named profile chosen here
+ * is never replaced by the record turning "Own profile" off.
+ */
+export function ownProfilePatch(here: Space | undefined, id: string, d: Record<string, unknown>, previous: Record<string, unknown> | undefined, defaultProfile: string | undefined): SpacePatch {
+  const own = d.ownProfile;
+  // Unchanged there: whatever this computer did since is the newer choice.
+  if (typeof own !== "boolean" || (here && previous && previous.ownProfile === own)) return {};
+  if (own) return !here || here.profileId !== id ? { profileId: "__own__" } : {};
+  return here && here.profileId === id && defaultProfile ? { profileId: defaultProfile } : {};
+}
+
 /** The patch another device's Space record makes here (a new Space, or one this computer has). */
-export function spacePatch(here: Space | undefined, id: string, d: Record<string, unknown>, previous: Record<string, unknown> | undefined, me: string | undefined): SpacePatch {
-  const patch: SpacePatch & { location?: unknown } = { name: str(d.name) ?? here?.name ?? "Space" };
+export function spacePatch(here: Space | undefined, id: string, d: Record<string, unknown>, previous: Record<string, unknown> | undefined, me: string | undefined, defaultProfile?: string): SpacePatch {
+  const patch: SpacePatch & { location?: unknown } = { name: str(d.name) ?? here?.name ?? "Space", ...ownProfilePatch(here, id, d, previous, defaultProfile) };
   for (const k of ["icon", "accent", "accent2", "background"] as const) {
     const v = str(d[k]);
     if (v) patch[k] = v;
@@ -231,16 +267,19 @@ export function remoteAction({ changes, orders = {}, splitGroups = [] }: Pending
     const folder = str(d.folderId);
     const favorite = !!d.pinned;
     const pinned = !favorite && (!!d.listPinned || !!folder);
-    const url = str(d.url) ?? "";
+    const mine = current.get(c.id);
+    // What the other device didn't change stays as it is here: a tab only moved or renamed there may have gone on since.
+    const same = (k: string) => !!mine && !!c.previous && c.previous[k] === d[k];
+    const url = same("url") ? (mine!.syncedUrl ?? mine!.url) : (str(d.url) ?? "");
     return {
       id: c.id,
       space: str(d.spaceId) ?? "",
       url,
-      title: str(d.title) ?? "",
+      title: same("url") && same("title") ? (mine!.syncedTitle ?? mine!.title) : (str(d.title) ?? ""),
       favorite: favorite || undefined,
       pinned: pinned || undefined,
       // A record without a pinned address (an older build) keeps this computer's.
-      home: favorite || pinned ? (str(d.pinnedURL) ?? current.get(c.id)?.home ?? url) : undefined,
+      home: favorite || pinned ? (str(d.pinnedURL) ?? mine?.home ?? url) : undefined,
       folder,
       name: str(d.customTitle),
       // A pinned tab or Favorite from elsewhere arrives asleep.
@@ -259,9 +298,12 @@ export function remoteAction({ changes, orders = {}, splitGroups = [] }: Pending
     if (!mine && s && hasNoFolder(s)) return [];
     const folder = str(d.folderId);
     const pinned = !!d.listPinned || !!folder;
-    // One this computer has keeps its own address (the session it shows); only its place and name follow.
-    const url = mine?.url ?? toolAddress(kind, d);
-    return [{ id: c.id, space, url, title: mine?.title ?? str(d.title) ?? "", name: str(d.customTitle), favorite: mine?.favorite, pinned: pinned || undefined, home: pinned ? url : undefined, folder, asleep: mine ? mine.asleep : pinned ? true : undefined }];
+    // One this computer has keeps its own address unless the other device took it elsewhere (another session or place).
+    const was = c.previous ? toolPlace(c.previous) : undefined;
+    const kept = mine && (was === toolPlace(d) || toolPlace(toolFields(mine.url)) === toolPlace(d));
+    const url = kept ? (mine.syncedUrl ?? mine.url) : toolAddress(kind, d);
+    const title = mine && c.previous && c.previous.title === d.title ? (mine.syncedTitle ?? mine.title) : (str(d.title) ?? mine?.title ?? "");
+    return [{ id: c.id, space, url, title, name: str(d.customTitle), favorite: mine?.favorite, pinned: pinned || undefined, home: pinned ? (mine?.home ?? url) : undefined, folder, asleep: mine ? mine.asleep : pinned ? true : undefined }];
   });
   return {
     type: "remote",
