@@ -557,8 +557,18 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         const online = !!s.lease && seenAt !== null && seenAt > now - 40 * 60_000 && s.lease.expiresAt > now;
         // A server we know by name keeps it; else the name sealed in its lease; never a name from Melon Cloud.
         const known = [...this.recs.values()].find((r) => r.serverId === s.serverId && !r.account)?.name;
-        return { serverId: s.serverId, name: known || this.sealedName(s) || "Melon Server", online, seenAt };
+        const sealed = this.sealedName(s);
+        if (sealed) this.nameAccountEnv(s.serverId, sealed);
+        return { serverId: s.serverId, name: known || sealed || "Melon Server", online, seenAt };
       });
+  }
+
+  /** A server reached through the account is named by its lease, which may not have carried a name yet when it was added. */
+  private nameAccountEnv(serverId: string, name: string): void {
+    const rec = [...this.recs.values()].find((r) => r.serverId === serverId && r.account);
+    if (!rec || rec.name === name) return;
+    rec.name = name;
+    this.save();
   }
 
   /** A server's display name from its sealed lease, opened with the account's lease key (null without the keyring). */
