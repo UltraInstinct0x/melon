@@ -206,6 +206,10 @@ class ShellView : public views::View,
   // A link clicked in a Favorite's or pinned tab that leaves its site: it opens in Little Melon and the tab keeps its page
   // (melon_blocklist.h's cross-site hook). True when it was taken.
   static bool PeekCrossSiteLink(content::WebContents* contents, const GURL& url);
+  // Back to safety on the block page (melon_blocklist.h's back hook).
+  static void BackFromBlocked(content::WebContents* contents);
+  // The page menu's Translate item.
+  static void TranslateFromMenu(content::WebContents* contents);
   // A link in a page was chosen for Little Melon; `context` is a tool page's (its Space and theme, JSON). With a
   // `question` and `provider` it is Quick Ask instead.
   void PeekAt(const std::string& page,

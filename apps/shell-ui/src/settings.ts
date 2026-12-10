@@ -22,6 +22,12 @@ export interface Settings {
   blockAds: boolean;
   /** Block known malware and phishing sites with Melon's own list (Settings ▸ Privacy ▸ Safe Browsing). */
   localSafeBrowsing: boolean;
+  /** Also check sites against Google Safe Browsing (off; only a build with a key offers it). */
+  googleSafeBrowsing: boolean;
+  /** Translate pages with Google Translate (off until turned on; Settings ▸ Privacy, or the first Translate Page). */
+  googleTranslate: boolean;
+  /** Offer to translate a page in another language when it loads. */
+  offerTranslation: boolean;
   /** The window's glass: what shows through the sidebar and edges. */
   material: Material;
   /** How strongly the Space's color covers it, 0 to 100. */
@@ -106,6 +112,9 @@ export const DEFAULTS: Settings = {
   autoPictureInPicture: true,
   blockAds: true,
   localSafeBrowsing: true,
+  googleSafeBrowsing: false,
+  googleTranslate: false,
+  offerTranslation: true,
   material: "acrylic",
   tint: 78,
   engine: ENGINES[0].name,
@@ -183,6 +192,9 @@ const COUNTED: Partial<Record<keyof Settings, [string, (v: never) => string]>> =
   autoPictureInPicture: ["auto_pip", String],
   blockAds: ["block_ads", String],
   localSafeBrowsing: ["local_safe_browsing", String],
+  googleSafeBrowsing: ["google_safe_browsing", String],
+  googleTranslate: ["google_translate", String],
+  offerTranslation: ["offer_translation", String],
   addressBar: ["address_placement", String],
   tabPill: ["tab_pill_style", String],
   spaceSwitcher: ["space_switcher", String],
@@ -202,7 +214,10 @@ export function useSettings(apply: (material: Material) => void, host?: Host) {
   useEffect(() => apply(settings.material), [apply, settings.material]);
   useEffect(() => host?.send({ type: "prefs.set", name: "searchSuggestions", value: settings.searchSuggestions }), [host, settings.searchSuggestions]);
   useEffect(() => host && applyBlocking(host.send, settings.blockAds), [host, settings.blockAds]);
-  useEffect(() => host?.send({ type: "safeBrowsing.local", enabled: settings.localSafeBrowsing }), [host, settings.localSafeBrowsing]);
+  useEffect(
+    () => host?.send({ type: "safeBrowsing.local", enabled: settings.localSafeBrowsing, google: settings.googleSafeBrowsing }),
+    [host, settings.localSafeBrowsing, settings.googleSafeBrowsing],
+  );
   useTelemetryHost(host, WINDOW_ROLE === "primary");
   const change = useCallback((patch: Partial<Settings>) => {
     for (const [key, value] of Object.entries(patch) as [keyof Settings, never][]) {

@@ -161,7 +161,7 @@ const NOT_YET = `Not available on ${OS} yet.`;
  * Translate, Cast), as the engine has them; null until it answers.
  */
 function useChromePrefs(host: Host) {
-  const [prefs, setPrefs] = useState<(Record<ChromePref, boolean> & Partial<Record<ChromePrivacyPref, boolean>>) | null>(null);
+  const [prefs, setPrefs] = useState<(Record<ChromePref, boolean> & Partial<Record<ChromePrivacyPref, boolean>> & { safeBrowsingKey?: boolean }) | null>(null);
   useEffect(() => {
     const stop = host.listen((e) => {
       if (e.type !== "prefs.state") return;
@@ -803,7 +803,7 @@ function PrivacyPane({ host, open, reportProblem, settings, change }: Props) {
       <Section
         title="Safe Browsing"
         footer={
-          p?.safeBrowsing === undefined
+          !p?.safeBrowsingKey
             ? "Melon's list of known malware and phishing sites is kept on this computer and updated daily. The sites you visit are never sent anywhere to be checked."
             : "Melon's list of known malware and phishing sites is kept on this computer and updated daily. Google Safe Browsing keeps Google's lists on this computer too: when a site matches one, only a short piece of the site's hash goes to Google to confirm it, never its address."
         }
@@ -812,9 +812,9 @@ function PrivacyPane({ host, open, reportProblem, settings, change }: Props) {
           <Row icon="exclamationmark.shield" title="Block dangerous sites with Melon's list" reset={() => change({ localSafeBrowsing: DEFAULTS.localSafeBrowsing })}>
             <Toggle label="Block dangerous sites with Melon's list" on={settings.localSafeBrowsing} set={(localSafeBrowsing) => change({ localSafeBrowsing })} />
           </Row>
-          {p?.safeBrowsing !== undefined && (
-            <Row icon="checkmark.shield" title="Also check sites with Google Safe Browsing" reset={() => chrome.set("safeBrowsing", false)}>
-              <Toggle label="Also check sites with Google Safe Browsing" on={p.safeBrowsing} set={(on) => chrome.set("safeBrowsing", on)} />
+          {p?.safeBrowsingKey && (
+            <Row icon="checkmark.shield" title="Also check sites with Google Safe Browsing" reset={() => change({ googleSafeBrowsing: false })}>
+              <Toggle label="Also check sites with Google Safe Browsing" on={settings.googleSafeBrowsing} set={(googleSafeBrowsing) => change({ googleSafeBrowsing })} />
             </Row>
           )}
         </Card>
@@ -824,22 +824,16 @@ function PrivacyPane({ host, open, reportProblem, settings, change }: Props) {
         footer="Each of these sends something to Google or runs Google's code. Melon works without them. Usage statistics, when you share them, stay with Melon Cloud as anonymous daily counts."
       >
         <Card>
-          {p?.translate !== undefined ? (
-            <Row
-              icon="character.bubble"
-              title="Translate pages with Google Translate"
-              detail="A page's text goes to Google when you translate it."
-              reset={() => chrome.set("translate", false)}
-            >
-              <Toggle label="Translate pages with Google Translate" on={p.translate} set={(on) => chrome.set("translate", on)} />
-            </Row>
-          ) : (
-            <Row icon="character.bubble" title="Translate pages with Google Translate" detail="A page's text goes to Google when you translate it." unavailable={NOT_YET}>
-              <Off label="Translate pages with Google Translate" />
-            </Row>
-          )}
-          <Row icon="text.bubble" title="Offer to translate pages in other languages" unavailable={NOT_YET}>
-            <Off label="Offer to translate pages in other languages" />
+          <Row
+            icon="character.bubble"
+            title="Translate pages with Google Translate"
+            detail="A page's text goes to Google when you translate it."
+            reset={() => change({ googleTranslate: false })}
+          >
+            <Toggle label="Translate pages with Google Translate" on={settings.googleTranslate} set={(googleTranslate) => change({ googleTranslate })} />
+          </Row>
+          <Row icon="text.bubble" title="Offer to translate pages in other languages" reset={() => change({ offerTranslation: true })}>
+            <Toggle label="Offer to translate pages in other languages" on={settings.offerTranslation} set={(offerTranslation) => change({ offerTranslation })} disabled={!settings.googleTranslate} />
           </Row>
           <Row
             icon="app.dashed"
@@ -871,9 +865,20 @@ function PrivacyPane({ host, open, reportProblem, settings, change }: Props) {
               <Off label="Cast to TVs and speakers" />
             </Row>
           )}
-          <Row icon="play.rectangle" title="Play protected video (Widevine)" detail="Google's DRM module plays Netflix, Disney+ and Spotify." unavailable={NOT_YET}>
-            <Off label="Play protected video (Widevine)" />
-          </Row>
+          {p?.widevine !== undefined ? (
+            <Row
+              icon="play.rectangle"
+              title="Play protected video (Widevine)"
+              detail={`Google's DRM module, taken from Google Chrome on this computer, plays Netflix, Disney+ and Spotify.${restartNote("widevine")}`}
+              reset={() => chrome.set("widevine", true)}
+            >
+              <Toggle label="Play protected video (Widevine)" on={p.widevine} set={(on) => chrome.set("widevine", on)} />
+            </Row>
+          ) : (
+            <Row icon="play.rectangle" title="Play protected video (Widevine)" detail="Google's DRM module plays Netflix, Disney+ and Spotify." unavailable={NOT_YET}>
+              <Off label="Play protected video (Widevine)" />
+            </Row>
+          )}
         </Card>
       </Section>
       <Section title="Browsing data">

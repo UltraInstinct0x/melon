@@ -12,6 +12,7 @@
 #include "chrome/common/pref_names.h"
 #include "components/performance_manager/public/user_tuning/prefs.h"
 #include "components/prefs/pref_service.h"
+#include "melon/desktop_shell/shell/google_services.h"
 
 namespace melon {
 
@@ -28,8 +29,6 @@ struct ProfilePref {
 };
 constexpr ProfilePref kProfilePrefs[] = {
     {"searchSuggestions", prefs::kSearchSuggestEnabled},
-    {"safeBrowsing", "safebrowsing.enabled"},
-    {"translate", "translate.enabled"},
     {"cast", prefs::kEnableMediaRouter},
 };
 
@@ -85,6 +84,9 @@ base::DictValue State() {
   base::DictValue event;
   event.Set("type", "prefs.state");
   event.Set("memorySaver", MemorySaverEnabled());
+  // Google Safe Browsing is offered only by a build with a key; Widevine applies from the next start.
+  event.Set("safeBrowsingKey", !SafeBrowsingKey().empty());
+  event.Set("widevine", WidevineEnabled());
   for (const ProfilePref& pref : kProfilePrefs) {
     // A switch this build doesn't have is left out, so the UI can hide it.
     if (std::optional<bool> value = ProfileValue(pref)) {
@@ -107,6 +109,9 @@ void HandleSettingsPrefs(const base::DictValue& command,
     if (name && value) {
       if (*name == "memorySaver") {
         SetMemorySaverEnabled(*value);
+      }
+      if (*name == "widevine") {
+        SetWidevineEnabled(*value);
       }
       for (const ProfilePref& pref : kProfilePrefs) {
         if (*name == pref.name) {

@@ -102,6 +102,7 @@
 #include "melon/desktop_shell/shell/profile_defaults.h"
 #include "melon/desktop_shell/shell/sync_data.h"
 #include "melon/desktop_shell/shell/settings_prefs.h"
+#include "melon/desktop_shell/shell/google_services.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom.h"
 #include "melon/embedder/melon_settings_brand.h"
@@ -916,6 +917,29 @@ ShellView::ShellView(Profile* profile, WindowRole role, const GURL& open)
     : profile_(profile), role_(role), open_(open) {
   ShellViews().insert(ShellViews().begin(), this);
   SetCrossSiteLinkHook(&ShellView::PeekCrossSiteLink);
+  SetBlockedBackHook(&ShellView::BackFromBlocked);
+}
+
+void ShellView::BackFromBlocked(content::WebContents* contents) {
+  for (ShellView* view : ShellViews()) {
+    for (auto& [id, page] : view->pages_) {
+      if (page->contents() != contents) {
+        continue;
+      }
+      // The last page that was not itself blocked (block pages are error pages).
+      content::NavigationController& history = contents->GetController();
+      for (int i = history.GetLastCommittedEntryIndex() - 1; i >= 0; --i) {
+        if (history.GetEntryAtIndex(i)->GetPageType() != content::PAGE_TYPE_ERROR) {
+          history.GoToIndex(i);
+          return;
+        }
+      }
+      // Nothing to go back to: the shell's start page takes the tab's place.
+      view->SendEvent(EventOf("page.open").Set("opener", id).Set("url", "melon://start").Set("background", false));
+      view->SendEvent(EventOf("page.closed").Set("page", id));
+      return;
+    }
+  }
 }
 
 bool ShellView::PeekCrossSiteLink(content::WebContents* contents, const GURL& url) {
@@ -2109,8 +2133,9 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     }
     SetContentBlocking(command.FindBool("enabled").value_or(true), std::move(hosts), std::move(applied));
   } else if (type == "safeBrowsing.local") {
-    // Melon's list on or off; Google's stays off (no key in this build).
-    SetSafeBrowsingConfig(command.FindBool("enabled").value_or(true), false, std::string());
+    // Melon's list on or off, and Google's lists when the build has a key and the person turned them on.
+    SetSafeBrowsingConfig(command.FindBool("enabled").value_or(true),
+                          command.FindBool("google").value_or(false) && !SafeBrowsingKey().empty(), SafeBrowsingKey());
   } else if (type == "extensions.importDefault") {
     // Fill a Space's profile with the Default profile's extensions (macOS importExtensions(intoProfileId:)): each user
     // extension of the Default not yet in the target is loaded from its folder there.
@@ -2741,7 +2766,10 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     } else if (type == "extension.manage") {
       Profile* profile = Profile::FromBrowserContext(page->contents()->GetBrowserContext());
       const std::string id = String(command, "id");
-      if (String(command, "action") == "remove") {
+      if (const std::string action = String(command, "action"); action == "enable" || action == "disable") {
+        SetExtensionEnabled(profile, id, action == "enable");
+        SendExtensionList(String(command, "page"), page->contents());
+      } else if (action == "remove") {
         RemoveExtension(profile, id);
       } else if (GURL options = ExtensionOptionsPage(profile, id); options.is_valid()) {
         SendEvent(EventOf("page.open")

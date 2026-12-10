@@ -29,6 +29,11 @@ void MaybeAddBlocklistThrottle(content::NavigationThrottleRegistry& registry);
 using CrossSiteLinkHook = bool (*)(content::WebContents* contents, const GURL& url);
 void SetCrossSiteLinkHook(CrossSiteLinkHook hook);
 
+// The block page's Back to safety on Windows and Linux, where melon://start isn't a page a tab can load: the shell goes
+// back, or opens its start page. The Mac leaves this unset and links melon://start.
+using BlockedBackHook = void (*)(content::WebContents* contents);
+void SetBlockedBackHook(BlockedBackHook hook);
+
 // The shell's Safe Browsing settings (UI thread): Melon's local list on or off, and Google Safe Browsing on or off with
 // the build's API key (an empty key leaves Google off). Google's lists are kept on this Mac (Safe Browsing Update
 // API v4): a URL's hashes are checked locally, and only the 4-byte prefix of a hash that matches is sent to Google to

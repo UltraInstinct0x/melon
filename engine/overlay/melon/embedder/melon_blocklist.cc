@@ -29,6 +29,7 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/common/chrome_paths.h"
 #include "content/public/browser/navigation_handle.h"
@@ -128,6 +129,18 @@ class Blocklist {
 // as Google allows. Network or key trouble fails open: the page loads, as Chrome does when Safe Browsing is down.
 
 const char kSafe[] = "";  // the verdict for a URL on no list
+
+// Besides the lists for every platform, the ones Google keeps for this one.
+#if BUILDFLAG(IS_WIN)
+constexpr char kSbPlatform[] = "WINDOWS";
+constexpr char kThisComputer[] = "your computer";
+#elif BUILDFLAG(IS_LINUX)
+constexpr char kSbPlatform[] = "LINUX";
+constexpr char kThisComputer[] = "your computer";
+#else
+constexpr char kSbPlatform[] = "OSX";
+constexpr char kThisComputer[] = "your Mac";
+#endif
 
 // One threat list: its state token and its prefixes, sorted and packed into one string.
 struct SbList {
@@ -439,7 +452,7 @@ class GoogleSafeBrowsing {
         const std::string* e = item.GetDict().FindString("threatEntryType");
         if (!t || !p || !e || *e != "URL") continue;
         if (*t != "MALWARE" && *t != "SOCIAL_ENGINEERING" && *t != "UNWANTED_SOFTWARE") continue;
-        if (*p != "ANY_PLATFORM" && *p != "OSX" && *p != "ALL_PLATFORMS") continue;
+        if (*p != "ANY_PLATFORM" && *p != kSbPlatform && *p != "ALL_PLATFORMS") continue;
         SbList l;
         l.threat = *t;
         l.platform = *p;
@@ -635,6 +648,9 @@ class GoogleSafeBrowsing {
 };
 
 constexpr char kAllowFragmentPrefix[] = "melon-allow-";
+constexpr char kBackFragmentPrefix[] = "melon-back-";
+
+BlockedBackHook g_blocked_back_hook = nullptr;
 
 class BlocklistThrottle : public content::NavigationThrottle {
  public:
@@ -652,6 +668,17 @@ class BlocklistThrottle : public content::NavigationThrottle {
     Blocklist& list = Blocklist::Get();
     const std::string host(url.host());
     if (list.IsAllowed(host)) return PROCEED;
+    // "Back to safety", where the shell handles it (see SetBlockedBackHook).
+    if (g_blocked_back_hook && url.ref() == std::string(kBackFragmentPrefix) + list.token()) {
+      content::WebContents* contents = navigation_handle()->GetWebContents();
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE, base::BindOnce(
+                         [](base::WeakPtr<content::WebContents> weak) {
+                           if (weak && g_blocked_back_hook) g_blocked_back_hook(weak.get());
+                         },
+                         contents->GetWeakPtr()));
+      return CANCEL_AND_IGNORE;
+    }
     // "Continue anyway": the interstitial links back with the session token in the fragment.
     if (url.ref() == std::string(kAllowFragmentPrefix) + list.token()) {
       list.Allow(host);
@@ -687,6 +714,12 @@ class BlocklistThrottle : public content::NavigationThrottle {
     std::string frag = std::string(kAllowFragmentPrefix) + Blocklist::Get().token();
     r.SetRefStr(frag);
     GURL proceed = url.ReplaceComponents(r);
+    std::string back = "melon://start";
+    if (g_blocked_back_hook) {
+      const std::string fragment = std::string(kBackFragmentPrefix) + Blocklist::Get().token();
+      r.SetRefStr(fragment);
+      back = url.ReplaceComponents(r).spec();
+    }
     const std::string safe_host = "<b>" + base::EscapeForHTML(host) + "</b>";
     std::string title = "Deceptive site blocked";
     std::string text = safe_host + " is on Melon's list of known malware and phishing sites. Attackers there may "
@@ -696,7 +729,7 @@ class BlocklistThrottle : public content::NavigationThrottle {
              "revealing passwords, card numbers or other personal information.";
     } else if (threat == "MALWARE") {
       title = "Dangerous site blocked";
-      text = "Google Safe Browsing recently found malware on " + safe_host + ". Visiting it may harm your Mac.";
+      text = "Google Safe Browsing recently found malware on " + safe_host + ". Visiting it may harm " + kThisComputer + ".";
     } else if (threat == "UNWANTED_SOFTWARE") {
       title = "Harmful download site blocked";
       text = "Google Safe Browsing found that " + safe_host + " tries to get people to install software that changes "
@@ -710,7 +743,7 @@ class BlocklistThrottle : public content::NavigationThrottle {
         "a.btn{display:inline-block;margin-right:16px;padding:9px 18px;border-radius:8px;background:#e5484d;"
         "color:#fff;text-decoration:none}</style><main><h1>" + title + "</h1>"
         "<p>" + text + "</p>"
-        "<p><a class=btn href=\"melon://start\">Back to safety</a>"
+        "<p><a class=btn href=\"" + base::EscapeForHTML(back) + "\">Back to safety</a>"
         "<a href=\"" + base::EscapeForHTML(proceed.spec()) + "\">Visit anyway (unsafe)</a></p></main>";
     return ThrottleCheckResult(CANCEL, net::ERR_BLOCKED_BY_CLIENT, html);
   }
@@ -750,6 +783,8 @@ class CrossSiteLinkThrottle : public content::NavigationThrottle {
 }  // namespace
 
 void SetCrossSiteLinkHook(CrossSiteLinkHook hook) { g_cross_site_link_hook = hook; }
+
+void SetBlockedBackHook(BlockedBackHook hook) { g_blocked_back_hook = hook; }
 
 void MaybeAddBlocklistThrottle(content::NavigationThrottleRegistry& registry) {
   registry.AddThrottle(std::make_unique<BlocklistThrottle>(registry));

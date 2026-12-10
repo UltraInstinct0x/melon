@@ -141,9 +141,14 @@ export type Command =
   | { type: "find.stop"; page: PageId }
   | { type: "page.back" | "page.forward" | "page.reload" | "page.stop" | "page.focus" | "page.reader" | "page.installApp"; page: PageId }
   /** Ad and tracker blocking on or off, and the hosts where nothing is blocked (macOS ContentBlocker.apply). */
-  | { type: "content.blocking"; enabled: boolean; exceptions: readonly string[] }
-  /** Melon's own Safe Browsing list on or off (macOS GoogleServices.apply). */
-  | { type: "safeBrowsing.local"; enabled: boolean }
+  | { type: "content.blocking"; enabled: boolean; exceptions: readonly string[]; /** Reload this page once the rules apply. */ reload?: PageId }
+  /** Melon's own Safe Browsing list on or off, and Google's (only a build with a key has it; macOS GoogleServices.apply). */
+  | { type: "safeBrowsing.local"; enabled: boolean; google?: boolean }
+  /** Page translation (translator.ts): run a script in the page's own translation world ("translate.result"), tell a
+   * text's language on this computer ("translate.language"), and Google Translate's request ("translate.translated"). */
+  | { type: "translate.eval"; id: string; page: PageId; code: string }
+  | { type: "translate.detect"; id: string; text: string }
+  | { type: "translate.request"; id: string; segments: readonly string[]; target: string }
   /** Fills a Space's profile with the Default profile's extensions (macOS importExtensions(intoProfileId:)). */
   | { type: "extensions.importDefault"; profile: string }
   /** Account sync reads of a Space's profile (answered by `sync.history`, `sync.passwords`, `sync.extensions`) and writes. */
@@ -167,7 +172,7 @@ export type Command =
   /** Edit commands on whatever has the keyboard in the page. */
   | { type: "page.edit"; page: PageId; action: EditAction }
   /** An extension of a page's profile: open its options page in a tab (`page.open`), or remove it. */
-  | { type: "extension.manage"; page: PageId; id: string; action: "options" | "remove" }
+  | { type: "extension.manage"; page: PageId; id: string; action: "options" | "remove" | "enable" | "disable" }
   | { type: "extension.sidepanel"; page: PageId; id: string }
   /** The pages on screen, all of them: a page not listed is hidden. */
   | { type: "layout.set"; frames: (Rect & { page: PageId; radius: number; /** `#rrggbb`: fills the page's place until it has painted. */ color?: string })[] }
@@ -317,7 +322,7 @@ export type Event =
   | { type: "page.focused"; page: PageId }
   | ({ type: "download.state" } & DownloadState)
   | { type: "download.removed"; id: string }
-  | { type: "extensions.list"; page: PageId; items: readonly { id: string; name: string; icon: string; hasOptions?: boolean; hasSidePanel?: boolean; panelOpen?: boolean }[] }
+  | { type: "extensions.list"; page: PageId; items: readonly { id: string; name: string; icon: string; enabled?: boolean; hasOptions?: boolean; hasSidePanel?: boolean; panelOpen?: boolean }[] }
   /** `newTab`: chosen with a middle click or Ctrl; `shift`: with Shift. */
   | { type: "menu.picked"; token: string; index: number; newTab?: boolean; shift?: boolean }
   /** Chrome offers to save (or update) a password the person just used; the password itself stays native. */
@@ -333,7 +338,10 @@ export type Event =
   | { type: "import.done"; ok: boolean; reason?: "locked" | "timeout"; counts?: Partial<Record<ImportItem, number>> }
   | { type: "browser.default"; isDefault: boolean }
   /** Memory Saver (browser-wide) and search suggestions (every Space's profile), as Chromium has them. */
-  | ({ type: "prefs.state" } & Record<ChromePref, boolean> & Partial<Record<ChromePrivacyPref, boolean>>)
+  | ({ type: "prefs.state"; safeBrowsingKey?: boolean } & Record<ChromePref, boolean> & Partial<Record<ChromePrivacyPref, boolean>>)
+  | { type: "translate.result"; id: string; result?: unknown }
+  | { type: "translate.language"; id: string; language: string; probability: number }
+  | { type: "translate.translated"; id: string; segments?: readonly string[] }
   /** A page asks for a permission; `kinds` are Chrome's names, comma-separated. `page` is empty when it isn't known. */
   | { type: "permission.request"; id: string; page: PageId; origin: string; kinds: string }
   /** The request is gone: the page left or the tab closed. */
@@ -425,8 +433,8 @@ export interface Host {
 
 /** The Chromium preferences Settings shows: Memory Saver unloads tabs left alone; search suggestions as you type. */
 export type ChromePref = "memorySaver" | "searchSuggestions";
-/** Chrome's Privacy switches (Safe Browsing, Translate, Cast); left out of prefs.state when this build lacks them. */
-export type ChromePrivacyPref = "safeBrowsing" | "translate" | "cast";
+/** The engine's Privacy switches (Cast, Widevine); left out of prefs.state when this build lacks them. */
+export type ChromePrivacyPref = "cast" | "widevine";
 
 /**
  * One row of a native menu: a command, a check item (`checked` set), a submenu (`submenu`), or a separator.

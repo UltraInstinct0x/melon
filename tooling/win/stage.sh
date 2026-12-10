@@ -30,6 +30,7 @@ if [ "$LABEL" = //chrome:chrome ]; then
   "$REPO/tooling/melon-version.sh" > "$BIN/version.txt"
   # Official builds (MELON_OFFICIAL=1) carry the cloud's configuration beside the program (tooling/cloud-json.sh).
   "$REPO/tooling/cloud-json.sh" "$BIN"
+  "$REPO/tooling/safe-browsing-key.sh" "$BIN"
   # The self-updater's feed is that cloud (the Mac's updater does the same); a self-build has none, so its updates stay off.
   rm -f "$BIN/update.json"
   if [ -f "$BIN/cloud.json" ]; then
