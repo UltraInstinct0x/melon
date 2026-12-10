@@ -103,7 +103,7 @@ export function tabMenu(ctx: MenuContext, tab: Tab): MenuEntry[] {
     { label: state?.muted ? "Unmute Tab" : "Mute Tab", run: () => ctx.mute(tab.id, !state?.muted) },
     { label: tab.hideHeader ? "Show Address Bar" : "Hide Address Bar", run: () => ctx.dispatch({ type: "header", id: tab.id, hidden: !tab.hideHeader }) },
     { label: "Duplicate", run: () => duplicate(ctx, tab) },
-    ...(hasShareableLink(tab) ? [{ label: "Copy Link", run: () => copy(tab.url) }] : []),
+    ...(hasShareableLink(tab) ? [{ label: "Copy Link", run: () => copy(cleanLink(tab.url)) }] : []),
     null,
     { label: "Move Up", disabled: !canMoveTab(ctx.tabs, tab.id, -1), run: () => move(ctx, tab.id, -1) },
     { label: "Move Down", disabled: !canMoveTab(ctx.tabs, tab.id, 1), run: () => move(ctx, tab.id, 1) },
@@ -273,7 +273,7 @@ export function favoriteMenu(ctx: MenuContext, tab: Tab): MenuEntry[] {
     { label: state?.muted ? "Unmute Tab" : "Mute Tab", run: () => ctx.mute(tab.id, !state?.muted) },
     { label: tab.hideHeader ? "Show Address Bar" : "Hide Address Bar", run: () => ctx.dispatch({ type: "header", id: tab.id, hidden: !tab.hideHeader }) },
     { label: "Duplicate", run: () => duplicate(ctx, tab) },
-    ...(hasShareableLink(tab) ? [{ label: "Copy Link", run: () => copy(tab.url) }] : []),
+    ...(hasShareableLink(tab) ? [{ label: "Copy Link", run: () => copy(cleanLink(tab.url)) }] : []),
     ...(spaces.length ? [{ label: "Move to Space", submenu: spaces.map((s) => moveToSpace(ctx, tab.id, s)) }] : []),
     null,
     { label: "Close Tab", run: () => close(ctx, tab.id) },
@@ -397,7 +397,7 @@ export function addressMenu(ctx: MenuContext): MenuEntry[] {
   if (!id || !tab) return [];
   return [
     { label: "Reload", run: () => ctx.reload(id) },
-    ...(!isToolURL(tab.url) && hasShareableLink(tab) ? [{ label: "Copy Link", run: () => copy(tab.url) }] : []),
+    ...(!isToolURL(tab.url) && hasShareableLink(tab) ? [{ label: "Copy Link", run: () => copy(cleanLink(tab.url)) }] : []),
     ...(splitHolding(ctx.tabs, id) ? [{ label: "Separate Tab", run: () => ctx.dispatch({ type: "unsplit", id }) }] : []),
   ];
 }
@@ -444,8 +444,8 @@ function splitTabMenu(ctx: MenuContext, t: Tab): MenuEntry[] {
     },
     ...(link
       ? [
-          { label: "Copy Link", icon: "link", run: () => copy(t.url) },
-          { label: "Copy Link as Markdown", icon: "text.badge.plus", run: () => copy(`[${titleOf(t)}](${t.url})`) },
+          { label: "Copy Link", icon: "link", run: () => copy(cleanLink(t.url)) },
+          { label: "Copy Link as Markdown", icon: "text.badge.plus", run: () => copy(`[${titleOf(t).replace(/[[\]]/g, "\\$&")}](${cleanLink(t.url).replace(/\(/g, "%28").replace(/\)/g, "%29")})`) },
         ]
       : []),
     null,

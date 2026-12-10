@@ -1,5 +1,5 @@
 import type { Command, PageState } from "@melon/bridge";
-import { leaves, moveTabAction, onScreen, sidebarOrder, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
+import { cleanLink, leaves, moveTabAction, onScreen, sidebarOrder, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
 import type { SettingsPane } from "../SettingsPanel.js";
 import type { Space } from "../spaces.js";
 import { isStartURL, isToolURL, toolFor } from "../tools.js";
@@ -173,7 +173,7 @@ export function runCommand(id: string, ctx: CommandContext): boolean {
       return true;
     case "copyURL":
       if (!hasShareableLink(tab)) return false;
-      void navigator.clipboard.writeText(tab!.url).catch(() => {});
+      void navigator.clipboard.writeText(cleanLink(tab!.url)).catch(() => {});
       return true;
     case "taskManager":
       ctx.command({ type: "window.taskManager" });

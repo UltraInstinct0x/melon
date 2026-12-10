@@ -1,5 +1,5 @@
 import type { DownloadState, PageState } from "@melon/bridge";
-import type { PaneEdge, PaneNode, TabsState } from "@melon/shell-model";
+import { cleanLink, type PaneEdge, type PaneNode, type TabsState } from "@melon/shell-model";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
@@ -102,7 +102,7 @@ function useCopied(): [boolean, (url: string) => void] {
   return [
     copied,
     (url) => {
-      void navigator.clipboard.writeText(url).then(
+      void navigator.clipboard.writeText(cleanLink(url)).then(
         () => {
           setCopied(true);
           clearTimeout(timer.current);
