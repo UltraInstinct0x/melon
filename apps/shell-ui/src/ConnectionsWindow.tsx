@@ -777,9 +777,16 @@ function ThisComputer({ m }: { m: Model }) {
             ))}
             {a.firewall && (
               <small className="cw-sec cw-fine cw-indent">
-                If Windows asked to allow Melon through the firewall, choose Allow on private networks. Until then other devices on the network can't
-                connect straight to this computer; they use the tunnel instead. To allow it later, run as administrator: netsh advfirewall firewall add rule
-                name="Melon direct access" dir=in action=allow protocol=TCP localport={a.firewall.port} profile=private program="{a.firewall.program}"
+                Windows asks to allow Node.js JavaScript Runtime (the part of Melon that other devices connect to) through the firewall: choose Allow.
+                Until then devices on the network can't connect straight to this computer; they use the tunnel instead. To allow it later, set this
+                network to Private in Windows and run both commands as administrator (the first removes the block Windows added when it asked):
+                <span className="cw-mono cw-select" style={{ display: "block", marginTop: 4 }}>
+                  netsh advfirewall firewall delete rule name=all dir=in program="{a.firewall.program}"
+                </span>
+                <span className="cw-mono cw-select" style={{ display: "block", marginTop: 4 }}>
+                  netsh advfirewall firewall add rule name="Melon direct access" dir=in action=allow protocol=TCP localport={a.firewall.port}{" "}
+                  profile=private program="{a.firewall.program}"
+                </span>
               </small>
             )}
             <Check on={!!a.settings.portMapping} disabled={m.busy.has("access")} set={(v) => void m.setAccess({ portMapping: v })}>

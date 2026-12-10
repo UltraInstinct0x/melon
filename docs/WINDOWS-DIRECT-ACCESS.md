@@ -13,9 +13,14 @@ Windows Firewall blocks inbound connections to a program until an allow rule exi
 - **Loopback only**: unaffected by the firewall, but then direct access has no use.
 
 Decision: Melon does not edit firewall rules. When the Core runs on Windows with direct access on, `remote.access` returns
-`firewall: {platform, program, port}` and Connections shows a note: choose Allow on private networks when Windows asks;
-otherwise the devices use the tunnel, and the exact `netsh` command (to run as administrator) is shown for later.
+`firewall: {platform, program, port}` and Connections shows a note: choose Allow when Windows asks (it names Node.js
+JavaScript Runtime); otherwise the devices use the tunnel, and the exact `netsh` commands (to run as administrator) are
+shown for later. As soon as Windows asks it adds inbound Block rules for the program, which win over any Allow rule, so the
+first command deletes them and the second adds the Allow rule (private networks only).
 
 Fallback speed: clients probe the `direct` and `tunnel` routes in parallel (`docs/MELON-REMOTE.md`, "Routes") and take the
 first server that answers `/v2/hello`, so a blocked direct route costs nothing; the tunnel answers. In a VM or on a server
 without a prompt (no interactive user), the tunnel is the route, and `netsh` as above opens the direct one.
+
+Verified on the Windows 11 ARM64 VM (2026-12-10): the prompt, the Block rules and the tunnel staying in use. Not verified: a
+direct connection after allowing, and the `netsh` commands.

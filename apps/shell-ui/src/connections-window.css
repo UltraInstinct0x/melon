@@ -702,6 +702,12 @@
   font-size: 11px;
   line-height: 1.35;
 }
+/* A key fingerprint has no spaces: break it inside the card, as NSAlert does. */
+.cw .cw-alert b,
+.cw .cw-alert p {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
 .cw .cw-alertbtn {
   width: 100%;
   padding: 5px 10px;
