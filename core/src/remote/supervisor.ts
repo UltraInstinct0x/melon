@@ -1411,6 +1411,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     l.start({ manual: true });
     // Approval happens on another device; give the person time to accept.
     await l.ready(10 * 60_000);
+    // A device already let in connects without the invitation: it mustn't ask again with it after a revocation.
+    l.pendingInvite = undefined;
     return this.summarize(rec.environmentId);
   }
 
