@@ -457,7 +457,9 @@ class FrameTargeter : public aura::WindowTargeter {
     if (const views::Widget* widget = view_->GetWidget()) {
       gfx::Point in_window = point;
       aura::Window::ConvertPointToTarget(window, widget->GetNativeWindow(), &in_window);
-      if (ResizeEdgeAt(widget, in_window, widget->GetNativeWindow()->bounds().size()) != HTNOWHERE) {
+      const int edge = ResizeEdgeAt(widget, in_window, widget->GetNativeWindow()->bounds().size());
+      // The left edge is the shell UI's while it asks for it (title_strip_ is the UI's targeter).
+      if (edge != HTNOWHERE && !(edge == HTLEFT && title_strip_ && view_->ui_left_edge())) {
         return false;
       }
     }
@@ -2350,6 +2352,14 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     if (!widget->IsFullscreen() && !guide_) {
       StartWindowMove(widget);
     }
+#if BUILDFLAG(IS_WIN)
+  } else if (type == "window.leftEdge") {
+    ui_left_edge_ = command.FindBool("ui").value_or(false);
+  } else if (type == "window.startResize") {
+    if (!widget->IsFullscreen() && !widget->IsMaximized() && !guide_) {
+      StartWindowResizeLeft(widget);
+    }
+#endif
   } else if (type == "window.material") {
     const std::string name = String(command, "material");
     const Material material = name == "mica"       ? Material::kMica
@@ -3683,6 +3693,14 @@ class ShellFrameView : public views::FrameView {
   }
   int NonClientHitTest(const gfx::Point& p) override {
     if (const int edge = ResizeEdgeAt(GetWidget(), p, size()); edge != HTNOWHERE) {
+      // Hidden sidebar: the pointer at the left edge must reach the UI, which reveals the sidebar and starts the
+      // resize itself when pressed there.
+      const views::Widget* widget = GetWidget();
+      for (const ShellView* view : ShellView::All()) {
+        if (edge == HTLEFT && view->GetWidget() == widget && view->ui_left_edge()) {
+          return HTCLIENT;
+        }
+      }
       return edge;
     }
     return CaptionOrClient(GetWidget(), p, width());

@@ -1114,6 +1114,16 @@
   width: 6px;
   z-index: 30;
 }
+/* Windows: the same pixels resize the window when pressed (App.tsx), above the floating sidebar too. */
+.sb-window-edge {
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  z-index: 1000;
+  cursor: ew-resize;
+}
 /* With the sidebar hidden the page keeps its margin on the left too, so the edge is the window's, not the page's. */
 .shell.collapsed main {
   margin-left: var(--page-margin, 8px);

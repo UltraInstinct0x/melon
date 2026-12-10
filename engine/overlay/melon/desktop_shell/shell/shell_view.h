@@ -116,6 +116,8 @@ class ShellView : public views::View,
   base::WeakPtr<ShellView> GetWeakPtr() { return weak_factory_.GetWeakPtr(); }
   // Where the UI has buttons in the title strip (client DIPs); the rest of the strip drags the window.
   const std::vector<gfx::Rect>& no_drag() const { return no_drag_; }
+  // The UI holds the left resize edge (Windows, hidden sidebar: the pointer there reveals it).
+  bool ui_left_edge() const { return ui_left_edge_; }
   void Attach(content::WebUI* web_ui);
 
   void HandleCommand(const base::DictValue& command);
@@ -253,6 +255,7 @@ class ShellView : public views::View,
   // What a new window opens on (New Window with an address), if anything.
   const GURL open_;
   std::vector<gfx::Rect> no_drag_;
+  bool ui_left_edge_ = false;
   // Asking the pages before closing: the hosts still to ask, and who waits for the answer.
   std::vector<Profile*> closing_hosts_;
   base::OnceCallback<void(bool)> closing_done_;

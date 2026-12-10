@@ -191,9 +191,14 @@ export function App({ host }: { host: Host }) {
   useEffect(() => { if (!collapsed) setPeek(false); }, [collapsed]);
   // The title strip drags the window except where there are buttons and the address field.
   const noDrag = useRef("");
+  // Windows resizes from inside the window, so with the sidebar hidden the UI holds the left edge: hovering it reveals the
+  // sidebar and pressing it resizes (macOS has both on the same pixels).
+  const ownsLeftEdge = collapsed && windowState?.platform === "windows" && !maximized && !windowState.fullscreen;
+  useEffect(() => command({ type: "window.leftEdge", ui: ownsLeftEdge }), [command, ownsLeftEdge]);
+  const resizeStrip = <div className="sb-window-edge" onPointerEnter={() => setPeek(true)} onPointerDown={(e) => e.button === 0 && command({ type: "window.startResize" })} />;
   useEffect(() => {
     const report = () => {
-      const rects = [...document.querySelectorAll<HTMLElement>(".titlebar button, .titlebar .address, .toggle, .pane-header button, .window-buttons button")].map((el) => {
+      const rects = [...document.querySelectorAll<HTMLElement>(".titlebar button, .titlebar .address, .toggle, .pane-header button, .window-buttons button, .sb-edge, .sb-window-edge")].map((el) => {
         const r = el.getBoundingClientRect();
         return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
       });
@@ -211,7 +216,7 @@ export function App({ host }: { host: Host }) {
       observer.disconnect();
       window.removeEventListener("resize", report);
     };
-  }, [command, collapsed, slot]);
+  }, [command, collapsed, peek, ownsLeftEdge, slot]);
   const [dragTab, setDragTab] = useState(false);
   // The Space whose Delete asks first (the Space menu, Settings ▸ Spaces).
   const [askDelete, setAskDelete] = useState<string | null>(null);
@@ -857,6 +862,7 @@ const PAGE_RADIUS = settings.pageCorners;
       </header>
       <WindowButtons host={host} maximized={maximized} platform={windowState?.platform} buttons={windowState?.buttons} side="left" />
       {collapsed && !peek && !welcome && <div className="sb-edge" onPointerEnter={() => setPeek(true)} />}
+      {ownsLeftEdge && !peek && !welcome && resizeStrip}
       <ToolbarContext.Provider
         value={{
           asking: !!ask,
@@ -873,7 +879,9 @@ const PAGE_RADIUS = settings.pageCorners;
           floating={collapsed && peek}
           floatButtons={
             // The floating sidebar's own pair, sliding in with it; the window's (hidden meanwhile, as on macOS) never move.
+            // The resize strip goes inside it while it floats, so pointing at the strip is not leaving the sidebar.
             <>
+              {ownsLeftEdge && resizeStrip}
               <button className="toggle menu-button own" aria-label="Menu" title="Menu (Alt+F)" onClick={openMenu}>
                 <MenuFace />
               </button>

@@ -38,6 +38,11 @@ void UseShellWindowHost(views::Widget* widget, views::Widget::InitParams& params
 // window move takes over from here, with its snapping.
 void StartWindowMove(views::Widget* widget);
 
+#if BUILDFLAG(IS_WIN)
+// The same for the left edge's resize, pressed on the UI while it holds that edge (the hidden sidebar's reveal).
+void StartWindowResizeLeft(views::Widget* widget);
+#endif
+
 }  // namespace melon
 
 #endif  // MELON_DESKTOP_SHELL_PLATFORM_FRAME_H_

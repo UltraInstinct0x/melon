@@ -97,7 +97,10 @@ void UseShellWindowHost(views::Widget* widget, views::Widget::InitParams& params
   params.desktop_window_tree_host = new WindowHost(widget, native_widget);
 }
 
-void StartWindowMove(views::Widget* widget) {
+namespace {
+
+// A move or resize begun from a press on the UI: the system's own loop takes over while the button is held.
+void StartSystemDrag(views::Widget* widget, WPARAM command) {
   // The button may be up again by the time the UI's message arrives.
   if (::GetAsyncKeyState(::GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON) >= 0) {
     return;
@@ -107,7 +110,17 @@ void StartWindowMove(views::Widget* widget) {
   ::GetCursorPos(&at);
   ::ReleaseCapture();
   // The system command, not a title bar press: Views hands a press over the UI's web view to the page, not to Windows.
-  ::PostMessageW(hwnd, WM_SYSCOMMAND, SC_MOVE | HTCAPTION, MAKELPARAM(at.x, at.y));
+  ::PostMessageW(hwnd, WM_SYSCOMMAND, command, MAKELPARAM(at.x, at.y));
+}
+
+}  // namespace
+
+void StartWindowMove(views::Widget* widget) {
+  StartSystemDrag(widget, SC_MOVE | HTCAPTION);
+}
+
+void StartWindowResizeLeft(views::Widget* widget) {
+  StartSystemDrag(widget, SC_SIZE | WMSZ_LEFT);
 }
 
 }  // namespace melon
