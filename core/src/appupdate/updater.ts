@@ -401,6 +401,9 @@ $Parent = [int]$j.parent; $App = $j.app; $Stage = $j.stage; $Flag = $j.flag; $Ve
 $log = Join-Path (Split-Path $Flag) 'update.log'
 function Note($m) { "$(Get-Date -Format s) $m" | Add-Content $log }
 Note "waiting for $Parent"
+# How Melon was started (its profile and Core folders), read while it still runs: it is reopened the same way.
+$cmd = (Get-CimInstance Win32_Process -Filter "ProcessId=$Parent" -ErrorAction SilentlyContinue).CommandLine
+$launch = if ($cmd) { ($cmd -replace '^\\s*("[^"]*"|\\S+)\\s*', '').Trim() } else { '' }
 try {
   # The program is gone when its main process and every helper running from its folder have ended.
   while ($true) {
@@ -418,6 +421,11 @@ try {
   Note "installed $Version"
   schtasks.exe /Delete /TN MelonApplyUpdate /F | Out-Null
   Remove-Item -Recurse -Force $old -ErrorAction SilentlyContinue
-  if (Test-Path $Flag) { Remove-Item $Flag -Force; Start-Process (Join-Path $App 'chrome.exe') }
+  if (Test-Path $Flag) {
+    Remove-Item $Flag -Force
+    $start = @{ FilePath = (Join-Path $App 'chrome.exe') }
+    if ($launch) { $start.ArgumentList = $launch }
+    Start-Process @start
+  }
 } catch { Note "update failed: $_" ; exit 1 }
 `;
