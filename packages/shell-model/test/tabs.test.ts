@@ -171,7 +171,55 @@ test("a loaded page that is hidden takes another device's address when it is nex
   assert.equal(t1!.url, "https://one.test");
   assert.equal(t1!.syncedUrl, "https://t1.test/next");
   assert.equal(t2!.url, "https://two.test");
-  assert.equal(t2!.syncedUrl, undefined);
+  // On screen: the page isn't swapped under the person, but the address is remembered for the next time it is shown.
+  assert.equal(t2!.syncedUrl, "https://t2.test/next");
+  assert.equal(t2!.held, true);
+});
+
+test("a tab another device moved says so: hidden at once, on screen once it has been left", () => {
+  let s = reduce(reduce(emptyTabs("a"), { type: "open", id: "t1", url: "https://one.test/" }), { type: "open", id: "t2", url: "https://two.test/" });
+  s = reduce(reduce(s, { type: "update", id: "t1", title: "One", icon: "data:one" }), { type: "update", id: "t2", title: "Two" });
+  const moved = (id: string, title: string) => ({ ...s.tabs.find((t) => t.id === id)!, url: `https://${id}.other.test/`, title });
+  s = reduce(s, { type: "remote", tabs: [moved("t1", "One moved"), moved("t2", "Two moved")], folders: [], goneTabs: [], goneFolders: [], loaded: ["t1", "t2"] });
+  assert.deepEqual(s.tabs.map((t) => t.title), ["One moved", "Two"]);
+  // The hidden page is stale: what it reports no longer names the tab, nor moves it.
+  const before = s;
+  s = reduce(s, { type: "update", id: "t1", url: "https://one.test/", title: "One (3)" });
+  assert.equal(s, before);
+  s = reduce(s, { type: "release", id: "t2" });
+  assert.equal(s.tabs[1]!.title, "Two moved");
+  assert.equal(s.tabs[1]!.syncedUrl, "https://t2.other.test/");
+  // Shown again: it goes there.
+  s = reduce(s, { type: "update", id: "t2", url: "https://t2.other.test/" });
+  assert.equal(s.tabs[1]!.syncedUrl, undefined);
+  assert.equal(s.tabs[1]!.url, "https://t2.other.test/");
+});
+
+test("a page navigated here while another device's address waits keeps this computer's", () => {
+  let s = reduce(emptyTabs("a"), { type: "open", id: "t", url: "https://one.test/" });
+  s = reduce(s, { type: "remote", tabs: [{ ...s.tabs[0]!, url: "https://elsewhere.test/" }], folders: [], goneTabs: [], goneFolders: [], loaded: ["t"] });
+  s = reduce(s, { type: "update", id: "t", url: "https://here.test/" });
+  assert.deepEqual([s.tabs[0]!.url, s.tabs[0]!.syncedUrl, s.tabs[0]!.held], ["https://here.test/", undefined, undefined]);
+});
+
+test("a page that reports the same thing again changes nothing", () => {
+  const s = reduce(reduce(emptyTabs("a"), { type: "open", id: "t", url: "https://one.test/" }), { type: "update", id: "t", title: "One" });
+  assert.equal(reduce(s, { type: "update", id: "t", url: "https://one.test/", title: "One" }), s);
+});
+
+test("a tab another device took to another Space is no longer what the old one shows", () => {
+  let s = reduce(reduce(emptyTabs("a"), { type: "open", id: "t1", url: "https://one.test/" }), { type: "open", id: "t2", url: "https://two.test/" });
+  s = reduce(s, { type: "remote", tabs: [{ ...s.tabs[1]!, space: "b" }], folders: [], goneTabs: [], goneFolders: [] });
+  assert.equal(s.active.a, "t1");
+});
+
+test("a tab whose folder arrives later is in it then", () => {
+  let s = emptyTabs("a");
+  const tab = { id: "t", space: "a", url: "https://one.test/", title: "One", pinned: true, folder: "f" };
+  s = reduce(s, { type: "remote", tabs: [tab], folders: [], goneTabs: [], goneFolders: [] });
+  assert.deepEqual(containerItems(s, "a"), ["t"]);
+  s = reduce(s, { type: "remote", tabs: [], folders: [{ id: "f", space: "a", name: "F" }], goneTabs: [], goneFolders: [] });
+  assert.deepEqual(containerItems(s, "a", "f"), ["t"]);
 });
 
 test("the Pinned section lists folders (nested, with their tabs) before loose pinned tabs, as macOS", () => {

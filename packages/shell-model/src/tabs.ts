@@ -28,8 +28,12 @@ export interface Tab {
   name?: string;
   /** The pane's address bar is hidden (Hide Address Bar). */
   hideHeader?: boolean;
-  /** The page another device moved this tab to, while its page here is loaded but hidden: opened when the tab is shown. */
+  /** The page another device moved this tab to, while its page here is loaded: opened when the tab is next shown. */
   syncedUrl?: string;
+  /** With `syncedUrl`: that page's title, for a tab that is still on screen here (`title` stays the page being read). */
+  syncedTitle?: string;
+  /** With `syncedUrl`: the tab is on screen, so its page is not moved until it has been off it. */
+  held?: boolean;
 }
 
 /** A named, collapsible group of a Space's pinned tabs. */
@@ -110,11 +114,15 @@ export type TabsAction =
       splitGroups?: readonly SplitGroup[];
       unsplit?: readonly string[];
       loaded?: readonly string[];
+      /** When the changes are taken in (set by the store): a tab that moved elsewhere counts as used now. */
+      at?: number;
     }
   /** Moves tabs and folders of the Pinned section into a container (absent: its top level), before an item or last. */
   | { type: "pinned.place"; ids: readonly string[]; container?: string; before?: string }
   | { type: "space"; space: string }
   | { type: "update"; id: string; url?: string; title?: string; icon?: string }
+  /** A tab that was on screen when another device moved it is off it now: it shows the synced page's name. */
+  | { type: "release"; id: string }
   | { type: "favorite"; id: string; favorite: boolean }
   | { type: "pin"; id: string; pinned: boolean }
   /** Puts a tab before another (or last when `before` is absent), as a Favorite or not. */
@@ -186,7 +194,7 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       return {
         ...state,
         tabs: sleeps
-          ? state.tabs.map((t) => (t === tab ? { ...t, asleep: true, url: t.home ?? t.url, title: t.title } : t))
+          ? state.tabs.map((t) => (t === tab ? { ...adoptSynced(t), asleep: true, url: t.home ?? t.syncedUrl ?? t.url } : t))
           : state.tabs.filter((t) => t !== tab),
         active,
         splits: withoutFromSplits(state.splits, tab.id),
@@ -206,22 +214,29 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
     }
     case "space":
       return { ...state, space: action.space };
-    case "update":
-      return {
-        ...state,
-        tabs: state.tabs.map((t) =>
-          t.id === action.id
-            ? {
-                ...t,
-                url: action.url ?? t.url,
-                // Where another device moved it has been reached.
-                syncedUrl: action.url !== undefined && action.url === t.syncedUrl ? undefined : t.syncedUrl,
-                title: action.title ?? t.title,
-                icon: action.icon ?? t.icon,
-              }
-            : t,
-        ),
+    case "update": {
+      const tab = state.tabs.find((t) => t.id === action.id);
+      if (!tab) return state;
+      const reached = action.url !== undefined && action.url === tab.syncedUrl;
+      // A hidden page another device moved on from is stale: what it reports about itself no longer names the tab.
+      const stale = !!tab.syncedUrl && !tab.held && !reached;
+      // Navigated here meanwhile (the page on screen): this computer's page is the newer one.
+      const movedHere = !stale && action.url !== undefined && action.url !== tab.url;
+      const next: Tab = {
+        ...(reached || movedHere ? { ...tab, syncedUrl: undefined, syncedTitle: undefined, held: undefined } : tab),
+        url: stale ? tab.url : (action.url ?? tab.url),
+        title: stale ? tab.title : (action.title ?? tab.title),
+        icon: action.icon ?? tab.icon,
       };
+      // A page reports itself many times a second while it loads or plays: no change, no new state (and nothing to save).
+      if (next.url === tab.url && next.title === tab.title && next.icon === tab.icon && next.syncedUrl === tab.syncedUrl) return state;
+      return { ...state, tabs: state.tabs.map((t) => (t === tab ? next : t)) };
+    }
+    case "release": {
+      const tab = state.tabs.find((t) => t.id === action.id);
+      if (!tab?.held) return state;
+      return { ...state, tabs: state.tabs.map((t) => (t === tab ? { ...t, held: undefined, title: t.syncedTitle || t.title, syncedTitle: undefined } : t)) };
+    }
     case "reorder": {
       const tab = state.tabs.find((t) => t.id === action.id);
       if (!tab || action.before === action.id) return state;
@@ -268,7 +283,7 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       }
       return {
         ...state,
-        tabs: state.tabs.map((t) => (t.id === tab.id ? { ...t, space: action.space } : t)),
+        tabs: state.tabs.map((t) => (t.id === tab.id ? { ...adoptSynced(t), space: action.space } : t)),
         active,
         splits: withoutFromSplits(state.splits, tab.id),
       };
@@ -428,7 +443,7 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
         if (rest) active[from] = rest.id;
         else delete active[from];
       }
-      return { ...state, active, tabs: state.tabs.map((t) => (ids.has(t.id) ? { ...t, space: action.space } : t)) };
+      return { ...state, active, tabs: state.tabs.map((t) => (ids.has(t.id) ? { ...adoptSynced(t), space: action.space } : t)) };
     }
     case "split.add": {
       const ids = leaves(action.node);
@@ -559,29 +574,42 @@ function applyRemote(state: TabsState, action: Extract<TabsAction, { type: "remo
   const shown = onScreen(state);
   const visible = new Set(shown ? leaves(shown) : []);
   const loaded = new Set(action.loaded ?? []);
+  const at = action.at;
   let next: TabsState = {
     ...state,
     folders: upsert(state.folders.filter((f) => !action.goneFolders.includes(f.id)), action.folders, (_, n) => n),
     // The local page's own state (icon, last use, whether its page is closed) survives an update from elsewhere. A loaded
-    // page isn't moved under anyone: hidden, it goes there when next shown; on screen, it stays (macOS updateSyncedTab).
-    tabs: upsert(state.tabs, action.tabs, (old, n) => {
-      const keep = loaded.has(old.id) && !old.asleep && n.url !== old.url;
-      return {
-        ...old,
-        ...n,
-        url: keep ? old.url : n.url,
-        title: keep ? old.title : n.title,
-        syncedUrl: keep && !visible.has(old.id) ? n.url : undefined,
-        icon: old.icon,
-        seen: old.seen,
-        hideHeader: old.hideHeader,
-        asleep: n.pinned || n.favorite ? old.asleep : undefined,
-      };
-    }),
+    // page isn't moved under anyone: it goes to the synced address when the tab is next shown (macOS updateSyncedTab).
+    // Hidden, its tab already says where it will be; on screen, it keeps naming the page being read.
+    tabs: upsert(
+      state.tabs,
+      action.tabs.map((t) => (at === undefined ? t : { ...t, seen: at })),
+      (old, n) => {
+        const elsewhere = loaded.has(old.id) && !old.asleep && n.url !== old.url;
+        const reading = elsewhere && visible.has(old.id);
+        const moved = n.url !== old.url;
+        const title = n.title || (moved ? "" : old.title);
+        return {
+          ...old,
+          ...n,
+          url: elsewhere ? old.url : n.url,
+          title: reading ? old.title : title,
+          syncedUrl: elsewhere ? n.url : undefined,
+          syncedTitle: reading ? title : undefined,
+          held: reading ? true : undefined,
+          // Another site's icon would name the wrong page.
+          icon: !reading && moved && siteOf(n.url) !== siteOf(old.url) ? undefined : old.icon,
+          seen: moved ? (n.seen ?? old.seen) : old.seen,
+          hideHeader: old.hideHeader,
+          asleep: n.pinned || n.favorite ? old.asleep : undefined,
+        };
+      },
+    ),
   };
   for (const id of action.goneTabs) next = reduce(next, { type: "close", id, force: true });
-  // A tab whose folder isn't here (yet) shows unfiled.
-  next = { ...next, tabs: next.tabs.map((t) => (t.folder && !next.folders.some((f) => f.id === t.folder && f.space === t.space) ? { ...t, folder: undefined } : t)) };
+  // A folder deleted elsewhere holds nothing here either. A tab whose folder hasn't arrived yet keeps its place in it:
+  // it shows at the top of the Pinned section until then.
+  if (action.goneFolders.length) next = { ...next, tabs: next.tabs.map((t) => (t.folder && action.goneFolders.includes(t.folder) ? { ...t, folder: undefined } : t)) };
 
   // Splits: what the records say forms them; a split never spans Spaces.
   const spaceOfTab = new Map(next.tabs.map((t) => [t.id, t.space]));
@@ -599,6 +627,16 @@ function applyRemote(state: TabsState, action: Extract<TabsAction, { type: "remo
   }
   splits = splits.filter((s) => new Set(leaves(s).map((id) => spaceOfTab.get(id))).size === 1);
   next = { ...next, splits };
+
+  // A tab taken to another Space elsewhere is no longer what its old Space shows: the next one in its sidebar is.
+  const active = { ...next.active };
+  for (const [space, id] of Object.entries(next.active)) {
+    if (spaceOfTab.get(id) === space) continue;
+    const other = sidebarOrder(next, space).find((t) => !t.asleep && !t.pinned && !t.favorite) ?? sidebarOrder(next, space).find((t) => !t.asleep);
+    if (other) active[space] = other.id;
+    else delete active[space];
+  }
+  next = { ...next, active };
 
   const position = (id: string, stayed: boolean) => (incoming.has(id) || !stayed ? agreed(id) : (local.get(id) ?? agreed(id)));
   const tabValues = new Map<string, number>();
@@ -621,6 +659,26 @@ function applyRemote(state: TabsState, action: Extract<TabsAction, { type: "remo
     tabs: tabs.map((id) => tabById.get(id)!),
     folders: folders.map((id) => folderById.get(id)!),
     pinnedOrder: mergingPositions(positions, next.pinnedOrder ?? []),
+  };
+}
+
+/** The scheme and host of an address: whose icon a tab wears. */
+const siteOf = (url: string) => /^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i.exec(url)?.[0] ?? url;
+
+/** A tab with no page yet (a restart, another Space's profile) simply is where another device moved it. */
+export const adoptSynced = (t: Tab): Tab =>
+  t.syncedUrl ? { ...t, url: t.syncedUrl, title: t.syncedTitle || t.title, syncedUrl: undefined, syncedTitle: undefined, held: undefined } : t;
+
+/**
+ * What a window does about pages another device moved: the tabs it held that are off screen now are released, and the
+ * loaded pages of those on screen go where they were moved.
+ */
+export function syncedMoves(state: TabsState): { release: string[]; go: { id: string; url: string }[] } {
+  const shown = onScreen(state);
+  const visible = new Set(shown ? leaves(shown) : []);
+  return {
+    release: state.tabs.filter((t) => t.held && !visible.has(t.id)).map((t) => t.id),
+    go: state.tabs.filter((t) => t.syncedUrl && !t.held && visible.has(t.id)).map((t) => ({ id: t.id, url: t.syncedUrl! })),
   };
 }
 
