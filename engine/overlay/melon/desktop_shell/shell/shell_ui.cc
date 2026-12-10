@@ -67,7 +67,10 @@ class ShellUI : public content::WebUIController {
         web_ui->GetWebContents()->GetBrowserContext(), kHost);
     source->OverrideContentSecurityPolicy(
         network::mojom::CSPDirectiveName::ImgSrc,
-        "img-src 'self' data:;");
+        "img-src 'self' data: https:;");
+    // Melon Cloud's start-page messages may be signed https frames (sandboxed by the page).
+    source->OverrideContentSecurityPolicy(
+        network::mojom::CSPDirectiveName::FrameSrc, "frame-src https:;");
     source->SetRequestFilter(base::BindRepeating(&IsFile),
                              base::BindRepeating(&Serve));
     // Commands only come from the window's own UI, never from this address opened anywhere else.

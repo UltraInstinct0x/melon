@@ -567,11 +567,16 @@ ShellUIContentsDelegate* UIContentsDelegate() {
 class FilePicker : public ui::SelectFileDialog::Listener {
  public:
   using Chosen = base::OnceCallback<void(const std::vector<base::FilePath>&)>;
-  static void Show(ui::SelectFileDialog::Type type, gfx::NativeWindow parent, Chosen chosen) {
+  // `canceled` (when given) runs when the dialog closes without a choice.
+  static void Show(ui::SelectFileDialog::Type type,
+                   gfx::NativeWindow parent,
+                   Chosen chosen,
+                   const base::FilePath& initial = base::FilePath(),
+                   base::OnceClosure canceled = base::OnceClosure()) {
     auto* picker = new FilePicker(std::move(chosen));
+    picker->canceled_ = std::move(canceled);
     picker->dialog_ = ui::SelectFileDialog::Create(picker, nullptr);
-    picker->dialog_->SelectFile(type, std::u16string(), base::FilePath(), nullptr, 0, base::FilePath::StringType(),
-                                parent);
+    picker->dialog_->SelectFile(type, std::u16string(), initial, nullptr, 0, base::FilePath::StringType(), parent);
   }
 
   void MultiFilesSelected(const std::vector<ui::SelectedFileInfo>& files) override {
@@ -585,7 +590,12 @@ class FilePicker : public ui::SelectFileDialog::Listener {
     Done();
   }
   void FileSelected(const ui::SelectedFileInfo& file, int) override { MultiFilesSelected({file}); }
-  void FileSelectionCanceled() override { Done(); }
+  void FileSelectionCanceled() override {
+    if (canceled_) {
+      std::move(canceled_).Run();
+    }
+    Done();
+  }
   ~FilePicker() override = default;
 
  private:
@@ -596,6 +606,7 @@ class FilePicker : public ui::SelectFileDialog::Listener {
   }
 
   Chosen chosen_;
+  base::OnceClosure canceled_;
   scoped_refptr<ui::SelectFileDialog> dialog_;
 };
 
@@ -2528,6 +2539,24 @@ void ShellView::HandleCommand(const base::DictValue& command) {
                            }
                          },
                          weak_factory_.GetWeakPtr()));
+  } else if (type == "dialog.pickFolder") {
+    // The system's folder chooser for a Space's folder (macOS LocalFolderDialog's NSOpenPanel). Answered either way, so
+    // the UI can offer it again.
+    const std::string token = String(command, "token");
+    auto answer = [](base::WeakPtr<ShellView> self, std::string token, const base::FilePath& path) {
+      if (self) {
+        self->SendEvent(EventOf("dialog.folder").Set("token", token).Set("path", path.AsUTF8Unsafe()));
+      }
+    };
+    FilePicker::Show(ui::SelectFileDialog::SELECT_EXISTING_FOLDER, widget->GetNativeWindow(),
+                     base::BindOnce(
+                         [](base::WeakPtr<ShellView> self, std::string token, decltype(+answer) reply,
+                            const std::vector<base::FilePath>& paths) {
+                           reply(self, token, paths.empty() ? base::FilePath() : paths[0]);
+                         },
+                         weak_factory_.GetWeakPtr(), token, +answer),
+                     base::FilePath::FromUTF8Unsafe(String(command, "initial")),
+                     base::BindOnce(+answer, weak_factory_.GetWeakPtr(), token, base::FilePath()));
   } else if (type == "page.transfer") {
     // A tab dragged here from another window: its page moves over live (no reload) and comes in as an adopted tab;
     // the other window's tab goes. Only between windows of the same kind (a private one's pages stay private).
@@ -2584,7 +2613,11 @@ void ShellView::HandleCommand(const base::DictValue& command) {
   } else if (type == "app.notify") {
     // A Windows notification from Melon's notification-area icon (Chrome's StatusTray); clicking it brings this
     // window forward.
-    Notifier::Get().Show(String(command, "title"), String(command, "body"), weak_factory_.GetWeakPtr());
+    // `inactiveOnly`: not while a Melon window is in front, where its card already shows.
+    const bool in_front = std::ranges::any_of(ShellView::All(), [](ShellView* view) { return view->GetWidget()->IsActive(); });
+    if (!command.FindBool("inactiveOnly").value_or(false) || !in_front) {
+      Notifier::Get().Show(String(command, "title"), String(command, "body"), weak_factory_.GetWeakPtr());
+    }
   } else if (type == "app.quit") {
     QuitAllWindows();
   } else if (type == "little.open") {

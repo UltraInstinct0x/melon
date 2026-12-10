@@ -151,6 +151,10 @@ export interface CloudMessage {
   id: string;
   rev?: number;
   placement?: "sidebar" | "start" | "dialog";
+  /** "notice" (the default) or "embed": a signed https frame, on the start page. */
+  kind?: "notice" | "embed";
+  image?: string;
+  embed?: { url: string; height: number };
   tone?: "info" | "success" | "warning" | "critical";
   title: string;
   body?: string;
@@ -182,11 +186,16 @@ function matches(pattern: string, url: string) {
 }
 const time = (t?: string | number) => (t === undefined ? undefined : typeof t === "number" ? t * (t < 1e12 ? 1000 : 1) : Date.parse(t));
 
+/** The dialog message shown this launch (one per launch at most), kept until it is closed. */
+let dialogTaken = false;
+
 /**
- * The sidebar's announcement (CloudMessages.sidebarMessage): live, not dismissed at this rev, in its time window, for
- * this account, highest priority first, whose address patterns match the current tab. Refreshed every 6 h.
+ * Melon Cloud's announcements (CloudMessages.swift): live, not dismissed at this rev, in their time window and for this
+ * account, highest priority first. `message` is the sidebar's (its address patterns match the current tab), `start` the
+ * start page's (at most two) and `dialog` the one asked once over the window. Refreshed every 6 h. `canAsk` is false while
+ * the first-run guide or another dialog is up.
  */
-export function useCloudNotice(host: Host, url: string, signedIn: boolean) {
+export function useCloudNotice(host: Host, url: string, signedIn: boolean, canAsk = false) {
   const [messages, setMessages] = useState<CloudMessage[]>([]);
   const [dismissed, setDismissed] = useState<Record<string, number>>(() => {
     try {
@@ -198,7 +207,7 @@ export function useCloudNotice(host: Host, url: string, signedIn: boolean) {
   const [, tick] = useState(0);
   useEffect(() => {
     const load = () =>
-      callCore<{ messages?: CloudMessage[] }>(host, "cloud.messages", { app: "windows", locale: navigator.language })
+      callCore<{ messages?: CloudMessage[] }>(host, "cloud.messages", { app: onLinux ? "linux" : "windows", locale: navigator.language })
         .then((r) => setMessages(Array.isArray(r?.messages) ? r.messages : []))
         .catch(() => undefined);
     load();
@@ -212,27 +221,87 @@ export function useCloudNotice(host: Host, url: string, signedIn: boolean) {
     };
   }, [host]);
   const now = Date.now();
-  const message = messages
+  const live = messages
     .filter((m) => (dismissed[m.id] ?? -1) < (m.rev ?? 0))
     .filter((m) => (time(m.startsAt) ?? 0) <= now && now < (time(m.endsAt) ?? Infinity))
     .filter((m) => !m.match?.account || (m.match.account === "signedIn") === signedIn)
-    .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0))
-    .find((m) => (m.placement ?? "sidebar") === "sidebar" && (!m.match?.urlPatterns?.length || m.match.urlPatterns.some((p) => matches(p, url))));
+    .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
+  const message = live.find((m) => (m.placement ?? "sidebar") === "sidebar" && (!m.match?.urlPatterns?.length || m.match.urlPatterns.some((p) => matches(p, url))));
+  const start = live.filter((m) => m.placement === "start").slice(0, 2);
   const shown = useRef(new Set<string>());
+  const markShown = useCallback(
+    (m: CloudMessage) => {
+      if (shown.current.has(m.id)) return;
+      shown.current.add(m.id);
+      void callCore(host, "cloud.messages.event", { id: m.id, event: "shown" }).catch(() => undefined);
+    },
+    [host],
+  );
   useEffect(() => {
-    if (!message || shown.current.has(message.id)) return;
-    shown.current.add(message.id);
-    void callCore(host, "cloud.messages.event", { id: message.id, event: "shown" }).catch(() => undefined);
-  }, [host, message]);
+    if (message) markShown(message);
+  }, [markShown, message]);
+  const remember = (m: CloudMessage) =>
+    setDismissed((was) => {
+      const next = { ...was, [m.id]: m.rev ?? 0 };
+      localStorage.setItem(DISMISSED_KEY, JSON.stringify(next));
+      return next;
+    });
   const dismiss = (m: CloudMessage) => {
-    const next = { ...dismissed, [m.id]: m.rev ?? 0 };
-    localStorage.setItem(DISMISSED_KEY, JSON.stringify(next));
-    setDismissed(next);
+    remember(m);
     void callCore(host, "cloud.messages.event", { id: m.id, event: "dismissed" }).catch(() => undefined);
   };
   const clicked = (m: CloudMessage) => void callCore(host, "cloud.messages.event", { id: m.id, event: "clicked" }).catch(() => undefined);
-  return { message, dismiss, clicked };
+  // A dialog opens once per device (per revision), a few seconds after the window is free for it.
+  const [dialog, setDialog] = useState<CloudMessage | null>(null);
+  const due = canAsk && !dialogTaken ? live.find((m) => m.placement === "dialog" && m.kind !== "embed") : undefined;
+  useEffect(() => {
+    if (!due) return;
+    const timer = setTimeout(() => {
+      dialogTaken = true;
+      remember(due); // Shown means seen: it never opens twice, whichever way it closes.
+      markShown(due);
+      setDialog(due);
+    }, 4000);
+    return () => clearTimeout(timer);
+  }, [due?.id, due?.rev]);
+  return { message, start, dialog, closeDialog: () => setDialog(null), dismiss, clicked, markShown };
 }
+
+/** A message's button, when its address is one Melon opens. */
+export const messageLink = (m: CloudMessage) => (m.cta && /^(https|melon):/i.test(m.cta.url) ? m.cta : undefined);
+export const paragraphs = (m: CloudMessage) => (m.body ?? "").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+
+/** A message that asks once, over the window (CloudMessages.present: an alert with its button and "Not Now"). */
+export const CloudMessageDialog = forwardRef<HTMLDivElement, { message: CloudMessage; close(): void; open(url: string): void }>(function CloudMessageDialog(
+  { message, close, open },
+  ref,
+) {
+  const cta = messageLink(message);
+  return (
+    <div ref={ref} className="ssh-alert sdd" role="alertdialog" aria-label={message.title} onKeyDown={(e) => e.key === "Escape" && close()}>
+      <span className="ssh-alert-icon" style={{ color: TONE[message.tone ?? ""] ?? "var(--accent)" }}>
+        <Icon name={ICONS[message.icon ?? ""] ?? "sparkles"} size={40} />
+      </span>
+      <strong>{message.title}</strong>
+      {paragraphs(message).map((p, i) => (
+        <p key={i}>{p}</p>
+      ))}
+      <div className="ssh-alert-buttons">
+        {cta && <button onClick={close}>Not Now</button>}
+        <button
+          className="default"
+          autoFocus
+          onClick={() => {
+            if (cta) open(cta.url);
+            close();
+          }}
+        >
+          {cta ? cta.label : "OK"}
+        </button>
+      </div>
+    </div>
+  );
+});
 
 /** CloudNoticeCard: the tone's round icon, the title and up to three paragraphs, ✕, and its button. */
 export function CloudNoticeCard({ message, dismiss, open }: { message: CloudMessage; dismiss(): void; open(url: string): void }) {

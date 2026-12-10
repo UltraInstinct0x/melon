@@ -20,6 +20,7 @@ import { onLinux } from "./os.js";
 import { displayHost } from "./RemoteHostSetup.js";
 import { Line, type LineName } from "./settingsKit.js";
 import "./remote-approvals.css";
+import { WINDOW_ROLE } from "./windowRole.js";
 
 interface PasswordRequest {
   requestId: string;
@@ -185,11 +186,21 @@ export function useRemoteAsks(host: Host): RemoteAsks {
       }
     });
     // A device waiting to join the account's encrypted sync is found in the Core's cloud status (no event carries it).
+    /** Join requests already told about with a system notification. */
+    const told = new Set<string>();
     const vaultLoad = () =>
       void callCore<{ vault?: { requests?: VaultRequest[]; phase?: string; myWords?: string | null } | null }>(host, "cloud.status" as never, {}, 6000).then(
         (st) => {
           if (!alive) return;
           setVault(st?.vault?.requests ?? []);
+          // Melon in the background, minimized or the screen locked: a notification too (CloudVault.prompt).
+          for (const r of WINDOW_ROLE === "primary" ? (st?.vault?.requests ?? []) : []) {
+            const key = vaultKey(r);
+            if (!r.words || told.has(key)) continue;
+            told.add(key);
+            const words = Array.isArray(r.words) ? r.words.join(" ") : r.words;
+            host.send({ type: "app.notify", title: `Approve ${r.name}?`, body: `It wants to sync with your Melon account. Open Melon to compare the codes: ${words}`, inactiveOnly: true });
+          }
           const words = st?.vault?.phase === "waiting" ? (st.vault.myWords ?? undefined) : undefined;
           if (!words) waitingClosed.current = false;
           setWaiting(waitingClosed.current ? undefined : words);

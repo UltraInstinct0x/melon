@@ -1,10 +1,19 @@
 import { IS_PRIVATE, PRIVATE_FOOTNOTE } from "./windowRole.js";
+import type { Host } from "@melon/bridge";
 import type { Archived, Tab } from "@melon/shell-model";
 import { useEffect, useState } from "react";
+import { messageLink, paragraphs, type CloudMessage } from "./Diagnostics.js";
+import { Icon } from "./icons.js";
 
 /** The start page, as macOS's StartPage: the date, a greeting, a search / address field and the sites visited last. */
 interface Props {
+  host: Host;
+  /** The Space's profile: its history is where the sites visited last come from. */
+  profile: string;
+  /** Melon Cloud's start-page messages (not in a private window). */
+  cloud?: { start: readonly CloudMessage[]; dismiss(m: CloudMessage): void; clicked(m: CloudMessage): void; markShown(m: CloudMessage): void };
   search: string;
+  /** Tabs and the archive only lend their site icons to the history's tiles. */
   tabs: readonly Tab[];
   archive: readonly Archived[];
   open(url: string): void;
@@ -29,15 +38,16 @@ interface Site {
   icon?: string;
 }
 
-/** The most recently used sites, one per host (web pages only). */
-function recentSites(tabs: readonly Tab[], archive: readonly Archived[], limit: number): Site[] {
+interface Visit {
+  url: string;
+  title: string;
+}
+
+/** The sites visited last, one per host (web pages only), from the history, newest first (StartPage.recentSites). */
+function recentSites(history: readonly Visit[], icons: ReadonlyMap<string, string>, limit: number): Site[] {
   const seen = new Set<string>();
   const out: Site[] = [];
-  const all = [
-    ...tabs.map((t) => ({ url: t.url, title: t.title, icon: t.icon, at: t.seen ?? 0 })),
-    ...archive.map((a) => ({ url: a.url, title: a.title, icon: a.icon, at: a.at })),
-  ].sort((a, b) => b.at - a.at);
-  for (const e of all) {
+  for (const e of history) {
     let u: URL;
     try {
       u = new URL(e.url);
@@ -56,7 +66,7 @@ function recentSites(tabs: readonly Tab[], archive: readonly Archived[], limit: 
     const letter = (local ? (e.title.match(/\p{L}/u)?.[0] ?? "•") : label.slice(0, 1)).toUpperCase();
     let h = 7;
     for (const c of host) h = (Math.imul(h, 31) + c.codePointAt(0)!) >>> 0;
-    out.push({ url: `${u.protocol}//${u.host}/`, title: e.title || host, name, letter, hue: h % 360, icon: e.icon });
+    out.push({ url: `${u.protocol}//${u.host}/`, title: e.title || host, name, letter, hue: h % 360, icon: icons.get(host) });
     if (out.length === limit) break;
   }
   return out;
@@ -77,17 +87,109 @@ function siteName(title: string, label: string) {
   return label.slice(0, 1).toUpperCase() + label.slice(1);
 }
 
+const hostOf = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+};
+
+/** What each profile's history gave last time, so a new start page doesn't blink while it asks again. */
+const asked = new Map<string, readonly Visit[]>();
+
+function useHistory(host: Host, profile: string) {
+  const [items, setItems] = useState<readonly Visit[]>(() => asked.get(profile) ?? []);
+  useEffect(() => {
+    setItems(asked.get(profile) ?? []);
+    if (IS_PRIVATE) return;
+    const stop = host.listen((e) => {
+      if (e.type !== "history.recent" || e.profile !== profile || e.max !== 50) return;
+      asked.set(profile, e.items);
+      setItems(e.items);
+    });
+    const ask = () => host.send({ type: "history.recent", profile, max: 50 });
+    ask();
+    // The profile's browser may not be up yet when the first start page is: ask once more.
+    const again = setTimeout(ask, 1500);
+    return () => {
+      stop();
+      clearTimeout(again);
+    };
+  }, [host, profile]);
+  return items;
+}
+
+/** A start-page message: a notice, or a signed https frame (StartPage.messageHTML). */
+function Note({ message, cloud, open }: { message: CloudMessage; cloud: NonNullable<Props["cloud"]>; open(url: string): void }) {
+  useEffect(() => cloud.markShown(message), [message.id]);
+  const close = (message.dismissible ?? true) && (
+    <button type="button" className="x" title="Dismiss" aria-label="Dismiss" onClick={() => cloud.dismiss(message)}>
+      ×
+    </button>
+  );
+  if (message.kind === "embed") {
+    const embed = message.embed;
+    if (!embed || !/^https:\/\//i.test(embed.url)) return null;
+    return (
+      <section className="msg embed">
+        <iframe
+          src={embed.url}
+          height={Math.min(480, Math.max(120, embed.height))}
+          sandbox="allow-scripts allow-forms allow-popups"
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          title={message.title || "Melon"}
+        />
+        {close}
+      </section>
+    );
+  }
+  const cta = messageLink(message);
+  const tone = ["success", "warning", "critical"].includes(message.tone ?? "") ? ` tone-${message.tone}` : "";
+  return (
+    <section className={`msg${tone}`}>
+      <span className="mi">
+        <Icon name="sparkles" size={15} />
+      </span>
+      <div>
+        {message.title && <h2>{message.title}</h2>}
+        {paragraphs(message).map((p, i) => (
+          <p key={i}>{p}</p>
+        ))}
+        {message.image && /^https:\/\//i.test(message.image) && <img className="art" alt="" src={message.image} />}
+        {cta && (
+          <a
+            className="cta"
+            href={cta.url}
+            onClick={(e) => {
+              e.preventDefault();
+              cloud.clicked(message);
+              open(cta.url);
+            }}
+          >
+            {cta.label} →
+          </a>
+        )}
+      </div>
+      {close}
+    </section>
+  );
+}
+
 const isAddress = (q: string) =>
   /^[a-z][a-z0-9+.-]*:\/\//i.test(q) || (!/\s/.test(q) && (/^localhost(:\d+)?(\/|$)/i.test(q) || /^[^\s/]+\.[a-z]{2,}(:\d+)?(\/|$)/i.test(q)));
 
-export function StartPage({ search, tabs, archive, open, empty, frame }: Props) {
+export function StartPage({ host, profile, cloud, search, tabs, archive, open, empty, frame }: Props) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 60_000);
     return () => clearInterval(t);
   }, []);
   const [query, setQuery] = useState("");
-  const sites = recentSites(tabs, archive, 6);
+  const history = useHistory(host, profile);
+  const icons = new Map([...archive, ...tabs].flatMap((t) => (t.icon && hostOf(t.url) ? [[hostOf(t.url), t.icon] as const] : [])));
+  const sites = IS_PRIVATE ? [] : recentSites(history, icons, 6);
   if (empty)
     return (
       <div className="start empty">
@@ -169,6 +271,13 @@ export function StartPage({ search, tabs, archive, open, empty, frame }: Props) 
               </a>
             ))}
           </nav>
+        )}
+        {!IS_PRIVATE && cloud && cloud.start.length > 0 && (
+          <div className="msgs">
+            {cloud.start.map((m) => (
+              <Note key={m.id} message={m} cloud={cloud} open={open} />
+            ))}
+          </div>
         )}
       </div>
       <div className="hints">

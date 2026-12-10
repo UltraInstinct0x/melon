@@ -1,4 +1,5 @@
 import type { PaneEdge } from "@melon/shell-model";
+import { useCloudStatus } from "./Account.js";
 import { showMenu } from "./menu.js";
 import { extensionMenu, pageControlsMore, paneMenu } from "./menus/contextMenus.js";
 import { useMenus, type MenuBase } from "./menus/useMenus.js";
@@ -56,6 +57,7 @@ import { FilePicker } from "./FilePicker.js";
 import {
   CheckInDialog,
   CloudNoticeCard,
+  CloudMessageDialog,
   CoreStatusBanner,
   CrashNoticeRow,
   FeedbackDialog,
@@ -365,8 +367,10 @@ export function App({ host }: { host: Host }) {
   const [feedback, setFeedback] = useState<{ kind: FeedbackKind; picture?: string; demo?: "form" | "sending" | "sent" } | null>(null);
   const coreStatus = useCoreStatus(host);
   const crash = useCrashNotice(host);
-  const notice = useCloudNotice(host, active?.url ?? "", false);
   const [checkIn, closeCheckIn] = useDayOneCheckIn(WINDOW_ROLE === "primary", welcome || showSettings || !!bar || picker || !!feedback);
+  const account = useCloudStatus(host, 60_000);
+  const notice = useCloudNotice(host, active?.url ?? "", !!account.status?.signedIn,
+    WINDOW_ROLE === "primary" && !welcome && !showSettings && !bar && !picker && !feedback && !checkIn);
   // The agents' badges, and the runs this window shows (seen while it has the focus).
   useAgentFeed(
     host,
@@ -564,7 +568,7 @@ const PAGE_RADIUS = settings.pageCorners;
       // So is the connection card under the sidebar's pill (a tooltip).
       ...(box.id === CONNECTION_TIP ? { focus: false, passthrough: true } : {}),
     });
-  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, !!appAsk, prompts.active, translator.active, hoverURL, overlayTick, askDelete]);
+  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, !!appAsk, prompts.active, translator.active, hoverURL, overlayTick, askDelete, !!notice.dialog]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -977,7 +981,7 @@ const PAGE_RADIUS = settings.pageCorners;
         />
       </ToolbarContext.Provider>
       <main ref={content}>
-        {!shown && <StartPage empty search={searchURL(settings)} tabs={tabs.tabs} archive={tabs.archive} open={(url) => openTab(url, "tab")} />}
+        {!shown && <StartPage empty host={host} profile={startProfile} search={searchURL(settings)} tabs={tabs.tabs} archive={tabs.archive} open={(url) => openTab(url, "tab")} />}
         {(JSON.parse(frames) as { page: string; x: number; y: number; width: number; height: number }[]).map((f) =>
           internalPage(tabs.tabs.find((t) => t.id === f.page)?.url ?? "") === "history" ? (
             <HistoryPage
@@ -996,6 +1000,9 @@ const PAGE_RADIUS = settings.pageCorners;
             <StartPage
               key={f.page}
               frame={{ left: f.x - area.x, top: f.y - area.y, width: f.width, height: f.height }}
+              host={host}
+              profile={startProfile}
+              cloud={notice}
               search={searchURL(settings)}
               tabs={tabs.tabs}
               archive={tabs.archive}
@@ -1495,7 +1502,7 @@ const PAGE_RADIUS = settings.pageCorners;
                       className="start-thumb"
                       style={{ width: area.width, height: area.height, transform: `scale(${Math.max(168 / area.width, 104 / area.height)})` }}
                     >
-                      <StartPage search={searchURL(settings)} tabs={tabs.tabs} archive={tabs.archive} open={() => {}} />
+                      <StartPage host={host} profile={startProfile} search={searchURL(settings)} tabs={tabs.tabs} archive={tabs.archive} open={() => {}} />
                     </span>
                   ) : tool ? (
                     <Icon name={tool.icon} size={28} />
@@ -1525,6 +1532,21 @@ const PAGE_RADIUS = settings.pageCorners;
             tabCount={tabs.tabs.filter((t) => t.space === deletingSpace.id).length}
             remove={remove}
             done={() => setAskDelete(null)}
+          />
+        </>
+      )}
+      {/* A cloud message that asks once, over the window. */}
+      {notice.dialog && !deletingSpace && (
+        <>
+          <div className="ssh-scrim" />
+          <CloudMessageDialog
+            ref={card}
+            message={notice.dialog}
+            close={notice.closeDialog}
+            open={(url) => {
+              if (notice.dialog) notice.clicked(notice.dialog);
+              openTab(url, "tab");
+            }}
           />
         </>
       )}

@@ -4,6 +4,7 @@
  * Grain (Flat) or See-through (Glass), Icon, Location, Profile and Synchronization, and Cancel / Save at the bottom.
  * Sizes are the Mac's points, in DIPs. The location dialogs open over the editor, inside its card.
  */
+import { FILE_MANAGER } from "./os.js";
 import type { Host } from "@melon/bridge";
 import { forwardRef, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { useCloudStatus } from "./Account.js";
@@ -652,6 +653,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
       )}
       {sub === "local" && (
         <LocalFolderDialog
+          host={host}
           initial={location.kind === "local" ? location.path : ""}
           recents={localRecents}
           done={(path) => {
@@ -663,6 +665,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
       )}
       {sub && typeof sub === "object" && (
         <LocalFolderDialog
+          host={host}
           device={sub.device.name}
           initial={location.kind === "server" && location.deviceId === sub.device.deviceId ? location.path : (sub.device.home ?? "")}
           recents={[]}
@@ -988,9 +991,26 @@ function DialogFrame(p: { title: string; subtitle: string; glyph: LineName; heig
   );
 }
 
-function LocalFolderDialog({ initial, recents, done, cancel, device }: { initial: string; recents: string[]; done(path: string): void; cancel(): void; device?: string }) {
+function LocalFolderDialog({ host, initial, recents, done, cancel, device }: { host: Host; initial: string; recents: string[]; done(path: string): void; cancel(): void; device?: string }) {
   const [path, setPath] = useState(initial);
   const p = path.trim();
+  // The system's own folder chooser (macOS "Choose in Finder…"): the folder picked there is used straight away.
+  const asked = useRef("");
+  const chosen = useRef(done);
+  chosen.current = done;
+  useEffect(
+    () =>
+      host.listen((event) => {
+        if (event.type !== "dialog.folder" || event.token !== asked.current) return;
+        asked.current = "";
+        if (event.path) chosen.current(event.path);
+      }),
+    [host],
+  );
+  const choose = () => {
+    asked.current = crypto.randomUUID();
+    host.send({ type: "dialog.pickFolder", token: asked.current, initial: p });
+  };
   return (
     <DialogFrame
       title={device ? `Folder on ${device}` : "Project Folder"}
@@ -1001,6 +1021,11 @@ function LocalFolderDialog({ initial, recents, done, cancel, device }: { initial
       submit={() => p && done(p)}
       footer={
         <>
+          {!device && (
+            <button type="button" className="se-button" onClick={choose}>
+              Choose in {FILE_MANAGER}…
+            </button>
+          )}
           <span className="se-grow" />
           <button type="button" className="se-button" style={{ minWidth: 96 }} onClick={cancel}>
             Cancel
@@ -1034,7 +1059,7 @@ function LocalFolderDialog({ initial, recents, done, cancel, device }: { initial
           </div>
         </div>
       )}
-      <p className="se-footnote">Type or paste the folder's full path. Terminals, agents and files open there.</p>
+      <p className="se-footnote">{device ? "Type or paste the folder's full path. Terminals, agents and files open there." : "Choose a folder, or type or paste its full path. Terminals, agents and files open there."}</p>
     </DialogFrame>
   );
 }

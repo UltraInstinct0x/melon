@@ -50,7 +50,7 @@ export type Command =
   /** Open File…: the system's file picker; the chosen file opens as a tab (an `app.open` event). */
   | { type: "app.openFile" }
   /** A system notification (an agent needs you or finished, a Core `notify`), as macOS's Notifier.post. */
-  | { type: "app.notify"; title: string; body: string }
+  | { type: "app.notify"; title: string; body: string; inactiveOnly?: boolean }
   /**
    * The taskbar button's overlay badge for the agents (macOS DockBadge): nothing when `attention` is "none" and nothing
    * runs; else a dot in the attention's colour (needsYou #FF9F0A, failed #FF453A, done #30D158, running only white)
@@ -105,6 +105,8 @@ export type Command =
   | { type: "page.share"; page: PageId }
   /** Load Unpacked Extension…: a folder picker, then the extension loads into the page's profile. */
   | { type: "extension.loadUnpacked"; page: PageId }
+  /** The system's folder chooser, starting at `initial`; answered by `dialog.folder` with the same token. */
+  | { type: "dialog.pickFolder"; token: string; initial?: string }
   | { type: "page.permission"; page: PageId; kind: string; value: "ask" | "allow" | "block" }
   | { type: "page.devtools"; page: PageId }
   | { type: "page.media"; page: PageId; action: "play" | "pause" | "next" | "previous" | "pip" }
@@ -365,6 +367,8 @@ export type Event =
   /** A page asked "Leave site?" on close and has not answered for four seconds. */
   | { type: "page.closeTimeout"; page: PageId; title: string }
   | { type: "page.dirty"; page: PageId; dirty: boolean }
+  /** The folder chooser closed; `path` is empty when nothing was chosen. */
+  | { type: "dialog.folder"; token: string; path: string }
   /** Chrome offers to save a card, an IBAN or an address (kind: card-save, iban-save, address-save, address-update). */
   | { type: "autofill.prompt"; id: string; page: PageId; kind: string; details: AutofillDetails }
   /** The offer is gone: the page left or the tab closed. */
