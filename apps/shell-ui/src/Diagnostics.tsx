@@ -85,12 +85,18 @@ export function CoreStatusBanner({ status, retry }: { status: CoreStatus; retry(
 
 // MARK: - Crash notice
 
-export type Crash = { id: string; process: string; message: string };
+export type Crash = { id: string; process: string; message: string; stack?: string };
 
 const sendCrash = (host: Host, crash: Crash) =>
-  callCore(host, "cloud.feedback", { locale: navigator.language, kind: "error", source: "auto", title: `${crash.process}: ${crash.message}`, crashId: crash.id }, 60_000).catch(
-    () => undefined,
-  );
+  callCore(host, "cloud.feedback", {
+    locale: navigator.language,
+    kind: "error",
+    source: "auto",
+    title: `${crash.process}: ${crash.message}`,
+    crashId: crash.id,
+    // Addresses in Melon's own modules only (no memory, no paths), as the file the report carries.
+    ...(crash.stack ? { crashReport: { name: "crash.json", base64: btoa(unescape(encodeURIComponent(JSON.stringify(crash)))) } } : {}),
+  }, 60_000).catch(() => undefined);
 
 /** The last run's crash (`app.crashed`), until it is sent or dismissed (or sent right away when that is the choice). */
 export function useCrashNotice(host: Host) {
@@ -113,7 +119,7 @@ export function useCrashNotice(host: Host) {
         return;
       }
       if (e.type !== "app.crashed") return;
-      const crash = { id: e.id, process: e.process, message: e.message };
+      const crash = { id: e.id, process: e.process, message: e.message, stack: e.stack };
       // Settings ▸ Privacy ▸ Send crash and error reports automatically: sent without asking (Diagnostics.swift).
       void autoSendCrashes(host).then((auto) => (auto ? sendCrash(host, crash) : setCrash(crash)));
     });
@@ -685,7 +691,7 @@ export const CheckInDialog = forwardRef<HTMLDivElement, { host: Host; close(): v
                 </span>
                 <div>
                   <b>{isDefault ? "Melon is your default browser" : "Make Melon your default browser"}</b>
-                  <small>{isDefault ? "Links from Mail, Messages and other apps open in Melon." : `Links from Mail, Messages and other apps open in another browser now. ${onLinux ? "Your desktop may ask you to confirm." : "Windows asks you to confirm."}`}</small>
+                  <small>{isDefault ? "Links from other apps open in Melon." : `Links from other apps open in another browser now. ${onLinux ? "Your desktop may ask you to confirm." : "Windows asks you to confirm."}`}</small>
                 </div>
                 {!isDefault && (
                   <button

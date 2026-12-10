@@ -395,7 +395,7 @@ export type Event =
    */
   | { type: "core.status"; state: "starting" | "ready" | "restarting" | "failed"; attempt?: number; delay?: number; message?: string }
   /** Melon quit unexpectedly last time (a crash dump from the previous run), and a report can be sent. */
-  | { type: "app.crashed"; id: string; process: string; message: string }
+  | { type: "app.crashed"; id: string; process: string; message: string; stack?: string }
   /** The browser's UI thread did not answer for `seconds` (the hang watchdog); `frames` are "module+0xoffset" lines, innermost first. */
   | { type: "app.hang"; seconds: number; frames: string[] }
   /** The command line Melon started with (after the program), for the `--melon-*` launch hooks. */

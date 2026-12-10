@@ -5,6 +5,7 @@
 #include "melon/desktop_shell/platform/crash_watch.h"
 
 #include <dlfcn.h>
+#include <execinfo.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <ucontext.h>
@@ -29,6 +30,27 @@ const char* NameOf(int sig) {
     case SIGABRT: return "SIGABRT";
     default: return "signal";
   }
+}
+
+// The module holding `address` (its name's first word: the program's is Chromium's rewritten command line) and the offset
+// in it.
+const char* ModuleOf(void* address, unsigned long long* offset) {
+  Dl_info dl = {};
+  *offset = 0;
+  if (!address || !dladdr(address, &dl) || !dl.dli_fname || !dl.dli_fbase) {
+    return "unknown";
+  }
+  const char* slash = strrchr(dl.dli_fname, '/');
+  const char* name = slash ? slash + 1 : dl.dli_fname;
+  static char word[128];
+  size_t n = 0;
+  while (name[n] && name[n] != ' ' && n + 1 < sizeof(word)) {
+    word[n] = name[n];
+    ++n;
+  }
+  word[n] = 0;
+  *offset = reinterpret_cast<unsigned long long>(address) - reinterpret_cast<unsigned long long>(dl.dli_fbase);
+  return word;
 }
 
 // Appends `text` (and a number in hex) without allocating.
@@ -66,24 +88,9 @@ void NoteCrash(int sig, siginfo_t* info, void* context) {
       where = reinterpret_cast<void*>(uc->uc_mcontext.gregs[REG_RIP]);
 #endif
     }
-    Dl_info dl = {};
-    const char* module = "unknown";
     unsigned long long offset = 0;
-    if (where && dladdr(where, &dl) && dl.dli_fname && dl.dli_fbase) {
-      const char* slash = strrchr(dl.dli_fname, '/');
-      module = slash ? slash + 1 : dl.dli_fname;
-      // The program's own name is Chromium's rewritten command line ("chrome --user-data-dir=..."): its first word only.
-      static char word[128];
-      size_t n = 0;
-      while (module[n] && module[n] != ' ' && n + 1 < sizeof(word)) {
-        word[n] = module[n];
-        ++n;
-      }
-      word[n] = 0;
-      module = word;
-      offset = reinterpret_cast<unsigned long long>(where) - reinterpret_cast<unsigned long long>(dl.dli_fbase);
-    }
-    char line[400];
+    const char* module = ModuleOf(where, &offset);
+    char line[4096];
     size_t at = 0;
     at = Put(line, at, sizeof(line), "Signal ");
     at = Put(line, at, sizeof(line), NameOf(sig));
@@ -93,6 +100,17 @@ void NoteCrash(int sig, siginfo_t* info, void* context) {
     at = PutHex(line, at, sizeof(line), offset);
     if (info && sig == SIGSEGV && (reinterpret_cast<unsigned long long>(info->si_addr) < 0x10000)) {
       at = Put(line, at, sizeof(line), " (null pointer)");
+    }
+    // The faulting thread's stack, one frame a line, for symbolication against the build's symbols.
+    void* frames[40];
+    const int count = backtrace(frames, 40);
+    for (int i = 0; i < count; ++i) {
+      unsigned long long in = 0;
+      const char* of = ModuleOf(frames[i], &in);
+      at = Put(line, at, sizeof(line), "\n  at ");
+      at = Put(line, at, sizeof(line), of);
+      at = Put(line, at, sizeof(line), "+0x");
+      at = PutHex(line, at, sizeof(line), in);
     }
     const int fd = open(g_file, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd >= 0) {
@@ -111,6 +129,9 @@ void NoteCrash(int sig, siginfo_t* info, void* context) {
 
 void WatchForCrashes(const base::FilePath& file) {
   strncpy(g_file, file.value().c_str(), sizeof(g_file) - 1);
+  // Loads the unwinder now: its first use allocates, which a crash handler must not.
+  void* warm[1];
+  backtrace(warm, 1);
   for (int sig : kSignals) {
     struct sigaction action = {};
     action.sa_sigaction = &NoteCrash;

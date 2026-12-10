@@ -4203,11 +4203,13 @@ void ShowShellWindow(Profile* profile,
   std::string note;
   if (base::GetFileInfo(crash_file, &info) && base::ReadFileToString(crash_file, &note)) {
     base::DeleteFile(crash_file);
+    // The first line says what crashed (the notice, the report's title); the stack under it goes with a report.
     PreviousCrash() = base::DictValue()
                           .Set("id", base::StrCat({BUILDFLAG(IS_WIN) ? "win-" : "linux-", base::NumberToString(
                                                               info.last_modified.InMillisecondsSinceUnixEpoch())}))
                           .Set("process", "Melon")
-                          .Set("message", note);
+                          .Set("message", note.substr(0, note.find('\n')))
+                          .Set("stack", note);
   }
   WatchForCrashes(crash_file);
   if (base::CommandLine::ForCurrentProcess()->HasSwitch("melon-test-crash")) {
