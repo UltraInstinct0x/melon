@@ -2,7 +2,7 @@
 # Builds melon_<version>_<arch>.deb and a .tar.gz from the staged program (dev.sh / stage.sh first).
 #   tooling/linux/package.sh [stage dir]      -> engine/build/out/linux-package/
 # The program goes to /opt/melon, with the desktop entry, icons and the AppArmor profile that lets its sandbox run on
-# Ubuntu 23.10+; the postinst loads the profile. x64: MELON_LINUX_ARCH=x64 with a matching build.
+# Ubuntu 23.10+; the postinst loads the profile. The tarball's install.sh does the same for one user. x64: MELON_LINUX_ARCH=x64 with a matching build.
 source "$(dirname "$0")/common.sh"
 STAGE="${1:-$OUT/stage/melon}/out/linux"
 [ -x "$STAGE/chrome" ] || die "no staged program at $STAGE (run dev.sh first)"
@@ -68,6 +68,8 @@ with tarfile.open(os.path.join(dest, f"melon-{version}-linux-{arch}.tar.gz"), "w
         for f in sorted(fs + [d for d in ds if os.path.islink(os.path.join(root, d))]):
             p = os.path.join(root, f)
             t.add(p, arcname="melon/" + os.path.relpath(p, stage), recursive=False, filter=lambda i: (setattr(i, "uid", 0), setattr(i, "gid", 0), i)[2])
+    # ./install.sh puts this folder in the user's menu (and uninstalls it).
+    t.add(os.path.join(pkg, "install.sh"), arcname="melon/install.sh", filter=lambda i: (setattr(i, "uid", 0), setattr(i, "gid", 0), setattr(i, "mode", 0o755), i)[3])
 
 # deb
 def targz(fill):
