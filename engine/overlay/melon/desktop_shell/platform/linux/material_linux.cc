@@ -1,7 +1,5 @@
-// Glass on Linux. The window is translucent (an ARGB surface), so the desktop and the windows behind show through the shell
-// UI's see-through areas, as on macOS and Windows. No portable blur-behind exists: KDE's KWin blurs when a window property asks
-// (X11), GNOME and the rest offer nothing, so there Glass is plain transparency with a stronger tint to stay readable. Blurring
-// the wallpaper in the UI is opt-in (MELON_BACKDROP=wallpaper) or the fallback of a desktop with no compositor (docs/PORTING.md).
+// Glass on Linux. The window is translucent (an ARGB surface). No portable blur-behind exists: KDE's KWin blurs when a window
+// property asks (X11), GNOME and the rest offer nothing, so there the UI blurs a copy of the wallpaper (docs/PORTING.md).
 #include <algorithm>
 #include <memory>
 #include <optional>
@@ -259,10 +257,15 @@ std::string WallpaperIdentity() {
   return file.value() + "@" + std::to_string(info.last_modified.InMillisecondsSinceUnixEpoch());
 }
 
-// Only asked for (MELON_BACKDROP=wallpaper), or when the window cannot be see-through at all: a translucent window shows the
-// real desktop, which beats a picture of the wallpaper.
+// Wherever nothing blurs behind the window (GNOME and every desktop but Plasma on X11), Glass is the blurred wallpaper: the
+// bare desktop showing through a translucent window leaves text unreadable. MELON_BACKDROP=system asks for that anyway,
+// =wallpaper for the wallpaper whatever the compositor does.
 bool WallpaperBackdropRequested() {
-  return Env("MELON_BACKDROP") == "wallpaper" || (Env("MELON_BACKDROP") != "system" && !views::Widget::IsWindowCompositingSupported());
+  const std::string backdrop = Env("MELON_BACKDROP");
+  if (backdrop == "wallpaper") {
+    return true;
+  }
+  return backdrop != "system" && backdrop != "none" && (!views::Widget::IsWindowCompositingSupported() || !CompositorBlurs());
 }
 
 bool SystemBlurAvailable() {

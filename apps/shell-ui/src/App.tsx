@@ -266,13 +266,15 @@ export function App({ host }: { host: Host }) {
     parseBackground(preview ? preview.background : space?.background) ?? parseBackground(settings.look) ?? DEFAULT_BACKGROUND,
     reducedTransparency,
   );
-  const desktopBlurred = (windowState?.blur !== false && settings.material !== "none") || windowState?.backdrop === "wallpaper";
+  // The blurred wallpaper counts once there is one to show (none: a plain colour background, a desktop not known).
+  const onWallpaper = windowState?.backdrop === "wallpaper" && !!wallpaper && settings.material !== "none";
+  const desktopBlurred = (windowState?.blur !== false && settings.material !== "none") || onWallpaper;
   setDesktopBlurred(desktopBlurred);
   // The glass tint is calibrated to the Mac's for the backdrops measured (glassMaterial.ts); Mica and Clear keep the
   // plain tint.
   const backdrop = !desktopBlurred
     ? "none"
-    : windowState?.backdrop === "wallpaper"
+    : onWallpaper
       ? "wallpaper"
       : windowState?.platform === "linux"
         ? "blur"
@@ -841,7 +843,7 @@ const PAGE_RADIUS = settings.pageCorners;
         } as React.CSSProperties
       }
     >
-      {background.style === "glass" && settings.material !== "none" && windowState?.backdrop === "wallpaper" && wallpaper && windowState.monitorWidth ? (
+      {background.style === "glass" && onWallpaper && windowState.monitorWidth ? (
         // Windows can't blur the desktop on every machine (a virtual GPU): the wallpaper, blurred here, stands in for it.
         <div className="wallpaper-blur" aria-hidden>
           <div

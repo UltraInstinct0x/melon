@@ -308,7 +308,8 @@ changed wallpaper shows without a restart. Status of every Linux row: `docs/LINU
 Glass: KWin takes `_KDE_NET_WM_BLUR_BEHIND_REGION` (set on X11 under KDE). GNOME, and Wayland generally, have no
 blur-behind for clients, so `WallpaperBackdropRequested()` is true there and the UI blurs the wallpaper itself (read from
 gsettings `picture-uri[-dark]`, or Plasma's applet config; `MELON_WALLPAPER`/`MELON_BACKDROP` override). Wayland gives
-a window no position, so the wallpaper is aligned as if the window sat at the monitor origin.
+a window no position, so the wallpaper is aligned as if the window sat at the monitor origin. With no wallpaper image the
+Space's tint stays near-opaque.
 
 Not on Linux yet: screen/camera recording (Windows-only code), taskbar badge and notification-area icon, crash notice,
 x64 builds, an Import step that finishes when Firefox is a snap (it stays on "Working"), HiDPI and KDE checks (no such
