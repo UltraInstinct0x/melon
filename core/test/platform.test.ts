@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { defaultHome, defaultShell, isInside, shellName, userHome, wirePath, zipCommands, isNamedPipe, isEntry, addPathEntries } from "../src/platform.js";
+import { defaultHome, defaultShell, isInside, shellName, userHome, wirePath, zipCommands, isNamedPipe, isEntry, addPathEntries, revealCommands } from "../src/platform.js";
 
 test("platform: the data folder follows each system's convention", () => {
   assert.equal(defaultHome("darwin", {}, "/Users/a"), "/Users/a/Library/Application Support/Melon");
@@ -73,4 +73,14 @@ test("folders added to the saved PATH since launch are appended once", () => {
     addPathEntries("C:\\Windows;C:\\Tools\\", "c:\\windows\\;C:\\Tools;C:\\Program Files\\Git\\cmd;;C:\\Program Files\\Git\\cmd"),
     "C:\\Windows;C:\\Tools\\;C:\\Program Files\\Git\\cmd",
   );
+});
+
+test("Reveal selects the file in the system's file manager", () => {
+  assert.deepEqual(revealCommands("/w/a b.txt", "darwin"), [{ command: "open", args: ["-R", "/w/a b.txt"] }]);
+  assert.deepEqual(revealCommands("C:\\w\\a b,c.txt", "win32", {}), [
+    { command: "C:\\Windows\\explorer.exe", args: ['/select,"C:\\w\\a b,c.txt"'], verbatim: true },
+  ]);
+  const [show, open] = revealCommands("/w/a b,c.txt", "linux");
+  assert.ok(show!.args.includes("array:string:file:///w/a%20b%2Cc.txt"));
+  assert.deepEqual(open, { command: "xdg-open", args: ["/w"] });
 });

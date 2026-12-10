@@ -23,7 +23,7 @@ import {
   remoteStat,
 } from "./remote-fs.js";
 import { basename, dirname, join, relative } from "node:path";
-import { zipCommands } from "../platform.js";
+import { revealCommands, zipCommands } from "../platform.js";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import chokidar, { type FSWatcher } from "chokidar";
@@ -362,12 +362,18 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         );
         return { exists: true, kind: s.isDirectory() ? "dir" : "file", size: s.size, mtime: s.mtimeMs, writable };
       },
-      // Reveal a LOCAL file/folder in macOS Finder. No-op for remote SSH spaces (can't reveal a remote path
-      // in the local Finder). `open -R` via execFile (no shell → no injection).
+      // Reveal a LOCAL file/folder in the system's file manager. No-op for remote SSH spaces (a remote path can't be
+      // shown here). execFile, no shell → no injection.
       "fs.reveal": async ({ spaceId, path }) => {
         const space = await ctx.requireSpace(spaceId);
         if (space.folder?.ssh) return { ok: false, remote: true };
-        await new Promise<void>((res) => execFile("open", ["-R", ctx.resolveInSpace(space, path)], () => res()));
+        for (const c of revealCommands(ctx.resolveInSpace(space, path))) {
+          const failed = await new Promise<boolean>((res) =>
+            execFile(c.command, c.args, { windowsVerbatimArguments: c.verbatim }, (err) => res(!!err)),
+          );
+          // Explorer exits with 1 even when it opened the folder.
+          if (!failed || process.platform === "win32") break;
+        }
         return { ok: true };
       },
     },

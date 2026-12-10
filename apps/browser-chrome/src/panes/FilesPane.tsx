@@ -22,6 +22,7 @@ import {
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
 import type { FsEntry, GitFileState, GitStatus } from "@melon/types";
+import { FILE_MANAGER, REVEAL_LABEL } from "./keyHints.js";
 import { paneParams } from "./util.js";
 import { keepInUrl, openToolPage, toolURL, urlParam, type OpenModifiers } from "../toolUrl.js";
 import { nativeMenu, type MenuItem } from "../nativeMenu.js";
@@ -753,7 +754,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       { type: "separator" },
       { id: "copyPath", label: "Copy Path" },
       { id: "copyRel", label: "Copy Relative Path" },
-      ...(remote ? [] : [{ type: "separator" } as MenuItem, { id: "reveal", label: "Reveal in Finder" } as MenuItem]),
+      ...(remote ? [] : [{ type: "separator" } as MenuItem, { id: "reveal", label: REVEAL_LABEL } as MenuItem]),
     ];
     switch (await nativeMenu(items, x, y)) {
       case "open":
@@ -977,7 +978,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       { id: "rename", label: "Rename", enabled: !multi },
       { id: "duplicate", label: "Duplicate", enabled: !multi },
       { id: "move", label: multi ? `Move ${sel.size} Items…` : "Move…" },
-      ...(remote ? [] : [{ id: "reveal", label: "Reveal in Finder" } as MenuItem]),
+      ...(remote ? [] : [{ id: "reveal", label: REVEAL_LABEL } as MenuItem]),
       ...(isFile && !multi
         ? [{ id: "download", label: "Download…" } as MenuItem]
         : [
@@ -1060,7 +1061,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       { type: "separator" },
       { id: "refresh", label: "Refresh" },
       ...(repoState.root ? [{ id: "git", label: "Open in Source Control" } as MenuItem] : []),
-      ...(remote ? [] : [{ id: "reveal", label: "Reveal in Finder" } as MenuItem]),
+      ...(remote ? [] : [{ id: "reveal", label: REVEAL_LABEL } as MenuItem]),
       { id: "downloadTo", label: "Download to Folder…" },
       { id: "download", label: "Download as Archive" },
       { type: "separator" },
@@ -1105,7 +1106,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     const items: MenuItem[] = [
       { id: "copyPath", label: "Copy Path" },
       { id: "copyRel", label: "Copy Relative Path" },
-      ...(remote ? [] : [{ type: "separator" } as MenuItem, { id: "reveal", label: "Reveal in Finder" } as MenuItem]),
+      ...(remote ? [] : [{ type: "separator" } as MenuItem, { id: "reveal", label: REVEAL_LABEL } as MenuItem]),
     ];
     const picked = await nativeMenu(items, x, y);
     if (picked === "copyPath") copyPaths([absolutePath(p, rootPath)]);
@@ -1557,7 +1558,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           <button
             className="fx-act fx-act-wide"
             tabIndex={-1}
-            title={remote ? (isDir ? "Download as archive" : "Download") : "Reveal in Finder"}
+            title={remote ? (isDir ? "Download as archive" : "Download") : REVEAL_LABEL}
             {...stop}
             onClick={(ev) => {
               ev.stopPropagation();
@@ -1663,7 +1664,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         <Ico name="folder" size={22} />
       </div>
       <div className="mln-empty__title">This folder is empty</div>
-      <div className="mln-empty__hint">Create a file here, or drag files in from Finder to upload them.</div>
+      <div className="mln-empty__hint">Create a file here, or drag files in from {FILE_MANAGER} to upload them.</div>
       <button className="mln-btn" onClick={() => beginCreate("file")}>
         <Ico name="newFile" />
         New File

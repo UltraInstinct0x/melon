@@ -92,6 +92,32 @@ export function isInside(root: string, abs: string, platform: NodeJS.Platform = 
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${p.sep}`) && !p.isAbsolute(rel));
 }
 
+export interface RevealCommand {
+  command: string;
+  args: string[];
+  /** Pass the arguments to the program unquoted (Windows). */
+  verbatim?: boolean;
+}
+
+/**
+ * How to show `abs` selected in the system's file manager; the commands are tried in order until one works. Linux asks
+ * the desktop's file manager over D-Bus and, without one, opens the folder.
+ */
+export function revealCommands(abs: string, platform: NodeJS.Platform = process.platform, env: Env = process.env): RevealCommand[] {
+  if (platform === "darwin") return [{ command: "open", args: ["-R", abs] }];
+  if (platform === "win32") {
+    // Explorer reads its own command line: only the path is quoted (a Windows path can't hold a quote).
+    return [{ command: win32.join(env.SystemRoot || "C:\\Windows", "explorer.exe"), args: [`/select,"${abs}"`], verbatim: true }];
+  }
+  // dbus-send splits a string array on commas.
+  const url = pathToFileURL(abs).href.replace(/,/g, "%2C");
+  const show = ["--session", "--print-reply", "--dest=org.freedesktop.FileManager1", "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems"];
+  return [
+    { command: "dbus-send", args: [...show, `array:string:${url}`, "string:"] },
+    { command: "xdg-open", args: [posix.dirname(abs)] },
+  ];
+}
+
 export interface ZipCommand {
   command: string;
   args: string[];
