@@ -1713,7 +1713,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       this.ctx.runtime.agentSubs.unsubscribe(params.subscriberId, runKey(params)!);
       if (this.ctx.runtime.agentSubs.wanted(runKey(params)!)) return { handled: true, result: undefined };
     }
-    const client = await this.link(envId).ready(25_000);
+    let client = await this.link(envId).ready(25_000);
     const args = { ...params };
     if (space) args.spaceId = await this.ensureRemoteSpace(envId, space, client);
     // A terminal the server knows by another id now (revived after a server restart).
@@ -1729,6 +1729,13 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         args.spaceId = await this.ensureRemoteSpace(envId, sp2, client);
         result = await client.call(method, args, { deadlineMs: deadlineFor(method) });
       } else throw e;
+    }
+    // A better route took over while the call ran: the old session is closing, so a terminal it opened or attached is
+    // followed on the new one (what it printed meanwhile comes with its scrollback).
+    if (/^pty\.(create|attach)$/.test(method) && result?.id && client.retired) {
+      client = await this.link(envId).ready(10_000);
+      const now = await client.call<{ scrollback: string }>("pty.attach", { id: result.id, cols: params?.cols, rows: params?.rows }, { deadlineMs: 15_000 });
+      result = method === "pty.attach" ? now : { ...result, warmOutput: now.scrollback };
     }
     // Terminals: the views keep one id per terminal even when the server's id for it changes (a revived shell).
     if (method === "pty.create" && result?.id)

@@ -42,6 +42,8 @@ export interface ClientEvents {
   /** A terminal's output was skipped (flow control): re-attach it to get its scrollback. */
   streamGap: [streamId: string];
   close: [reason: string];
+  /** A better route's session replaced this one (see `retire`). */
+  retired: [];
   gap: [];
   /** Waiting for an authorized device to approve this one (first pairing). */
   pending: [info: { requestId: string; fingerprint: string; expiresAt: number }];
@@ -132,6 +134,7 @@ export class EnvironmentClient extends EventEmitter<ClientEvents> {
   private pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer?: NodeJS.Timeout }>();
   private forwards = new Map<number, { onData: (b: Buffer) => void; onClose: () => void; onOpen?: () => void }>();
   closed = false;
+  retired = false;
   private welcomed: ((err?: Error) => void) | null = null;
   server!: ServerHello;
   /** The server's row id for this device (from `welcome`). */
@@ -368,5 +371,25 @@ export class EnvironmentClient extends EventEmitter<ClientEvents> {
 
   close(): void {
     this.closeWith("client closed");
+  }
+
+  /**
+   * Another session replaced this one (a better route answered): it takes no more events or terminal output, and closes
+   * once the calls it carries are answered, so switching routes never fails a request in flight.
+   */
+  retire(onClosed: () => void, graceMs = 30_000): void {
+    this.retired = true;
+    for (const ev of ["event", "stream", "streamGap"] as const) this.removeAllListeners(ev);
+    this.emit("retired");
+    const end = Date.now() + graceMs;
+    const check = (): void => {
+      if (!this.closed && this.pending.size && Date.now() < end) {
+        setTimeout(check, 100).unref?.();
+        return;
+      }
+      this.close();
+      onClosed();
+    };
+    check();
   }
 }

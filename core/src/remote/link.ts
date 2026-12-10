@@ -513,14 +513,14 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     let cur = client;
     let why = "";
     for (;;) {
-      await new Promise<void>((resolve) =>
-        cur.closed
-          ? resolve()
-          : cur.once("close", (reason?: unknown) => {
-              why = typeof reason === "string" ? reason : "";
-              resolve();
-            }),
-      );
+      await new Promise<void>((resolve) => {
+        if (cur.closed || cur.retired) return resolve();
+        cur.once("retired", () => resolve());
+        cur.once("close", (reason?: unknown) => {
+          why = typeof reason === "string" ? reason : "";
+          resolve();
+        });
+      });
       const next = this.client;
       if (next && next !== cur && !next.closed) {
         cur = next;
@@ -887,8 +887,10 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
           this.client = next;
           this.active = r;
           this.log("info", dropped ? `left the disabled ${cur.kind} route for ${r.kind}` : `returned to preferred route ${r.kind}`);
-          live.close();
-          if (cur.kind === "ssh") this.closeSshForward();
+          // Calls still in flight finish on the old session (and its SSH forward) before it closes.
+          live.retire(() => {
+            if (cur.kind === "ssh" && this.active?.kind !== "ssh") this.closeSshForward();
+          });
           this.emit("state", this.state);
           return true;
         } catch {
