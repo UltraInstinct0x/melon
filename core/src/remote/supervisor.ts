@@ -36,6 +36,7 @@ import type { DeviceAuthority } from "./authority.js";
 import { loadOrCreateDevice, type DeviceIdentity } from "./device.js";
 import { DEFAULT_TIMINGS, EnvironmentLink, type EnvRecord, type LinkContext, type LinkTimings } from "./link.js";
 import { NetworkWatcher, classifyUrl, defaultPriority } from "./routes.js";
+import { deviceWords } from "../cloud/vault.js";
 import { displayFingerprint, serverIdOf } from "../secure/session.js";
 import { localService } from "./service.js";
 import { sshBin, type SshOptions } from "./ssh.js";
@@ -1959,7 +1960,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
         }
       },
       "remote.updateAddress": ({ environmentId, link }) => this.updateAddress(environmentId, link),
-      "remote.deviceIdentity": () => ({ clientId: this.device.id, publicKey: this.device.publicKey, encPublicKey: this.device.encPublicKey, name: this.device.name, ...(this.device.regenerated ? { regenerated: this.device.regenerated } : {}) }),
+      "remote.deviceIdentity": () => ({ clientId: this.device.id, publicKey: this.device.publicKey, words: deviceWords(this.device.publicKey), encPublicKey: this.device.encPublicKey, name: this.device.name, ...(this.device.regenerated ? { regenerated: this.device.regenerated } : {}) }),
       "remote.acceptIdentity": ({ environmentId, edPub }: { environmentId: string; edPub: string }) => this.acceptIdentity(environmentId, edPub),
       "remote.forwardPort": ({ spaceId, remotePort, localPort }) => this.forwardPort(spaceId, remotePort, localPort),
       "remote.accountDeviceRemoved": ({ edPub }) => this.accountDeviceRemoved(edPub),

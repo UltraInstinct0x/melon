@@ -1471,7 +1471,15 @@ const PAGE_RADIUS = settings.pageCorners;
         </>
       ) : (
         asks.any &&
-        !save && !ask && !bar && !panel && !finding && !showSettings && !feedback && !checkIn && !welcome && !picker && !switcher && <ApprovalStack ref={card} host={host} asks={asks} />
+        !save && !ask && !bar && !panel && !finding && !showSettings && !feedback && !checkIn && !welcome && !picker && !switcher && <ApprovalStack
+          ref={card}
+          host={host}
+          asks={asks}
+          useRecoveryKey={() => {
+            setSettingsPane("account");
+            setShowSettings(true);
+          }}
+        />
       )}
       {save && !ask && !bar && !panel && !finding && !showSettings && (
         // PasswordSaveBanner: a glass card over the top right of the page.

@@ -237,6 +237,7 @@ function useConnections(host: Host) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [waiting, setWaiting] = useState<string | null>(null);
+  const [myWords, setMyWords] = useState<string>();
   const [busy, setBusy] = useState<Set<string>>(new Set());
 
   const quiet = useCallback(
@@ -304,6 +305,7 @@ function useConnections(host: Host) {
     notice,
     setNotice,
     waiting,
+    myWords,
     busy,
     run,
     async addSsh(h: string, install: boolean) {
@@ -319,6 +321,7 @@ function useConnections(host: Host) {
         /* not a URL: the Core says why */
       }
       setWaiting(server);
+      setMyWords((await quiet<{ words?: string }>("remote.deviceIdentity"))?.words);
       const env = await run<Environment>("pair", "remote.pair", { url }, 11 * 60_000);
       setWaiting(null);
       if (env) setNotice(`Paired with ${env.name}.`);
@@ -462,6 +465,11 @@ export function ConnectionsWindow({ host, close, openSpace }: { host: Host; clos
               <div>
                 <b>Waiting for approval on {m.waiting}…</b>
                 <small>Approve this computer on a device that already uses that server. It can take up to 10 minutes.</small>
+                {m.myWords && (
+                  <small>
+                    The approving device should show <b className="cw-words cw-select">{m.myWords}</b>
+                  </small>
+                )}
               </div>
             </div>
           )}
@@ -1292,11 +1300,12 @@ function Sheet({ children, width = 460, close }: { children: ReactNode; width?: 
 function UpdateAddressSheet({ env, m, close }: { env: Environment; m: Model; close(): void }) {
   const [link, setLink] = useState("");
   const id = env.environmentId;
-  const ok = /^(melon:\/\/pair|wss?:\/\/)/.test(link.trim());
+  const ok = /^(melon:\/\/pair|wss?:\/\/|https:\/\/|\{)/.test(link.trim());
   const save = async () => {
     if (!ok) return;
-    await m.run(`addr:${id}`, "remote.updateAddress", { environmentId: id, link: link.trim() }, 60_000);
-    close();
+    // A refused address stays on screen with the reason (macOS UpdateAddressSheet).
+    const done = await m.run(`addr:${id}`, "remote.updateAddress", { environmentId: id, link: link.trim() }, 60_000);
+    if (done !== undefined) close();
   };
   return (
     <Sheet close={close}>
@@ -1306,6 +1315,7 @@ function UpdateAddressSheet({ env, m, close }: { env: Environment; m: Model; clo
         different server is refused.
       </small>
       <TextField value={link} set={setLink} placeholder="melon://pair?… or wss://….trycloudflare.com" mono autoFocus submit={() => void save()} />
+      {m.error && <small style={{ color: RED }}>{m.error}</small>}
       <div className="cw-hrow end">
         <Btn onClick={close}>Cancel</Btn>
         <Btn kind="default" disabled={!ok || m.busy.has(`addr:${id}`)} onClick={() => void save()}>

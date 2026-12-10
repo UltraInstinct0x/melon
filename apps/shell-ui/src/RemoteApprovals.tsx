@@ -15,6 +15,7 @@
 import type { Host } from "@melon/bridge";
 import { forwardRef, useEffect, useRef, useState, type ReactNode } from "react";
 import { callCore } from "./core.js";
+import { onLinux } from "./os.js";
 import { displayHost } from "./RemoteHostSetup.js";
 import { Line, type LineName } from "./settingsKit.js";
 import "./remote-approvals.css";
@@ -40,8 +41,11 @@ interface VaultRequest {
   name: string;
   platform?: string;
   words?: string | string[];
+  requestedAt?: number;
   expiresAt?: number;
 }
+/** A device asking again is a new request: closing one card doesn't silence the next (CloudVault `requestKey`). */
+const vaultKey = (r: VaultRequest) => `${r.deviceId}@${Math.floor((r.requestedAt ?? 0) / 1000)}`;
 interface McpPairing {
   pairingId: string;
   label: string;
@@ -105,6 +109,9 @@ export interface RemoteAsks {
   pairings: PairingRequest[];
   mcp: McpPairing[];
   vault: VaultRequest[];
+  /** This computer waits to be let into the account's encrypted sync: the words the approving device should show. */
+  waiting?: string;
+  closeWaiting(): void;
   /** Something to show. */
   any: boolean;
   answerPassword(id: string, password: string | null): void;
@@ -120,6 +127,9 @@ export function useRemoteAsks(host: Host): RemoteAsks {
   const [mcp, setMcp] = useState<McpPairing[]>([]);
   const [vault, setVault] = useState<VaultRequest[]>([]);
   const [deferred, setDeferred] = useState<Set<string>>(new Set());
+  const [waiting, setWaiting] = useState<string>();
+  // Shown once for each time this computer starts waiting (CloudVault `showWaiting`).
+  const waitingClosed = useRef(false);
   const [, setTick] = useState(0);
 
   useEffect(() => {
@@ -163,8 +173,14 @@ export function useRemoteAsks(host: Host): RemoteAsks {
     });
     // A device waiting to join the account's encrypted sync is found in the Core's cloud status (no event carries it).
     const vaultLoad = () =>
-      void callCore<{ vault?: { requests?: VaultRequest[] } | null }>(host, "cloud.status" as never, {}, 6000).then(
-        (st) => alive && setVault(st?.vault?.requests ?? []),
+      void callCore<{ vault?: { requests?: VaultRequest[]; phase?: string; myWords?: string | null } | null }>(host, "cloud.status" as never, {}, 6000).then(
+        (st) => {
+          if (!alive) return;
+          setVault(st?.vault?.requests ?? []);
+          const words = st?.vault?.phase === "waiting" ? (st.vault.myWords ?? undefined) : undefined;
+          if (!words) waitingClosed.current = false;
+          setWaiting(waitingClosed.current ? undefined : words);
+        },
         () => undefined,
       );
     vaultLoad();
@@ -186,10 +202,10 @@ export function useRemoteAsks(host: Host): RemoteAsks {
   const now = Date.now();
   const shownPairings = pairings.filter((r) => r.expiresAt - now > 1000 && !deferred.has(r.requestId));
   const shownMcp = mcp.filter((r) => r.expiresAt - now > 1000 && !deferred.has(r.pairingId));
-  const shownVault = vault.filter((r) => (!r.expiresAt || r.expiresAt - now > 1000) && !deferred.has(r.deviceId));
+  const shownVault = vault.filter((r) => (!r.expiresAt || r.expiresAt - now > 1000) && !deferred.has(vaultKey(r)));
   const password = passwords[0];
-  const any = !!password || shownPairings.length > 0 || shownMcp.length > 0 || shownVault.length > 0;
-  const key = `${password?.requestId}|${shownPairings.map((r) => r.requestId).join()}|${shownMcp.map((r) => r.pairingId).join()}|${shownVault.map((r) => r.deviceId).join()}`;
+  const any = !!password || shownPairings.length > 0 || shownMcp.length > 0 || shownVault.length > 0 || !!waiting;
+  const key = `${password?.requestId}|${shownPairings.map((r) => r.requestId).join()}|${shownMcp.map((r) => r.pairingId).join()}|${shownVault.map(vaultKey).join()}|${waiting ?? ""}`;
   const shown = useRef(key);
   useEffect(() => {
     if (shown.current === key) return;
@@ -207,6 +223,11 @@ export function useRemoteAsks(host: Host): RemoteAsks {
       void callCore(host, "ssh.answerPassword" as never, { requestId: id, password: pw }, 10_000).catch(() => {});
     },
     later: (id) => setDeferred((d) => new Set(d).add(id)),
+    waiting,
+    closeWaiting: () => {
+      waitingClosed.current = true;
+      setWaiting(undefined);
+    },
     done: (id) => {
       setPairings((l) => l.filter((x) => x.requestId !== id));
       setMcp((l) => l.filter((x) => x.pairingId !== id));
@@ -278,7 +299,7 @@ export const SshPasswordDialog = forwardRef<HTMLDivElement, { host: Host; reques
 );
 
 /** The stacked cards (ApprovalPanels: 380 wide, 12 from the corner, 10 apart). */
-export const ApprovalStack = forwardRef<HTMLDivElement, { host: Host; asks: RemoteAsks }>(function ApprovalStack({ host, asks }, ref) {
+export const ApprovalStack = forwardRef<HTMLDivElement, { host: Host; asks: RemoteAsks; useRecoveryKey(): void }>(function ApprovalStack({ host, asks, useRecoveryKey }, ref) {
   const call = (method: string, params: object) => callCore(host, method as never, params, 30_000);
   return (
     <div ref={ref} className="approval-stack">
@@ -297,6 +318,16 @@ export const ApprovalStack = forwardRef<HTMLDivElement, { host: Host; asks: Remo
           close={() => asks.later(r.requestId)}
         />
       ))}
+      {asks.waiting && (
+        <WaitingCard
+          words={asks.waiting}
+          recover={() => {
+            asks.closeWaiting();
+            useRecoveryKey();
+          }}
+          close={asks.closeWaiting}
+        />
+      )}
       {asks.vault.map((r) => (
         <VaultCard
           key={r.deviceId}
@@ -309,7 +340,7 @@ export const ApprovalStack = forwardRef<HTMLDivElement, { host: Host; asks: Remo
             await call("cloud.vault.decline", { deviceId: r.deviceId });
             asks.done(r.deviceId);
           }}
-          close={() => asks.later(r.deviceId)}
+          close={() => asks.later(vaultKey(r))}
         />
       ))}
       {asks.mcp.map((r) => (
@@ -429,6 +460,38 @@ function PairingCard({ request: r, approve, decline, close }: { request: Pairing
         {r.spaces && r.spaces.length > 0 && <small className="ac-note">{r.spaces.length === 1 ? "Limited to 1 Space." : `Limited to ${r.spaces.length} Spaces.`}</small>}
       </div>
     </ApprovalCard>
+  );
+}
+
+/** This computer waiting to be approved (macOS VaultViews.swift `VaultWaitingCard`). */
+function WaitingCard({ words, recover, close }: { words: string; recover(): void; close(): void }) {
+  return (
+    <div className="approval-card" role="dialog" aria-label="Approve this computer on another device" tabIndex={-1} onKeyDown={(e) => e.key === "Escape" && close()}>
+      <div className="ac-head">
+        <span className="ac-icon">
+          <Line name="lock.shield" size={15} />
+        </span>
+        <span className="ac-titles">
+          <strong>Approve this {onLinux ? "computer" : "PC"} on another device</strong>
+          <small>Your sync is end-to-end encrypted. Open Melon on a device signed in to your account and approve this {onLinux ? "computer" : "PC"}.</small>
+        </span>
+      </div>
+      <div className="ac-body">
+        <div className="ac-words">
+          <b>{words}</b>
+          <small>The other device shows these words. Approve only if they match.</small>
+        </div>
+      </div>
+      <div className="ac-buttons">
+        <button type="button" className="ac-button" onClick={recover}>
+          Use Recovery Key…
+        </button>
+        <span className="ac-grow" />
+        <button type="button" className="ac-button" onClick={close}>
+          Later
+        </button>
+      </div>
+    </div>
   );
 }
 

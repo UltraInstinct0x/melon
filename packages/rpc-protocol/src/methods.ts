@@ -574,7 +574,7 @@ export interface RpcMethods {
   /** Vault (SYNC-E2E §3a): open a new device's name/platform sealed to this device in its key request. Local shell only. */
   "vault.openJoinProfile": { params: { sealed: string; accountId: string; from: string; to: string }; result: { profile: { name: string; platform: string } | null } };
   /** This installation's device identity (public parts): what the shell registers with Melon Cloud. */
-  "remote.deviceIdentity": { params: Record<string, never>; result: { clientId: string; publicKey: string; encPublicKey: string; name: string; regenerated?: { previousPublicKey: string; at: number } } };
+  "remote.deviceIdentity": { params: Record<string, never>; result: { clientId: string; publicKey: string; /** The three words a device approving this one shows. */ words: string; encPublicKey: string; name: string; regenerated?: { previousPublicKey: string; at: number } } };
   /** A device was removed from the account (vault rotation): revoke its key on every server this device can manage,
    *  queued for servers that can't be reached now. Local shell only. */
   "remote.accountDeviceRemoved": { params: { edPub: string }; result: { revoked: string[]; pending: string[] } };
