@@ -48,6 +48,12 @@
 #include "base/win/scoped_handle.h"
 #include "base/win/win_util.h"
 #endif
+#if BUILDFLAG(IS_POSIX)
+#include <fcntl.h>
+#include <unistd.h>
+#include "base/files/scoped_file.h"
+#include "base/posix/eintr_wrapper.h"
+#endif
 
 namespace melon {
 namespace {
@@ -239,6 +245,12 @@ base::Process Launch(const std::string& pipe) {
   options.start_hidden = true;
   options.job_handle = ChildrenJob();
 #else
+  // Its output goes to the same log file as on Windows (without it the log in a report was empty).
+  base::ScopedFD out(HANDLE_EINTR(open(log.value().c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600)));
+  if (out.is_valid()) {
+    options.fds_to_remap.emplace_back(out.get(), STDOUT_FILENO);
+    options.fds_to_remap.emplace_back(out.get(), STDERR_FILENO);
+  }
   set("MELON_EXIT_WITH_PARENT", text("1"));
   // How Melon was started (its profile and Core folders): the self-updater reopens it the same way. /proc/<pid>/cmdline cannot
   // say, Chromium rewrites its own with spaces.
