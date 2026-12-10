@@ -1879,7 +1879,7 @@ main:has(.start) {
   opacity: var(--grain, 0);
   mix-blend-mode: overlay;
   background-image: var(--grain-image, none);
-  background-size: var(--grain-size, 128px);
+  background-size: var(--grain-size, 384px);
   image-rendering: pixelated;
 }
 /* The address and buttons in the sidebar instead of over the page. */

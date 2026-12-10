@@ -80,27 +80,102 @@ export function useReducedTransparency(): boolean {
 /** The grain layer's opacity (overlay blend); Glass is the desktop itself, so it has none. */
 export const grainOpacity = (bg: SpaceBackground) => (bg.style === "flat" ? bg.noise * 0.5 * (bg.tone === "light" ? 1 : 0.75) : 0);
 
-let grainTile: string | undefined;
-/** Flat's film grain as macOS makes it (Theme.makeGrain): opaque Gaussian grey around mid-grey (sd 38), one speck per
- *  device pixel, so in overlay it adds texture and leaves the mean tone alone. Made once. */
+/** The side of macOS's grain tile, in its pixels and on screen: 768 specks over 384 points (Theme.makeGrain). */
+const GRAIN_PIXELS = 768;
+const GRAIN_POINTS = GRAIN_PIXELS / 2;
+
+/** Theme.makeGrain's tile, speck for speck: opaque Gaussian grey around mid-grey (sd 38) from its seeded SplitMix64, so
+ *  in overlay it adds texture and leaves the mean tone alone. */
+function macGrain(): Uint8Array {
+  // The 64-bit state and mixes as 16-bit limbs in locals, least significant first (BigInt or arrays stall the first frame).
+  let s0 = 0x7c15, s1 = 0x7f4a, s2 = 0x79b9, s3 = 0x9e37;
+  const next = () => {
+    let t = s0 + 0x7c15;
+    s0 = t & 0xffff;
+    t = (t >>> 16) + s1 + 0x7f4a;
+    s1 = t & 0xffff;
+    t = (t >>> 16) + s2 + 0x79b9;
+    s2 = t & 0xffff;
+    s3 = ((t >>> 16) + s3 + 0x9e37) & 0xffff;
+    // z = (state ^ state >> 30) × 0xBF58476D1CE4E5B9
+    let a = s0 ^ (((s1 >>> 14) | (s2 << 2)) & 0xffff), b = s1 ^ (((s2 >>> 14) | (s3 << 2)) & 0xffff), c = s2 ^ (s3 >>> 14), d = s3;
+    t = a * 0xe5b9;
+    let z0 = t & 0xffff;
+    t = ((t / 0x10000) | 0) + a * 0x1ce4 + b * 0xe5b9;
+    let z1 = t & 0xffff;
+    t = ((t / 0x10000) | 0) + a * 0x476d + b * 0x1ce4 + c * 0xe5b9;
+    let z2 = t & 0xffff;
+    let z3 = (((t / 0x10000) | 0) + a * 0xbf58 + b * 0x476d + c * 0x1ce4 + d * 0xe5b9) & 0xffff;
+    // z = (z ^ z >> 27) × 0x94D049BB133111EB
+    a = z0 ^ (((z1 >>> 11) | (z2 << 5)) & 0xffff);
+    b = z1 ^ (((z2 >>> 11) | (z3 << 5)) & 0xffff);
+    c = z2 ^ (z3 >>> 11);
+    d = z3;
+    t = a * 0x11eb;
+    z0 = t & 0xffff;
+    t = ((t / 0x10000) | 0) + a * 0x1331 + b * 0x11eb;
+    z1 = t & 0xffff;
+    t = ((t / 0x10000) | 0) + a * 0x49bb + b * 0x1331 + c * 0x11eb;
+    z2 = t & 0xffff;
+    z3 = (((t / 0x10000) | 0) + a * 0x94d0 + b * 0x49bb + c * 0x1331 + d * 0x11eb) & 0xffff;
+    // z ^ z >> 31; its top 53 bits as [0, 1).
+    const r0 = z0 ^ (((z1 >>> 15) | (z2 << 1)) & 0xffff), r1 = z1 ^ (((z2 >>> 15) | (z3 << 1)) & 0xffff), r2 = z2 ^ (z3 >>> 15);
+    return (z3 * 2 ** 37 + r2 * 2 ** 21 + r1 * 2 ** 5 + (r0 >>> 11)) / 2 ** 53;
+  };
+  const out = new Uint8Array(GRAIN_PIXELS * GRAIN_PIXELS);
+  for (let i = 0; i < out.length; i++) {
+    // Irwin–Hall (four uniforms) is close to Gaussian: soft film grain rather than harsh salt-and-pepper.
+    const g = (next() + next() + next() + next() - 2) / 0.577;
+    out[i] = Math.max(0, Math.min(255, Math.trunc(128 + g * 38)));
+  }
+  return out;
+}
+
+/** The tile area-averaged to `side` pixels: what a display coarser than the Mac's shows of it (at 1× each pixel is the
+ *  mean of four specks, so the grain keeps its size in points and looks as fine as on the Mac). */
+function resample(tile: Uint8Array, side: number): Uint8Array {
+  const scale = GRAIN_PIXELS / side;
+  const pass = (src: ArrayLike<number>, width: number, height: number) => {
+    const dst = new Float32Array(side * height);
+    for (let x = 0; x < side; x++) {
+      const from = x * scale, to = from + scale;
+      for (let i = Math.floor(from); i < Math.ceil(to); i++) {
+        const weight = (Math.min(to, i + 1) - Math.max(from, i)) / scale;
+        for (let y = 0; y < height; y++) dst[y * side + x] = dst[y * side + x]! + src[y * width + i]! * weight;
+      }
+    }
+    // Transposed, so the second pass runs the other way and turns it back.
+    const turned = new Float32Array(height * side);
+    for (let y = 0; y < height; y++) for (let x = 0; x < side; x++) turned[x * height + y] = dst[y * side + x]!;
+    return turned;
+  };
+  const out = pass(pass(tile, GRAIN_PIXELS, GRAIN_PIXELS), GRAIN_PIXELS, side);
+  return Uint8Array.from(out, (v) => Math.round(v));
+}
+
+let grain: Uint8Array | undefined;
+const grainTiles = new Map<number, string>();
+/** Flat's film grain as macOS makes it, one tile pixel per device pixel at this display's scale. */
 export function grainImage(): { url: string; size: string } {
-  const px = 256;
-  const size = `${px / (globalThis.devicePixelRatio || 1)}px`;
-  if (grainTile) return { url: grainTile, size };
+  const side = Math.round(GRAIN_POINTS * Math.min(4, Math.max(1, globalThis.devicePixelRatio || 1)));
+  const size = `${GRAIN_POINTS}px`;
+  let url = grainTiles.get(side);
+  if (url) return { url, size };
   const c = document.createElement("canvas");
-  c.width = c.height = px;
+  c.width = c.height = side;
   const ctx = c.getContext("2d");
   if (!ctx) return { url: "", size };
-  const img = ctx.createImageData(px, px);
-  for (let i = 0; i < img.data.length; i += 4) {
-    // Irwin–Hall (four uniforms) is close to Gaussian: soft film grain rather than harsh salt-and-pepper.
-    const g = (Math.random() + Math.random() + Math.random() + Math.random() - 2) / 0.577;
-    img.data[i] = img.data[i + 1] = img.data[i + 2] = Math.max(0, Math.min(255, 128 + g * 38));
-    img.data[i + 3] = 255;
+  grain ??= macGrain();
+  const grey = side === GRAIN_PIXELS ? grain : resample(grain, side);
+  const img = ctx.createImageData(side, side);
+  for (let i = 0; i < grey.length; i++) {
+    img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = grey[i]!;
+    img.data[i * 4 + 3] = 255;
   }
   ctx.putImageData(img, 0, 0);
-  grainTile = c.toDataURL();
-  return { url: grainTile, size };
+  url = c.toDataURL();
+  grainTiles.set(side, url);
+  return { url, size };
 }
 
 let desktopBlurred = true;
@@ -127,15 +202,15 @@ export function accentRGB(hex: string | null | undefined): RGB {
 }
 
 // NSColor.blended mixes in Generic RGB (gamma 1.8, its own primaries), not sRGB: a plain sRGB mix comes out
-// 3–5 levels darker than the Mac's frame. Linear sRGB → linear Generic RGB, measured from NSColorSpace.genericRGB.
+// 3–5 levels darker than the Mac's frame. GI is linear Generic RGB → linear sRGB, measured from NSColorSpace.genericRGB.
 type M3 = [RGB, RGB, RGB];
-const G: M3 = [
-  [0.97485968, 0.02729376, 0],
-  [0, 1, 0],
-  [0.00149526, 0.00129642, 0.99676094],
+const GI: M3 = [
+  [1.025242, -0.026545, 0.001304],
+  [0.019401, 0.948009, 0.03259],
+  [-0.001762, -0.001434, 1.003197],
 ];
-const GI: M3 = (() => {
-  const [[a, b, c], [d, e, f], [g, h, i]] = G;
+const G: M3 = (() => {
+  const [[a, b, c], [d, e, f], [g, h, i]] = GI;
   const A = e * i - f * h, B = f * g - d * i, C = d * h - e * g, det = a * A + b * B + c * C;
   const m: M3 = [[A, c * h - b * i, b * f - c * e], [B, a * i - c * g, c * d - a * f], [C, b * g - a * h, a * e - b * d]];
   return m.map((r) => r.map((x) => x / det) as RGB) as M3;
