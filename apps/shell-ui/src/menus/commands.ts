@@ -25,6 +25,8 @@ export interface CommandContext {
   navigate(id: string, url: string): void;
   showSettings(pane?: SettingsPane): void;
   showArchive(): void;
+  /** Translate Page: translate the page in front, or show its original. */
+  translate(): void;
   /** The "Take Screenshot" or "Record Screen" chooser over the window (Capture.tsx). */
   capture(step: "shot" | "record"): void;
   toggleSidebar(): void;
@@ -92,6 +94,7 @@ export function canRun(id: string, ctx: CommandContext): boolean {
       return ctx.spaces.length > 1;
     case "readerMode":
     case "installApp":
+    case "translatePage":
       return isRealSite(tab);
     default: {
       const space = /^space(\d)$/.exec(id);
@@ -221,6 +224,10 @@ export function runCommand(id: string, ctx: CommandContext): boolean {
     case "readerMode":
       if (!isRealSite(tab)) return false;
       send("page.reader");
+      return true;
+    case "translatePage":
+      if (!isRealSite(tab)) return false;
+      ctx.translate();
       return true;
     case "installApp":
       if (!isRealSite(tab)) return false;

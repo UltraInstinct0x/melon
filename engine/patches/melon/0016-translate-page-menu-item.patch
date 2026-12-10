@@ -1,0 +1,59 @@
+diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -421,6 +421,12 @@
+ using extensions::Extension;
+ using extensions::MenuItem;
+ using extensions::MenuManager;
++
++// Melon: the Windows and Linux shell translates pages itself (translator.tsx). It sets this, and then the page menu
++// offers "Translate to <language>" as the Mac's does, whatever Chrome's own translate service can do.
++namespace melon {
++void (*g_translate_page)(content::WebContents*) = nullptr;
++}
+ 
+ namespace {
+ 
+@@ -2687,7 +2693,8 @@
+                               /*ignore_simplification=*/true);
+ 
+     // Translate to language
+-    if (CanTranslate(/*menu_logging=*/true)) {
++    if (melon::g_translate_page ? params_.page_url.SchemeIsHTTPOrHTTPS()
++                                : CanTranslate(/*menu_logging=*/true)) {
+       AppendTranslateItem();
+     }
+ 
+@@ -2773,7 +2780,11 @@
+     menu_model_.AddSeparator(ui::NORMAL_SEPARATOR);
+   }
+ 
+-  if (CanTranslate(/*menu_logging=*/true)) {
++  if (melon::g_translate_page) {
++    if (params_.page_url.SchemeIsHTTPOrHTTPS()) {
++      AppendTranslateItem();
++    }
++  } else if (CanTranslate(/*menu_logging=*/true)) {
+    if (base::CommandLine::ForCurrentProcess()->HasSwitch(translate::switches::kTranslateScriptURL))
+     AppendTranslateItem();
+   }
+@@ -3598,7 +3609,7 @@
+       return IsDevCommandEnabled(id);
+ 
+     case IDC_CONTENT_CONTEXT_TRANSLATE:
+-      return navigation_allowed && IsTranslateEnabled();
++      return melon::g_translate_page || (navigation_allowed && IsTranslateEnabled());
+ 
+     case IDC_CONTENT_CONTEXT_PARTIAL_TRANSLATE:
+       return navigation_allowed;
+@@ -5742,6 +5753,10 @@
+ }
+ 
+ void RenderViewContextMenu::ExecTranslate() {
++  if (melon::g_translate_page) {
++    melon::g_translate_page(embedder_web_contents_);
++    return;
++  }
+   ChromeTranslateClient* chrome_translate_client =
+       ChromeTranslateClient::FromWebContents(embedder_web_contents_);
+   if (!chrome_translate_client) {

@@ -103,6 +103,7 @@
 #include "melon/desktop_shell/shell/sync_data.h"
 #include "melon/desktop_shell/shell/settings_prefs.h"
 #include "melon/desktop_shell/shell/google_services.h"
+#include "melon/desktop_shell/shell/page_translate.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom.h"
 #include "melon/embedder/melon_settings_brand.h"
@@ -165,6 +166,9 @@
 #include "chrome/browser/ui/views/status_bubble_views.h"
 
 namespace melon {
+
+// Declared by patches/melon/0016 in Chrome's page context menu.
+extern void (*g_translate_page)(content::WebContents*);
 namespace {
 
 constexpr int kTitleBar = 48;
@@ -918,6 +922,20 @@ ShellView::ShellView(Profile* profile, WindowRole role, const GURL& open)
   ShellViews().insert(ShellViews().begin(), this);
   SetCrossSiteLinkHook(&ShellView::PeekCrossSiteLink);
   SetBlockedBackHook(&ShellView::BackFromBlocked);
+  g_translate_page = &ShellView::TranslateFromMenu;
+}
+
+// The page menu's "Translate to <language>" (patches/melon/0016): the shell translates the page in front, which the
+// right click has just made this one.
+void ShellView::TranslateFromMenu(content::WebContents* contents) {
+  for (ShellView* view : ShellViews()) {
+    for (auto& [id, page] : view->pages_) {
+      if (page->contents() == contents) {
+        view->SendShortcut("translatePage", false);
+        return;
+      }
+    }
+  }
 }
 
 void ShellView::BackFromBlocked(content::WebContents* contents) {
@@ -2136,6 +2154,10 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     // Melon's list on or off, and Google's lists when the build has a key and the person turned them on.
     SetSafeBrowsingConfig(command.FindBool("enabled").value_or(true),
                           command.FindBool("google").value_or(false) && !SafeBrowsingKey().empty(), SafeBrowsingKey());
+  } else if (type.starts_with("translate.")) {
+    Page* page = Find(command);
+    HandlePageTranslate(command, page ? page->contents() : nullptr,
+                        base::BindRepeating(&ShellView::SendEvent, weak_factory_.GetWeakPtr()));
   } else if (type == "extensions.importDefault") {
     // Fill a Space's profile with the Default profile's extensions (macOS importExtensions(intoProfileId:)): each user
     // extension of the Default not yet in the target is loaded from its folder there.

@@ -10,6 +10,7 @@ import { IS_PRIVATE, PRIVATE_SPACE, WINDOW_ROLE } from "./windowRole.js";
 import { BLANK_WINDOW_KEY } from "./menus/commands.js";
 import { ConfirmDialog, EditPinned } from "./menus/EditPinned.js";
 import { usePrompts } from "./Prompts.js";
+import { useTranslator } from "./translator.js";
 import { Favicon, Icon } from "./icons.js";
 import { buttonLayout, WindowButtons } from "./WindowButtons.js";
 import { AddressText, Sidebar } from "./Sidebar.js";
@@ -299,6 +300,8 @@ export function App({ host }: { host: Host }) {
   const activeId = tabs.active[tabs.space];
   // Autofill offers, a page that won't close, unsaved editor changes, Notifications off, Install from ID / URL (Prompts.tsx).
   const prompts = usePrompts(host, activeId, discard ? { id: discard, yes: () => answerDiscard(true), no: () => answerDiscard(false) } : null);
+  // Translate Page and its offer (translator.tsx).
+  const translator = useTranslator(host, settings, change, activeId, tabs.tabs.map((t) => t.id));
   // The tab switcher's pictures: taken a moment after a tab shows (only a page on screen can be copied).
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   useEffect(
@@ -557,7 +560,7 @@ const PAGE_RADIUS = settings.pageCorners;
       // So is the connection card under the sidebar's pill (a tooltip).
       ...(box.id === CONNECTION_TIP ? { focus: false, passthrough: true } : {}),
     });
-  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, !!appAsk, prompts.active, hoverURL, overlayTick, askDelete]);
+  }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, !!appAsk, prompts.active, translator.active, hoverURL, overlayTick, askDelete]);
 
   // The keyboard goes to the tab that comes to the front, and back to it when the command bar closes.
   useEffect(() => {
@@ -695,6 +698,7 @@ const PAGE_RADIUS = settings.pageCorners;
       setShowSettings(true);
     },
     showArchive: () => setShowArchive(true),
+    translate: translator.toggle,
     capture: (step) => activeId && setCapture(step),
     toggleSidebar: () => setCollapsed((now) => !now),
     find: (again) => {
@@ -1243,7 +1247,7 @@ const PAGE_RADIUS = settings.pageCorners;
             runExtension={(id, rect) => command({ type: "extension.act", page: activeId ?? "", id, x: Math.round(rect.x), y: Math.round(rect.bottom), width: Math.round(rect.width), height: 0 })}
             extensionMenu={(id, e) => {
               const x = activeId ? (extensions[activeId] ?? []).find((y) => y.id === id) : undefined;
-              if (activeId && x) showMenu(command, e, extensionMenu(menus.ctx, activeId, x));
+              if (activeId && x) showMenu(command, e, extensionMenu(menus.ctx, activeId, x, true));
             }}
             openExtensions={() => {
               setShowControls(false);
