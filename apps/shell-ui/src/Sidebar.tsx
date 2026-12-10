@@ -1,11 +1,11 @@
 import type { DownloadState, PageState } from "@melon/bridge";
-import { containerItems, isAwayFromHome, leaves, onScreen, splitHolding, splitLabel, type Folder, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
+import { containerItems, isAwayFromHome, leaves, NO_SELECTION, onScreen, prune, select, selectedInOrder, splitHolding, splitLabel, type Folder, type Selection, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AgentBadgeView, badgeForRun, EMPTY as EMPTY_BADGE, merge as mergeBadges, runOf, useAgentBadges } from "./agentBadges.js";
 import { Favicon, Icon } from "./icons.js";
 import type { MenuEntry } from "./menu.js";
-import { favoriteMenu, folderMenu as folderMenuOf, newSpaceMenu, sidebarMenu, spaceMenu, splitMenu, tabMenu, type MenuContext } from "./menus/contextMenus.js";
+import { favoriteMenu, folderMenu as folderMenuOf, newSpaceMenu, selectionMenu, sidebarMenu, spaceMenu, splitMenu, tabMenu, type MenuContext } from "./menus/contextMenus.js";
 import { useSetting } from "./settings.js";
 import type { Space } from "./spaces.js";
 import { SplitGroupBody } from "./SplitGroup.js";
@@ -246,12 +246,13 @@ export function Sidebar(props: Props) {
   };
 
   // MARK: Selection of several tabs (Ctrl-click, Shift-click; Esc ends it)
-  const [selection, setSelection] = useState<ReadonlySet<string>>(new Set());
-  const anchor = useRef<string | null>(null);
-  useEffect(() => setSelection(new Set()), [tabs.space]);
+  const [picks, setPicks] = useState<Selection>(NO_SELECTION);
+  const selection = picks.ids;
+  const clearSelection = () => setPicks((p) => (p.ids.size ? NO_SELECTION : p));
+  useEffect(() => setPicks(NO_SELECTION), [tabs.space]);
   useEffect(() => {
     if (!selection.size) return;
-    const key = (e: KeyboardEvent) => e.key === "Escape" && setSelection(new Set());
+    const key = (e: KeyboardEvent) => e.key === "Escape" && setPicks(NO_SELECTION);
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [selection.size]);
@@ -262,7 +263,7 @@ export function Sidebar(props: Props) {
       // A selected row drags the whole selection; any other row drags itself (and drops the selection, as Finder).
       if (selection.has(id) && selection.size > 1) begin({ kind: "tabs", ids: order.filter((t) => selection.has(t)) }, e);
       else {
-        if (selection.size) setSelection(new Set());
+        clearSelection();
         begin({ kind: "tab", id }, e);
       }
     },
@@ -300,6 +301,21 @@ export function Sidebar(props: Props) {
   // MARK: Rename a tab (click the active row again, or Rename…)
   const [renamingTab, setRenamingTab] = useState<string | null>(null);
   const startRename = (id: string) => setRenamingTab(id);
+  /**
+   * A row reachable with the keyboard (a11yKeyboard): Tab moves to it, Enter and Space do what a click does, Up and Down
+   * (where given) go to the neighbouring tab. Keys typed in the row's own buttons and rename field stay theirs.
+   */
+  const rowKeys = (activate: () => void, arrow?: (d: -1 | 1) => void) => ({
+    role: "button",
+    tabIndex: 0,
+    onKeyDown: (e: React.KeyboardEvent) => {
+      if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Enter" || e.key === " ") activate();
+      else if (arrow && (e.key === "ArrowUp" || e.key === "ArrowDown")) arrow(e.key === "ArrowUp" ? -1 : 1);
+      else return;
+      e.preventDefault();
+    },
+  });
   // A split's name or icon being typed in its header (Rename… / Change Icon…, SidebarView.swift:1089-1120).
   const [splitEdit, setSplitEdit] = useState<{ member: string; what: "name" | "icon" } | null>(null);
   const activeSince = useRef(0);
@@ -324,6 +340,8 @@ export function Sidebar(props: Props) {
   const openMenu = (tab: Tab) => (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    // A row in the selection: its menu acts on every selected tab.
+    if (selection.has(tab.id)) return props.menu(e, selectionMenu(menus, selectedInOrder(picks, units), clearSelection));
     props.menu(e, splitHolding(tabs, tab.id) ? splitMenu(menus, tab.id) : tab.favorite ? favoriteMenu(menus, tab) : tabMenu(menus, tab));
   };
 
@@ -386,33 +404,32 @@ export function Sidebar(props: Props) {
     group.forEach((t) => placed.add(t.id));
     rows.push(group);
   }
-  /** Every tab row top to bottom (for Shift-click ranges and dragging a selection in order). */
-  const order = [...lines.flatMap((l) => (l.kind === "tab" ? [l.tab.id] : [])), ...rows.flat().map((t) => t.id)];
+  /** The rows top to bottom (a split is one), for Shift-click ranges and dragging a selection in order. */
+  const units: string[][] = [...lines.flatMap((l) => (l.kind === "tab" ? [[l.tab.id]] : [])), ...rows.map((group) => group.map((t) => t.id))];
+  const order = units.flat();
+  // Tabs that are no longer rows (closed, moved away, folded) leave the selection.
+  const shownRows = order.join(" ");
+  useEffect(() => setPicks((p) => prune(p, units, activeId)), [shownRows]);
+
+  /** Up and Down on a Today row: the row above or below comes to the front and takes the keyboard (selectNeighbor). */
+  const selectNeighbor = (id: string, d: -1 | 1) => {
+    const today = rows.map((group) => group.map((t) => t.id));
+    const next = today[today.findIndex((u) => u.includes(id)) + d]?.[0];
+    if (!next) return;
+    dispatch({ type: "select", id: next });
+    const key = today.find((u) => u.includes(next))!;
+    requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-motion="${key.length > 1 ? "s" : ""}${key[0]}"]`)?.focus());
+  };
 
   /** A Ctrl- or Shift-click changes the selection and returns true (the row isn't opened); a plain click clears it. */
   const click = (id: string, e: React.MouseEvent): boolean => {
-    if (e.ctrlKey || e.metaKey) {
-      const next = new Set(selection);
-      // The tab in front joins a selection that starts from it.
-      if (!next.size && activeId && activeId !== id && order.includes(activeId)) next.add(activeId);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      setSelection(next);
-      anchor.current = id;
-      return true;
+    const kind = e.shiftKey ? "range" : e.ctrlKey || e.metaKey ? "toggle" : null;
+    if (!kind) {
+      clearSelection();
+      return false;
     }
-    if (e.shiftKey) {
-      const from = anchor.current ?? activeId;
-      const a = from ? order.indexOf(from) : -1;
-      const b = order.indexOf(id);
-      if (a >= 0 && b >= 0) {
-        setSelection(new Set(order.slice(Math.min(a, b), Math.max(a, b) + 1)));
-        return true;
-      }
-    }
-    if (selection.size) setSelection(new Set());
-    anchor.current = id;
-    return false;
+    setPicks((p) => select(p, id, kind, units, activeId));
+    return true;
   };
 
   // MARK: Drops
@@ -579,7 +596,14 @@ export function Sidebar(props: Props) {
         className={`row tab${isActive ? " active" : ""}${selected ? " picked" : ""}${away ? " away" : ""}${editing ? " editing" : ""}`}
         style={{ "--depth": depth } as React.CSSProperties}
         // No tooltip on a row, as on macOS (only a split's panes have one).
-        aria-selected={isActive}
+        aria-current={isActive ? "page" : undefined}
+        aria-label={t.title || "New Tab"}
+        {...(editing
+          ? {}
+          : rowKeys(
+              () => dispatch({ type: "select", id: t.id }),
+              inPinned ? undefined : (d) => selectNeighbor(t.id, d),
+            ))}
         onContextMenu={openMenu(t)}
         onAuxClick={(e) => {
           // Middle-click closes (Chrome); on a pinned tab it only unloads, never removes it.
@@ -687,6 +711,9 @@ export function Sidebar(props: Props) {
         className={`row folder${over?.key === key && over.zone === "into" ? " into" : ""}${editing ? " editing" : ""}`}
         style={{ "--depth": depth } as React.CSSProperties}
         title={editing ? undefined : "Double-click to rename"}
+        aria-expanded={!f.collapsed}
+        aria-label={`Folder ${f.name}`}
+        {...(editing ? {} : rowKeys(() => dispatch({ type: "folder.toggle", id: f.id })))}
         draggable={!editing}
         onDragStart={(e) => begin({ kind: "folder", id: f.id }, e, f.name)}
         onDragEnd={() => {
@@ -1066,7 +1093,7 @@ export function Sidebar(props: Props) {
                     title={label(t) + (isAwayFromHome(t) ? " — away from its pinned page (closing it goes back)" : "")}
                     className={`tile${t.id === activeId ? " selected" : ""}`}
                     onClick={() => {
-                      if (selection.size) setSelection(new Set());
+                      clearSelection();
                       dispatch({ type: "select", id: t.id });
                     }}
                     onAuxClick={(e) => e.button === 1 && dispatch({ type: "close", id: t.id })}
@@ -1197,6 +1224,10 @@ export function Sidebar(props: Props) {
                       {...todayDrop(lead, false, next)}
                       className={`split-group${shown ? " on" : ""}${picked ? " picked" : ""}`}
                       aria-label={`Split view with ${group.length} tabs`}
+                      {...rowKeys(
+                        () => dispatch({ type: "select", id: focused.id }),
+                        (d) => selectNeighbor(focused.id, d),
+                      )}
                       onContextMenu={openMenu(focused)}
                       // Anywhere off a pane opens the split on its focused pane; a pane picks itself.
                       onClick={(e) => {
@@ -1232,7 +1263,7 @@ export function Sidebar(props: Props) {
               <li
                 className="sb-end"
                 {...target("end", (ids) => ids.forEach((id) => dispatch({ type: "reorder", id, favorite: false, pinned: false })))}
-                onClick={() => selection.size && setSelection(new Set())}
+                onClick={clearSelection}
               >
                 {over?.key === "end" && <i className="sb-dropbar top end" />}
               </li>

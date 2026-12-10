@@ -143,12 +143,19 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
   const tabsNow = useRef(tabs);
   tabsNow.current = tabs;
   const dirtyAsk = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const discardNow = useRef<string | null>(null);
   const [discard, setDiscard] = useState<string | null>(null);
+  /** Editor tabs closed together with one being asked about: each is asked in turn. */
+  const toAsk = useRef<string[]>([]);
   const dispatch = useCallback(
     (action: Parameters<typeof apply>[0]) => {
       if (action.type === "close" && !action.force) {
         const tab = tabsNow.current.tabs.find((t) => t.id === action.id);
-        if (tab && tab.url.startsWith("melon://editor/") && !dirtyAsk.current) {
+        if (tab && tab.url.startsWith("melon://editor/") && (dirtyAsk.current || discardNow.current)) {
+          if (!toAsk.current.includes(action.id)) toAsk.current.push(action.id);
+          return;
+        }
+        if (tab && tab.url.startsWith("melon://editor/")) {
           const id = action.id;
           host.send({ type: "page.dirty", page: id });
           // No answer (the page is gone): close.
@@ -157,6 +164,8 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
             timer: setTimeout(() => {
               dirtyAsk.current = null;
               apply({ type: "close", id });
+              const next = toAsk.current.shift();
+              if (next) setTimeout(() => dispatch({ type: "close", id: next }));
             }, 1500),
           };
           return;
@@ -166,14 +175,19 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
     },
     [apply, host],
   );
+  const askNext = useCallback(() => {
+    const id = toAsk.current.shift();
+    if (id) dispatch({ type: "close", id });
+  }, [dispatch]);
   const answerDiscard = useCallback(
     (yes: boolean) => {
-      setDiscard((id) => {
-        if (id && yes) apply({ type: "close", id });
-        return null;
-      });
+      const id = discardNow.current;
+      discardNow.current = null;
+      setDiscard(null);
+      if (id && yes) apply({ type: "close", id });
+      askNext();
     },
-    [apply],
+    [apply, askNext],
   );
 
   // Tabs left alone for a while (twelve hours unless Settings says otherwise) are put in the archive, as on macOS.
@@ -315,8 +329,13 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
           if (ask && ask.id === event.page) {
             clearTimeout(ask.timer);
             dirtyAsk.current = null;
-            if (event.dirty) setDiscard(event.page);
-            else apply({ type: "close", id: event.page });
+            if (event.dirty) {
+              discardNow.current = event.page;
+              setDiscard(event.page);
+            } else {
+              apply({ type: "close", id: event.page });
+              askNext();
+            }
           }
         } else if (event.type === "page.closed") {
           apply({ type: "close", id: event.page });

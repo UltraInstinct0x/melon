@@ -1,5 +1,5 @@
 import type { PaneEdge, Tab } from "@melon/shell-model";
-import { canMoveTab, canSplitPane, isAwayFromHome, leaves, moveTabAction, onScreen, remapped, sidebarOrder, splitHolding } from "@melon/shell-model";
+import { canMoveTab, canSplitPane, cleanLink, isAwayFromHome, leaves, moveTabAction, onScreen, remapped, sidebarOrder, splitHolding } from "@melon/shell-model";
 import type { MenuEntry } from "../menu.js";
 import type { Space } from "../spaces.js";
 import { isToolURL, toolFor } from "../tools.js";
@@ -144,6 +144,120 @@ const moveToSpace = (ctx: MenuContext, id: string, s: Space): MenuEntry => ({
     ctx.dispatch({ type: "space", space: s.id });
   },
 });
+
+/**
+ * The right-click menu of a row in a selection: it acts on every selected tab, a selected split's too
+ * (UI/SidebarView.swift:1190-1245, BrowserModel.moveTabs / closeTabsFromSidebar). `ids` are in sidebar order.
+ */
+export function selectionMenu(ctx: MenuContext, ids: readonly string[], done: () => void): MenuEntry[] {
+  const tabs = ids.flatMap((id) => ctx.tabs.tabs.find((t) => t.id === id) ?? []);
+  const n = tabs.length;
+  const noun = n === 1 ? "Tab" : `${n} Tabs`;
+  const space = ctx.tabs.space;
+  const listed = (t: Tab) => (!!t.pinned && !t.favorite) || !!t.folder;
+  const allPinned = n > 0 && tabs.every(listed);
+  const archivable = tabs.filter((t) => /^https?:/.test(t.url) && !t.favorite && !listed(t) && space !== "private");
+  const folders = ctx.tabs.folders.filter((f) => f.space === space);
+  const chosen = new Set(ids);
+  /** The split `id` is in, when every one of its tabs is selected: it moves as a whole. */
+  const wholeSplit = (id: string) => {
+    const split = splitHolding(ctx.tabs, id);
+    return split && leaves(split).every((t) => chosen.has(t)) ? split : undefined;
+  };
+  /** Tabs leave the splits they don't take with them (all of them, bound for the Favorites). */
+  const unbind = (toFavorites = false) =>
+    ids.filter((id) => splitHolding(ctx.tabs, id) && (toFavorites || !wholeSplit(id))).forEach((id) => ctx.dispatch({ type: "unsplit", id }));
+  const toPinned = (container?: string) => {
+    unbind();
+    ctx.dispatch({ type: "pinned.place", ids, container });
+  };
+  const toToday = () => {
+    unbind();
+    const first = ctx.tabs.tabs.find((t) => t.space === space && !t.pinned && !t.favorite && !chosen.has(t.id))?.id;
+    ids.forEach((id) => ctx.dispatch({ type: "reorder", id, before: first, favorite: false, pinned: false }));
+  };
+  const links = tabs.filter((t) => !isToolURL(t.url) && hasShareableLink(t)).map((t) => cleanLink(t.url));
+  const spaces = ctx.spaces.filter((s) => s.id !== space);
+  const closeAll = () => {
+    // A Today tab closes, a loaded Pinned tab goes to sleep, one already asleep is removed.
+    tabs.forEach((t) => close(ctx, t.id, listed(t) && !!t.asleep));
+    done();
+  };
+  return [
+    { label: allPinned ? `Unpin ${noun}` : `Pin ${noun}`, run: () => (allPinned ? toToday() : toPinned()) },
+    {
+      label: `Add ${noun} to Favorites`,
+      run: () => {
+        unbind(true);
+        ids.forEach((id) => ctx.dispatch({ type: "favorite", id, favorite: true }));
+      },
+    },
+    {
+      label: "Move to Folder",
+      submenu: [
+        {
+          label: "New Folder…",
+          run: () => {
+            const id = crypto.randomUUID();
+            ctx.dispatch({ type: "folder.new", id, name: "New Folder" });
+            toPinned(id);
+            ctx.renameFolder(id);
+          },
+        },
+        ...(folders.length ? [null] : []),
+        ...folders.map((f): MenuEntry => ({ label: f.name, disabled: tabs.every((t) => t.folder === f.id), run: () => toPinned(f.id) })),
+        ...(tabs.some((t) => t.folder)
+          ? [
+              null,
+              {
+                label: "Remove from Folder",
+                run: () => ctx.dispatch({ type: "pinned.place", ids: tabs.filter((t) => t.folder).map((t) => t.id) }),
+              },
+            ]
+          : []),
+      ],
+    },
+    ...(spaces.length
+      ? [
+          {
+            label: "Move to Space",
+            submenu: spaces.map((s): MenuEntry => ({
+              label: s.name,
+              run: () => {
+                const moved = new Set<string>();
+                for (const id of ids) {
+                  if (moved.has(id)) continue;
+                  const split = wholeSplit(id);
+                  if (split) leaves(split).forEach((t) => moved.add(t));
+                  else if (splitHolding(ctx.tabs, id)) ctx.dispatch({ type: "unsplit", id });
+                  ctx.dispatch({ type: split ? "split.move" : "move", id, space: s.id });
+                }
+                ctx.dispatch({ type: "space", space: s.id });
+              },
+            })),
+          },
+        ]
+      : []),
+    { label: `Duplicate ${noun}`, run: () => tabs.forEach((t) => duplicate(ctx, t)) },
+    // Every selected page's link, one per line (tools have none).
+    ...(links.length ? [{ label: links.length === 1 ? "Copy Link" : `Copy ${links.length} Links`, run: () => copy(links.join("\n")) }] : []),
+    null,
+    ...(archivable.length
+      ? [
+          {
+            label: archivable.length === 1 ? "Archive Tab" : `Archive ${archivable.length} Tabs`,
+            run: () => {
+              archivable.forEach((t) => ctx.dispatch({ type: "archive", id: t.id, at: Date.now() }));
+              done();
+            },
+          },
+        ]
+      : []),
+    { label: `Close ${noun}`, run: closeAll },
+    null,
+    { label: "Deselect All", run: done },
+  ];
+}
 
 /** A Favorite's tile (UI/SidebarView.swift:1247-1293). */
 export function favoriteMenu(ctx: MenuContext, tab: Tab): MenuEntry[] {

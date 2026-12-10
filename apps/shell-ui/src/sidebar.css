@@ -1299,3 +1299,16 @@
   border-radius: calc(var(--m-radius-tab-pill) + 2px);
   pointer-events: none;
 }
+
+/* The keyboard's focus ring on rows (a11yKeyboard: the system focus colour, never on a click). */
+.sidebar li.row:focus-visible,
+.sidebar li.split-group:focus-visible {
+  outline: 2px solid rgb(10 132 255 / 80%);
+  outline-offset: -2px;
+}
+@media (prefers-contrast: more) {
+  .sidebar li.row:focus-visible,
+  .sidebar li.split-group:focus-visible {
+    outline-width: 3px;
+  }
+}
