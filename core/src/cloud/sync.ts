@@ -15,7 +15,7 @@ import type { CloudClient } from "./client.js";
 import { CloudError } from "./errors.js";
 import { hlcDevice, observe, tick } from "./hlc.js";
 import { EXTRA_COLLECTIONS, isExtraCollection, isSyncCollection, type ExtraCollection, type RemoteChange, type RecordData, type SyncCollection, type SyncHost, type SyncSnapshot, SYNC_COLLECTIONS } from "./host.js";
-import { normalize, type BrowserRows, type Rows } from "./records.js";
+import { normalize, type BrowserRows, type Rows, type Seen } from "./records.js";
 import { DEVICE_KEY_PREFIX, HISTORY_MAX, historyCutoff, historyToWrite, profileOfRecord, recordIdFor, storedForm } from "./extras.js";
 import type { CloudStore } from "./store.js";
 import type { CloudVault } from "./vault.js";
@@ -29,7 +29,7 @@ interface Rec {
 }
 interface PendingChange {
   data: string | null;
-  /** The agreed text before this change, kept for a Space and for a deleted extension or password. */
+  /** The agreed text before this change, kept for a Space, a tab and a deleted extension or password. */
   previous?: string;
   hlc: string;
   deviceId: string;
@@ -55,6 +55,8 @@ export interface SyncState {
   paused?: boolean;
   /** Tool tab records this device has had as tabs: closing one here deletes it, whoever wrote it. */
   shown?: string[];
+  /** The host window's run and the newest save of it seen (host.ts `saved`). */
+  window?: { id: string; rev: number };
   /** Spaces just switched off for sync (`stopSpace`), until the shell's snapshots say so themselves. */
   stopped?: string[];
   /** Shares still to be stopped on the service (shares.ts): "keep" leaves the copies, "remove" deletes them. */
@@ -79,6 +81,8 @@ export interface SyncOptions {
   debounceMs?: number;
   /** First retry delay after a failed or offline round (default 5 s, doubling up to 2 min). */
   retryMs?: number;
+  /** Ping of the live connection (default 30 s). */
+  heartbeatMs?: number;
 }
 
 const MAX_PUSH = 500;
@@ -120,8 +124,8 @@ export class CloudSync {
   private lastLocal = new Map<string, string>();
   /** The shell's records of the current snapshot, before `normalize`. */
   private raw = new Map<string, string>();
-  /** Per tab record, the address this device's tab had at the last snapshot (records.ts). */
-  private seenURL = new Map<string, string>();
+  /** Per tab and Space record, what this device had at the last snapshot (records.ts). */
+  private seenLocal = new Map<string, Seen>();
   /** A pull is going: its pages are handed to the shell together, so a tab never arrives before its Space. */
   private pulling = false;
   /** Records another device just changed, with what this device had then: while it still has exactly that, the difference
@@ -133,7 +137,10 @@ export class CloudSync {
   private running = false;
   /** The round in flight, for a caller that asked for one meanwhile to wait for it. */
   private inflight: Promise<void> | null = null;
+  private next: Promise<void> | null = null;
   private legacyMerged = false;
+  /** The host's first-run Spaces that are still empty (host.ts). */
+  private untouched = new Set<string>();
   private status_: { state: SyncStatusName; lastSyncedAt: number | null; message: string | null } = { state: "off", lastSyncedAt: null, message: null };
   private poll: NodeJS.Timeout | null = null;
   private soon: NodeJS.Timeout | null = null;
@@ -146,6 +153,7 @@ export class CloudSync {
   private readonly pollMs: number;
   private readonly debounceMs: number;
   private readonly retryMs: number;
+  private readonly heartbeatMs: number;
 
   constructor(
     private readonly client: CloudClient,
@@ -158,6 +166,7 @@ export class CloudSync {
     this.pollMs = o.pollMs ?? 60_000;
     this.debounceMs = o.debounceMs ?? 300;
     this.retryMs = o.retryMs ?? 5000;
+    this.heartbeatMs = o.heartbeatMs ?? 30_000;
     this.retryDelay = this.retryMs;
   }
 
@@ -252,7 +261,7 @@ export class CloudSync {
   }
 
   private resetTransient(): void {
-    this.seenURL.clear();
+    this.seenLocal.clear();
     this.lastLocal.clear();
     this.keptAfterApply.clear();
     this.unreadable.clear();
@@ -283,13 +292,43 @@ export class CloudSync {
   }
 
   syncSoon(): void {
-    if (!this.active) return;
-    if (this.soon) clearTimeout(this.soon);
+    // One already waiting is left to run: restarting its wait on every change put it off for as long as changes kept
+    // coming (a page renaming itself, a busy account), and nothing was sent or fetched meanwhile.
+    if (!this.active || this.soon) return;
     this.soon = setTimeout(() => {
       this.soon = null;
       void this.syncNow();
     }, this.debounceMs);
     this.soon.unref();
+  }
+
+  /**
+   * Notes which save the host's window is at. Returns true for a window that started from an older one than was already
+   * seen (SyncSnapshot.saved): the agreed tabs, folders, splits and Spaces are then handed to it as changes to apply.
+   */
+  private cameBack(snap: SyncSnapshot): boolean {
+    const { window: id, from, rev } = snap.saved!;
+    const was = this.state.window;
+    const older = !!was && was.id !== id && from < was.rev;
+    this.state.window = { id, rev: was?.id === id ? Math.max(was.rev, rev) : rev };
+    if (!older) {
+      if (was?.id !== id || was.rev !== rev) this.save();
+      return false;
+    }
+    const pending = (this.state.pending ??= {});
+    for (const [key, rec] of Object.entries(this.state.base)) {
+      const [col, rid] = split(key);
+      if (!isSyncCollection(col) || col === "spaces" || pending[key]) continue;
+      // Gone for good: only what the host still shows needs telling.
+      if (rec.data === null && !snap[col]?.[rid]) continue;
+      pending[key] = { data: rec.data, hlc: rec.hlc, deviceId: hlcDevice(rec.hlc) };
+    }
+    this.seenLocal.clear();
+    this.keptAfterApply.clear();
+    this.stale = true;
+    this.save();
+    this.emitPending();
+    return true;
   }
 
   // ── the host's snapshot ──
@@ -300,6 +339,7 @@ export class CloudSync {
     if (snap.ready === false || (!(snap.ready === true) && (!spaces || Object.keys(spaces).length === 0))) {
       return { queued: false, ignored: "not ready" };
     }
+    if (snap.saved && this.cameBack(snap)) return { queued: false, ignored: "older state" };
     const excluded = new Set((snap.excludedSpaces ?? []).filter((x) => typeof x === "string"));
     // A snapshot taken before the shell heard of a stop must not send the Space again.
     const stopped = (this.state.stopped ?? []).filter((id) => !excluded.has(id));
@@ -342,13 +382,16 @@ export class CloudSync {
       }
       rows[col] = list;
     }
-    const normalized = normalize(rows, (key) => parse(this.state.base[key]?.data) ?? undefined, this.seenURL);
+    const normalized = normalize(rows, (key) => parse(this.state.base[key]?.data) ?? undefined, this.seenLocal);
     for (const col of SYNC_COLLECTIONS) {
       for (const [id, rec] of normalized[col] ?? []) {
-        const text = canon(rec);
+        let text = canon(rec);
         if (text.length > MAX_DATA) {
           logWarn("cloud", `${col} record ${id} is too large to sync; skipped`);
-          continue;
+          // What was agreed stands: left out of the snapshot it would read as deleted.
+          const agreed = this.state.base[`${col}/${id}`]?.data;
+          if (!agreed) continue;
+          text = agreed;
         }
         cur.set(`${col}/${id}`, text);
       }
@@ -357,6 +400,7 @@ export class CloudSync {
     this.current = cur;
     this.snapshotCollections = cols;
     this.excluded = excluded;
+    this.untouched = new Set((snap.untouchedSpaces ?? []).filter((x) => typeof x === "string"));
     this.haveSnapshot = true;
     this.stale = false;
     const queued = this.scan();
@@ -381,10 +425,22 @@ export class CloudSync {
       const [col, id] = split(key);
       return col === "passwords" ? canon(sealRecord(keyring!, col, id, JSON.parse(data))) : data;
     };
-    for (const [key, data] of current) {
+    const hasSpaces = this.untouched.size > 0 && Object.entries(this.state.base).some(([k, v]) => k.startsWith("spaces/") && v.data !== null && !this.untouched.has(k.slice("spaces/".length)));
+    // While another device's tabs, folders or Spaces wait to be taken in, the host's rows are not where they will be: a
+    // place worked out from them would undo that device's move, and it would answer in kind, without end.
+    const behind = Object.keys(this.state.pending ?? {}).some((k) => isSyncCollection(split(k)[0]));
+    for (let [key, data] of current) {
       const col = split(key)[0];
       if (!syncing(col)) continue;
+      if (hasSpaces && col === "spaces" && !this.state.base[key] && this.untouched.has(split(key)[1])) continue;
+      // Another device's change the host hasn't taken in yet: what the host holds is the older state, not an edit of it
+      // (sending it would undo the change everywhere).
+      if (this.state.pending?.[key]) continue;
       const mine = this.raw.get(key) ?? data;
+      if (behind && isSyncCollection(col)) {
+        const was = parse(this.state.base[key]?.data);
+        if (typeof was?.order === "number") data = canon({ ...parse(data), order: was.order });
+      }
       this.lastLocal.set(key, mine);
       if (isExtraCollection(col)) this.seen.add(key);
       const stored = storedForm(keyring, col, data);
@@ -503,8 +559,13 @@ export class CloudSync {
     if (this.running) {
       // A round already in flight may have started before what the caller changed: it waits for that one, then a
       // round of its own (a plain "return" told "Sync now" and the vault setup it was done while it hadn't begun).
-      await this.inflight?.catch(() => undefined);
-      return this.syncNow();
+      // Everyone who asks meanwhile shares that one next round.
+      return (this.next ??= (this.inflight ?? Promise.resolve())
+        .catch(() => undefined)
+        .then(() => {
+          this.next = null;
+          return this.syncNow();
+        }));
     }
     this.running = true;
     const done = this.round();
@@ -768,7 +829,7 @@ export class CloudSync {
       // What the shell had before: to find a deleted extension or password, and what a Space record no longer says. A change
       // still waiting keeps the one from before the first.
       const previous =
-        col === "spaces" ? (pending[key]?.previous ?? b?.data ?? undefined) : text === null && (col === "extensions" || col === "passwords") ? (b?.data ?? undefined) : undefined;
+        col === "spaces" || col === "tabs" || col === "tooltabs" ? (pending[key]?.previous ?? b?.data ?? undefined) : text === null && (col === "extensions" || col === "passwords") ? (b?.data ?? undefined) : undefined;
       // A password is kept on disk without its password: the base holds its digest, the pending change the sealed record.
       this.state.base[key] = { data: storedForm(this.keyring, col, text), hlc };
       delete this.state.outbox[key];
@@ -947,7 +1008,23 @@ export class CloudSync {
           return;
         }
         this.ws = ws;
-        ws.on("open", () => (this.liveBackoff = 2000));
+        let heartbeat: NodeJS.Timeout | undefined;
+        ws.on("open", () => {
+          this.liveBackoff = 2000;
+          // Whatever changed while there was no connection was announced to nobody: fetch it now.
+          this.syncSoon();
+          // A connection that died without closing (a laptop or VM that slept, a changed network) would stay "live" and
+          // silent: it is dropped when a ping goes unanswered.
+          let alive = true;
+          ws.on("pong", () => (alive = true));
+          heartbeat = setInterval(() => {
+            if (!alive) return ws.terminate();
+            alive = false;
+            ws.ping();
+          }, this.heartbeatMs);
+          heartbeat.unref();
+        });
+        ws.on("close", () => clearInterval(heartbeat));
         ws.on("message", (d) => this.onFrame(d.toString()));
         ws.on("close", (code) => {
           if (this.ws === ws) this.ws = null;

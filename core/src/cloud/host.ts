@@ -59,6 +59,18 @@ export interface SyncSnapshot {
    * was deleted". A snapshot with no Spaces is ignored too unless `ready: true` is given.
    */
   ready?: boolean;
+  /**
+   * Which run of the host's window this is (`window`), which saved state it started from (`from`) and its latest save
+   * (`rev`). A window that started from a save older than one already seen came back from an older copy: the app was
+   * killed or crashed before its storage reached the disk. The agreed state is then given back to it instead of the
+   * missing changes being read as deletions.
+   */
+  saved?: { window: string; from: number; rev: number };
+  /**
+   * Spaces made empty on first run that nobody has touched since. One of them isn't added to an account that already has
+   * Spaces (signing a second computer in used to give the account another empty "Melon").
+   */
+  untouchedSpaces?: string[];
   /** Spaces the host doesn't sync (opted out): their records are never pushed, never taken in, and leave quietly without tombstones. */
   excludedSpaces?: string[];
   /** Profiles every Space of which is opted out: their passwords and extensions neither leave nor arrive, and leave quietly. */

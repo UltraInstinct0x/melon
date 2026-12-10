@@ -4,11 +4,14 @@
  *
  *   - `order` arrives as the row's place on screen; it leaves as the agreed value wherever that is still in order, per
  *     sidebar group (a Space's Favorites, each container of its Pinned section, its Today).
- *   - a tab's address and title are this device's only when the tab navigated here; otherwise the agreed ones stand.
+ *   - a tab's address and title (a tool tab's place and title) are this device's only when it navigated here, or its
+ *     page named itself after that; otherwise the agreed ones stand.
+ *   - a Space's "Own profile" is this device's only when switched here; otherwise the agreed one stands.
  *   - fields the shell doesn't hold (a newer client's, a location someone chose elsewhere) are carried.
  *   - a split keeps the id the other devices know it by.
  */
 import { groupedOrderValues, orderValues } from "@melon/shell-model";
+import { canon } from "../secure/session.js";
 import type { RecordData } from "./host.js";
 
 export type Rows = Map<string, RecordData>;
@@ -61,12 +64,76 @@ const treeLeaves = (t: unknown): string[] => {
   return Array.isArray(children) ? children.flatMap(treeLeaves) : [];
 };
 
+/** What this device's tab or Space showed at the last snapshot, and what it last wrote of it. */
+export interface Seen {
+  /** A web tab's address; a tool tab's session and place. */
+  page: string;
+  title: string;
+  /** When it last navigated here. */
+  at: number;
+  /** The page and title this device last put in the record. */
+  sent?: { page: string; title: string };
+  /** When that title was written. */
+  titled: number;
+  /** A Space's "Own profile". */
+  own?: boolean;
+}
+
+/** For this long after a navigation here the page's title follows at once (it arrives after the address does). */
+const TITLE_SETTLES_MS = 10_000;
+/** Later changes of a title (an unread count, a terminal's spinner) at most this often, so they don't flood the account. */
+const TITLE_EVERY_MS = 30_000;
+
+/** A title that only repeats the address: what a page shows before it has named itself. */
+const unnamed = (title: unknown, url: unknown) => !title || (typeof title === "string" && typeof url === "string" && /[./]/.test(title) && url.includes(title.replace(/\/$/, "")));
+
+const TOOL_PLACE = ["sid", "runId", "path", "params"] as const;
+const placeOf = (col: keyof BrowserRows, d: RecordData) => (col === "tabs" ? String(d.url ?? "") : canon(TOOL_PLACE.map((k) => d[k] ?? null)));
+
+/** Whether a tab's page and title, as this device has them, are this device's to write. */
+function ownPage(col: keyof BrowserRows, key: string, d: RecordData, prior: RecordData | undefined, seen: Map<string, Seen>, now: number): { page: boolean; title: boolean } {
+  const had = seen.get(key);
+  const page = placeOf(col, d);
+  const title = str(d.title) ?? "";
+  const agreedPage = prior ? placeOf(col, prior) : undefined;
+  const navigated = had ? had.page !== page && page !== agreedPage : !prior;
+  let named = false;
+  if (prior && !navigated && page === agreedPage && title && title !== prior.title) {
+    // The record is still what this device wrote: its page's title is the one to follow.
+    const writer = !!had?.sent && had.sent.page === agreedPage && had.sent.title === (str(prior.title) ?? "");
+    named =
+      (writer && (now - had!.at < TITLE_SETTLES_MS || now - had!.titled >= TITLE_EVERY_MS)) ||
+      (col === "tabs" && unnamed(prior.title, prior.url) && !unnamed(title, d.url));
+  }
+  seen.set(key, {
+    page,
+    title,
+    at: navigated ? now : had?.page === page ? had.at : 0,
+    titled: navigated || named ? now : (had?.titled ?? 0),
+    sent: navigated || named ? { page, title } : had?.sent,
+  });
+  return { page: navigated, title: navigated || named };
+}
+
+/** A Space's "Own profile": written when switched here, and the first time a Space that has one is seen. */
+function ownProfile(key: string, d: RecordData, prior: RecordData | undefined, seen: Map<string, Seen>): void {
+  if (typeof d.ownProfile !== "boolean") return;
+  const own = d.ownProfile;
+  const was = seen.get(key)?.own;
+  seen.set(key, { page: "", title: "", at: 0, titled: 0, own });
+  if (was !== undefined && was !== own && own !== prior?.ownProfile) return;
+  if (typeof prior?.ownProfile === "boolean") d.ownProfile = prior.ownProfile;
+  // Never chosen anywhere: a device on the Default profile says nothing, so it can't switch another one back to it.
+  else if (!own) delete d.ownProfile;
+}
+
 export function normalize(
   rows: BrowserRows,
   /** The agreed record of a key ("collection/id"). */
   agreed: (key: string) => RecordData | undefined,
-  /** Per tab key, the address this device's tab had at the last snapshot (updated here). */
-  seen: Map<string, string>,
+  /** Per tab and Space key, what this device had at the last snapshot (updated here). */
+  seen: Map<string, Seen>,
+  now = Date.now(),
 ): BrowserRows {
   const out: BrowserRows = {};
   const folderIds = new Set(rows.folders?.keys() ?? []);
@@ -95,17 +162,17 @@ export function normalize(
       const key = `${col}/${id}`;
       const prior = agreed(key);
       let d: RecordData = { ...raw };
-      if (col === "tabs") {
-        // A tab showing something else for now (an error page, a blank page) keeps its record; without one it stays here.
-        if (!isWeb(d.url) && !prior) continue;
-        const changedHere = isWeb(d.url) && (seen.has(key) ? seen.get(key) !== d.url : !prior);
-        if (isWeb(d.url)) seen.set(key, d.url as string);
-        if (prior && !changedHere) {
-          if (prior.url !== undefined) d.url = prior.url;
-          if (prior.title !== undefined) d.title = prior.title;
+      // A tab showing something else for now (an error page, a blank page) keeps its record; without one it stays here.
+      if (col === "tabs" && !isWeb(d.url) && !prior) continue;
+      const own = col === "tabs" && !isWeb(d.url) ? { page: false, title: false } : ownPage(col, key, d, prior, seen, now);
+      if (prior && !own.page) {
+        for (const k of col === "tabs" ? (["url"] as const) : TOOL_PLACE) {
+          if (prior[k] !== undefined) d[k] = prior[k];
+          else if (col === "tooltabs") delete d[k];
         }
-        if (prior?.pinnedTitle !== undefined && d.pinnedURL === prior.pinnedURL) d.pinnedTitle = prior.pinnedTitle;
       }
+      if (prior && !own.title && prior.title !== undefined) d.title = prior.title;
+      if (col === "tabs" && prior?.pinnedTitle !== undefined && d.pinnedURL === prior.pinnedURL) d.pinnedTitle = prior.pinnedTitle;
       if (d.folderId !== undefined || !d.listPinned) delete d.listPinned;
       const split = str(d.splitId);
       if (split) d.splitId = renamed.get(split) ?? split;
@@ -125,14 +192,23 @@ export function normalize(
 
   if (rows.folders) out.folders = new Map([...rows.folders].map(([id, d]) => [id, carry("folders", { ...d, collapsed: !!d.collapsed }, agreed(`folders/${id}`))]));
   if (rows.spaces)
-    out.spaces = new Map([...rows.spaces].map(([id, d]) => [id, carry("spaces", { ...d }, agreed(`spaces/${id}`))]));
+    out.spaces = new Map(
+      [...rows.spaces].map(([id, raw]) => {
+        const d = { ...raw };
+        const prior = agreed(`spaces/${id}`);
+        ownProfile(`spaces/${id}`, d, prior, seen);
+        return [id, carry("spaces", d, prior)];
+      }),
+    );
   if (rows.splits) {
     out.splits = new Map(
       [...rows.splits].map(([id, d]) => {
         const gid = renamed.get(id) ?? id;
         const prior = agreed(`splits/${gid}`);
-        // Another computer's split with panes this one doesn't have: its layout stays whole.
-        if (prior && treeLeaves(prior.tree).length > treeLeaves(d.tree).length && treeLeaves(prior.tree).some((l) => !heldIds.has(l))) return [gid, prior];
+        // Another computer's split with panes this one doesn't have (never had: one closed here is gone): its layout
+        // stays whole.
+        const elsewhere = (l: string) => !heldIds.has(l) && !seen.has(`tabs/${l}`) && !seen.has(`tooltabs/${l}`) && !!agreedTab(l);
+        if (prior && treeLeaves(prior.tree).length > treeLeaves(d.tree).length && treeLeaves(prior.tree).some(elsewhere)) return [gid, prior];
         return [gid, carry("splits", d, prior)];
       }),
     );
