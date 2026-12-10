@@ -1390,7 +1390,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       return { id: `pair-${i}`, kind, priority: defaultPriority[kind] + i * 0.01, enabled: true, url, source: "pairing" as const };
     });
     const rec: EnvRecord = prev
-      ? { ...prev, routes: [...prev.routes.filter((r) => r.source !== "pairing"), ...routes] }
+      ? { ...prev, name: name ?? (prev.name === "Melon Server" && pl.name ? pl.name : prev.name), routes: [...prev.routes.filter((r) => r.source !== "pairing"), ...routes] }
       : {
           environmentId: pl.serverId,
           serverId: pl.serverId,
