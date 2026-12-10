@@ -415,6 +415,17 @@ bool InNoDrag(const std::vector<gfx::Rect>& rects, const gfx::Point& point) {
   return false;
 }
 
+// The floating sidebar is the one UI area from the window's top that is taller than the title strip. The top resize border
+// over it stays the UI's: taken by the window, the sidebar would see the pointer leave and close.
+bool UnderFloatingSidebar(const std::vector<gfx::Rect>& rects, const gfx::Point& point) {
+  for (const gfx::Rect& r : rects) {
+    if (r.x() == 0 && r.y() == 0 && r.height() > kTitleBar && r.Contains(point)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // The resize edge or corner (an HT code) `p` falls on in a resizable window of `size`, else HTNOWHERE.
 int ResizeEdgeAt(const views::Widget* widget, const gfx::Point& p, const gfx::Size& size) {
   if (!widget || widget->IsMaximized() || widget->IsFullscreen() || !widget->widget_delegate()->CanResize()) {
@@ -458,8 +469,11 @@ class FrameTargeter : public aura::WindowTargeter {
       gfx::Point in_window = point;
       aura::Window::ConvertPointToTarget(window, widget->GetNativeWindow(), &in_window);
       const int edge = ResizeEdgeAt(widget, in_window, widget->GetNativeWindow()->bounds().size());
-      // The left edge is the shell UI's while it asks for it (title_strip_ is the UI's targeter).
-      if (edge != HTNOWHERE && !(edge == HTLEFT && title_strip_ && view_->ui_left_edge())) {
+      // The left edge is the shell UI's while it asks for it (title_strip_ is the UI's targeter), as is the top of its
+      // floating sidebar.
+      const bool ui_edge = title_strip_ && ((edge == HTLEFT && view_->ui_left_edge()) ||
+                                            (edge == HTTOP && UnderFloatingSidebar(view_->no_drag(), point)));
+      if (edge != HTNOWHERE && !ui_edge) {
         return false;
       }
     }
@@ -3697,7 +3711,8 @@ class ShellFrameView : public views::FrameView {
       // resize itself when pressed there.
       const views::Widget* widget = GetWidget();
       for (const ShellView* view : ShellView::All()) {
-        if (edge == HTLEFT && view->GetWidget() == widget && view->ui_left_edge()) {
+        if (view->GetWidget() == widget && ((edge == HTLEFT && view->ui_left_edge()) ||
+                                            (edge == HTTOP && UnderFloatingSidebar(view->no_drag(), p)))) {
           return HTCLIENT;
         }
       }

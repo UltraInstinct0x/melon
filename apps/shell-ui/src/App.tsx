@@ -210,6 +210,10 @@ export function App({ host }: { host: Host }) {
         const r = el.getBoundingClientRect();
         return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
       });
+      // The floating sidebar lies over the title strip: unless it is the UI's, the window takes the pointer there (as a
+      // title bar) and the sidebar sees it leave. Its layout size, not the box of its slide-in; dragging is its own.
+      const floating = document.querySelector<HTMLElement>(".sidebar.floating");
+      if (floating) rects.push({ x: 0, y: 0, width: floating.offsetWidth, height: floating.offsetHeight });
       const key = JSON.stringify(rects);
       if (key !== noDrag.current) {
         noDrag.current = key;

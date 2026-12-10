@@ -762,7 +762,9 @@ export function Sidebar(props: Props) {
   // (SidebarView.swift's WindowDragArea). A press that doesn't move stays a click, and a right press the sidebar's menu.
   const dragWindow = (e: React.MouseEvent) => {
     const at = e.target as HTMLElement;
-    if (e.button !== 0 || e.ctrlKey || e.shiftKey || (at !== e.currentTarget && !at.classList.contains("sb-end"))) return;
+    if (e.button !== 0 || e.ctrlKey || e.shiftKey || (at !== e.currentTarget && !at.classList.contains("sb-end") && !at.classList.contains("side-toolbar"))) return;
+    // The list sits inside the sidebar, which listens too: one drag.
+    e.stopPropagation();
     if (e.detail === 2) return props.windowCommand("window.toggleMaximize");
     const from = { x: e.screenX, y: e.screenY };
     const move = (m: MouseEvent) => {
@@ -955,6 +957,8 @@ export function Sidebar(props: Props) {
     <nav
       ref={nav}
       className={`sidebar${props.hidden ? " hidden" : ""}${props.floating ? " floating" : ""}${dragging ? " dragging" : ""}`}
+      // Floating, it is the UI's down to the window's top, so its blank strip there moves the window itself.
+      onMouseDown={props.floating ? dragWindow : undefined}
       onPointerLeave={(e) => {
         if (!props.floating || e.buttons) return;
         // The window's resize strip lies over the floating sidebar's left edge: pointing at it is still being on the sidebar.
