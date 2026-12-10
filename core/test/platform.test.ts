@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { defaultHome, defaultShell, isInside, shellName, userHome, wirePath, zipCommands, isNamedPipe, isEntry } from "../src/platform.js";
+import { defaultHome, defaultShell, isInside, shellName, userHome, wirePath, zipCommands, isNamedPipe, isEntry, addPathEntries } from "../src/platform.js";
 
 test("platform: the data folder follows each system's convention", () => {
   assert.equal(defaultHome("darwin", {}, "/Users/a"), "/Users/a/Library/Application Support/Melon");
@@ -66,4 +66,11 @@ test("the program Node was started with is recognised, whatever its path looks l
   assert.equal(isEntry("file:///opt/my%20melon/index.js", "/opt/my melon/index.js", "linux"), true);
   assert.equal(isEntry("file:///opt/melon/index.js", "/opt/melon/cli.js", "linux"), false);
   assert.equal(isEntry("file:///opt/melon/index.js", undefined, "linux"), false);
+});
+
+test("folders added to the saved PATH since launch are appended once", () => {
+  assert.equal(
+    addPathEntries("C:\\Windows;C:\\Tools\\", "c:\\windows\\;C:\\Tools;C:\\Program Files\\Git\\cmd;;C:\\Program Files\\Git\\cmd"),
+    "C:\\Windows;C:\\Tools\\;C:\\Program Files\\Git\\cmd",
+  );
 });

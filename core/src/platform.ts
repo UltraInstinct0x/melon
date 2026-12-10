@@ -3,6 +3,7 @@
  * starts, how paths are written on the wire and how a folder is zipped. Every function takes the platform and the
  * environment as arguments with real defaults, so each branch is testable on any machine.
  */
+import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -19,6 +20,34 @@ export function defaultHome(platform: NodeJS.Platform = process.platform, env: E
   // XDG: a relative XDG_DATA_HOME is invalid and ignored.
   const data = env.XDG_DATA_HOME && p.isAbsolute(env.XDG_DATA_HOME) ? env.XDG_DATA_HOME : p.join(home, ".local", "share");
   return p.join(data, "melon");
+}
+
+/** `current` with the folders of `fresh` it lacks appended (Windows paths compare without case or a trailing `\\`). */
+export function addPathEntries(current: string, fresh: string): string {
+  const key = (e: string) => e.trim().replace(/\\+$/, "").toLowerCase();
+  const have = new Set(current.split(";").map(key));
+  const added = fresh.split(";").filter((e) => {
+    const k = key(e);
+    if (!k || have.has(k)) return false;
+    have.add(k);
+    return true;
+  });
+  return [current.replace(/;+$/, ""), ...added].filter(Boolean).join(";");
+}
+
+/**
+ * Windows: a program installed while Melon runs is only on the PATH of processes started afterwards. Take the new
+ * folders from the system's and the person's saved PATH into this process, so it (and new terminals) finds them.
+ */
+export function refreshWindowsPath(): Promise<void> {
+  if (process.platform !== "win32") return Promise.resolve();
+  const script = "[Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User')";
+  return new Promise((resolve) => {
+    execFile(defaultShell("win32", {}), ["-NoProfile", "-NonInteractive", "-Command", script], { windowsHide: true, timeout: 10_000 }, (err, stdout) => {
+      if (!err) process.env.PATH = addPathEntries(process.env.PATH ?? "", stdout.trim());
+      resolve();
+    });
+  });
 }
 
 /** The person's home folder as the terminal should see it (`HOME` is usually unset on Windows). */

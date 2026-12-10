@@ -8,6 +8,7 @@
  * Emits git.changed when the working tree moves.
  */
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { dirname, posix } from "node:path";
 import type {
   GitBranch,
@@ -26,6 +27,7 @@ import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { remoteGit } from "./remote-fs.js";
 import { logDebug } from "../log.js";
+import { refreshWindowsPath } from "../platform.js";
 
 /** Refs/paths handed to git positionally must not be parseable as options (`--upload-pack=…`, `-f`) or contain NUL/newlines. */
 export function assertGitRef(ref: unknown, what = "ref"): asserts ref is string {
@@ -40,16 +42,25 @@ function gitRaw(space: Space, args: string[], input?: string): Promise<string> {
   if (space.folder?.ssh) return remoteGit(space.folder.ssh, space.folder.path ?? "~", args, input);
   const root = space.folder?.path;
   if (!root) return Promise.reject(new Error(`space ${space.id} has no folder (browse space)`));
-  return new Promise((resolve, reject) => {
-    const p = execFile("git", args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (err) {
-        // No git program on this computer (a fresh Windows machine): say so, not `spawn git ENOENT`.
-        if ((err as NodeJS.ErrnoException).code === "ENOENT") reject(new RpcError("not_found", GIT_MISSING, { reason: "git_missing" }));
-        else reject(new Error(stderr?.toString().trim() || (err as Error).message));
-      }
-      else resolve(stdout.toString());
+  const run = () =>
+    new Promise<string>((resolve, reject) => {
+      const p = execFile("git", args, { cwd: root, maxBuffer: 64 * 1024 * 1024 }, (err, stdout, stderr) => {
+        if (err) {
+          if ((err as NodeJS.ErrnoException).code !== "ENOENT") reject(new Error(stderr?.toString().trim() || (err as Error).message));
+          // ENOENT is also what a missing working folder gives.
+          else if (!existsSync(root)) reject(new RpcError("not_found", `No such folder: ${root}`));
+          // No git program on this computer (a fresh Windows machine): say so, not `spawn git ENOENT`.
+          else reject(new RpcError("not_found", GIT_MISSING, { reason: "git_missing" }));
+        }
+        else resolve(stdout.toString());
+      });
+      if (input != null) p.stdin?.end(input);
     });
-    if (input != null) p.stdin?.end(input);
+  return run().catch(async (e: unknown) => {
+    if (process.platform !== "win32" || !(e instanceof RpcError) || e.message !== GIT_MISSING) throw e;
+    // Git may have been installed since Melon started ("Check again").
+    await refreshWindowsPath();
+    return run();
   });
 }
 
