@@ -38,6 +38,8 @@ import {
   typeAheadMatch,
   QUICKLOOK_MAX,
   QUICKLOOK_MIN,
+  baseName,
+  filesTitle,
 } from "./filesModel.js";
 
 const file = (name: string, extra: Partial<FsEntry> = {}): FsEntry => ({ path: name, name, kind: "file", ...extra });
@@ -346,5 +348,14 @@ describe("same-name suggestions", () => {
     const found = ["src/lib/limits.ts", "old/limits.ts", "src/limits.tsx", "src/limits.test.ts", "src/upload.ts", "limits"];
     expect(sameNameSuggestions("src/limits.ts", found)).toEqual(["src/lib/limits.ts", "old/limits.ts", "src/limits.tsx", "src/limits.test.ts", "limits"]);
     expect(sameNameSuggestions("src/lib/limits.ts", ["src/lib/limits.ts"])).toEqual([]);
+  });
+});
+
+describe("Windows folder paths", () => {
+  it("names a folder by its last part", () => {
+    expect(baseName("C:\\Users\\a\\proj")).toBe("proj");
+    expect(baseName("\\\\server\\share\\docs")).toBe("docs");
+    expect(baseName("/w/a\\b")).toBe("a\\b");
+    expect(filesTitle("C:\\Users\\someone\\Documents\\projects\\proj", "proj")).toBe("…/projects/proj");
   });
 });

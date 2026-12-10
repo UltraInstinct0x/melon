@@ -7,7 +7,9 @@ import type { MelonClient } from "@melon/client";
 
 // ── Paths ────────────────────────────────────────────────────────────────────────────────────────────
 // Space-relative inside the Space's folder ("." is the folder itself); absolute ("/…") or home ("~/…") outside it.
-export const baseName = (p: string): string => p.split("/").filter(Boolean).pop() ?? p;
+// A Space's folder on a Windows host is `C:\…` (or `\\server\…`); elsewhere `\` is part of a name.
+const separators = (p: string): RegExp => (/^([A-Za-z]:|\\\\)/.test(p) ? /[\\/]/ : /\//);
+export const baseName = (p: string): string => p.split(separators(p)).filter(Boolean).pop() ?? p;
 export const isAbsolutePath = (p: string): boolean => p.startsWith("/") || p === "~" || p.startsWith("~/");
 export const parentOf = (p: string): string => {
   if (p === "/" || p === "~") return p;
@@ -560,9 +562,9 @@ export function copyPaths(paths: string[]): void {
 /** The Files tab's title for `dir`: the folder's path from the Space's folder (`atlas/src/components`), its last
  *  folders only when that's long (`…/src/components`); outside the Space, its own path the same way. */
 export function filesTitle(dir: string, rootLabel: string): string {
-  const full = dir === "." || dir === "" ? rootLabel : dir.startsWith("/") || dir.startsWith("~") ? dir : `${rootLabel}/${dir}`;
+  const full = dir === "." || dir === "" ? rootLabel : /^([/~]|[A-Za-z]:|\\\\)/.test(dir) ? dir : `${rootLabel}/${dir}`;
   if (full.length <= 32) return full;
-  const parts = full.split("/").filter(Boolean);
+  const parts = full.split(separators(full)).filter(Boolean);
   const tail = parts.slice(-2).join("/");
   return tail.length <= 40 ? `…/${tail}` : `…/${parts[parts.length - 1]}`;
 }
