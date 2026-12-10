@@ -99,6 +99,8 @@ source_set("melon_desktop") {
     "shell/content_blocker.h",
     "shell/google_services.cc",
     "shell/google_services.h",
+    "shell/clean_link.cc",
+    "shell/clean_link.h",
     "shell/page_translate.cc",
     "shell/page_translate.h",
     "shell/little_melon.cc",

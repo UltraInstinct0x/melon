@@ -1,0 +1,23 @@
+diff --git a/chrome/browser/renderer_context_menu/render_view_context_menu.cc b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+--- a/chrome/browser/renderer_context_menu/render_view_context_menu.cc
++++ b/chrome/browser/renderer_context_menu/render_view_context_menu.cc
+@@ -426,6 +426,8 @@
+ // offers "Translate to <language>" as the Mac's does, whatever Chrome's own translate service can do.
+ namespace melon {
+ void (*g_translate_page)(content::WebContents*) = nullptr;
++// Set by the same shell: Copy Link Address leaves a link's tracking parameters behind, as the Mac's does.
++GURL (*g_clean_link)(const GURL&) = nullptr;
+ }
+ 
+ namespace {
+@@ -4027,7 +4029,9 @@
+       break;
+ 
+     case IDC_CONTENT_CONTEXT_COPYLINKLOCATION:
+-      WriteURLToClipboard(params_.unfiltered_link_url, id);
++      WriteURLToClipboard(melon::g_clean_link ? melon::g_clean_link(params_.unfiltered_link_url)
++                                             : params_.unfiltered_link_url,
++                          id);
+       break;
+ 
+     case IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST: {

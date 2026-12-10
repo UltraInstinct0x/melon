@@ -1,5 +1,7 @@
 #include "melon/desktop_shell/shell/little_melon.h"
 
+#include "melon/desktop_shell/shell/clean_link.h"
+
 #include <algorithm>
 #include <memory>
 #include <utility>
@@ -945,7 +947,7 @@ class Peek : public views::View,
   }
 
   void Copy() {
-    ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste).WriteText(base::UTF8ToUTF16(url_.spec()));
+    ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste).WriteText(base::UTF8ToUTF16(CleanLink(url_.spec())));
     copy_->SetIcon(kCheckIcon);
     copied_timer_.Start(FROM_HERE, base::Milliseconds(1200),
                         base::BindOnce([](RoundButton* button) { button->SetIcon(vector_icons::kLinkIcon); },

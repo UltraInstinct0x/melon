@@ -1,0 +1,18 @@
+diff --git a/chrome/browser/ui/toasts/toast_controller.cc b/chrome/browser/ui/toasts/toast_controller.cc
+--- a/chrome/browser/ui/toasts/toast_controller.cc
++++ b/chrome/browser/ui/toasts/toast_controller.cc
+@@ -334,11 +334,9 @@
+   // ToastController testability.
+   views::View* anchor_view = GetAnchorView(spec->is_global_scope());
+   if (!anchor_view) {
+-    // Don't actually create the toast in unit tests
+-    // TODO(webium): show toast in webui browser.
+-    if (!webui_browser::IsWebUIBrowserEnabled()) {
+-      CHECK_IS_TEST();
+-    }
++    // Don't actually create the toast in unit tests.
++    // Melon (Mode B): the host Browser's window has nowhere to anchor a toast either, so none is shown (the page
++    // menu's Copy Link Address and Copy Image raise one, and checking for a test here crashed the browser).
+     return;
+   }
+ 

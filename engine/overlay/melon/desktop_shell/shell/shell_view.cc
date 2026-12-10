@@ -101,6 +101,7 @@
 #include "chrome/browser/shell_integration.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
+#include "melon/desktop_shell/shell/clean_link.h"
 #include "melon/desktop_shell/shell/little_melon.h"
 #include "melon/embedder/melon_blocklist.h"
 #include "melon/desktop_shell/shell/profile_defaults.h"
@@ -173,6 +174,7 @@ namespace melon {
 
 // Declared by patches/melon/0016 in Chrome's page context menu.
 extern void (*g_translate_page)(content::WebContents*);
+extern GURL (*g_clean_link)(const GURL&);
 namespace {
 
 constexpr int kTitleBar = 48;
@@ -1011,6 +1013,8 @@ ShellView::ShellView(Profile* profile, WindowRole role, const GURL& open)
   SetCrossSiteLinkHook(&ShellView::PeekCrossSiteLink);
   SetBlockedBackHook(&ShellView::BackFromBlocked);
   g_translate_page = &ShellView::TranslateFromMenu;
+  // The page menu's Copy Link Address leaves the trackers behind, as the Mac's does.
+  g_clean_link = [](const GURL& url) { return GURL(CleanLink(url.spec())); };
 }
 
 // The page menu's "Translate to <language>" (patches/melon/0016): the shell translates the page in front, which the
