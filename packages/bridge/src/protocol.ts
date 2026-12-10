@@ -358,6 +358,8 @@ export type Event =
   /** The request is gone: the page left or the tab closed. */
   | { type: "permission.canceled"; id: string }
   /** Install Page as App asks first: the app's name, start URL and largest icon (a data: URL). */
+  /** A Favorite's or pinned tab that Memory Saver unloaded is about to show again. */
+  | { type: "page.discarded"; page: PageId }
   | { type: "webapp.prompt"; id: string; name: string; url: string; icon?: string }
   /** An extension installed (what it can do, for the Keep / Remove review), or `error`. */
   | { type: "extension.installed"; id?: string; profile?: string; name?: string; icon?: string; warnings?: string[]; error?: string }

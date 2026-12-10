@@ -733,6 +733,9 @@ class Page : public content::WebContentsObserver,
   // A Favorite's or pinned tab's page keeps its place: a link to another site opens in Little Melon (macOS keepsHomePage).
   bool keeps_home() const { return keeps_home_; }
   void set_keeps_home(bool keeps) { keeps_home_ = keeps; }
+  // Whether Memory Saver unloaded the page since it was last asked. The engine's own mark is gone as soon as the reload
+  // on activation begins, which is before the page is placed again.
+  bool TakeDiscarded() { return std::exchange(discarded_, false); }
   StatusBubble* hover() { return hover_.get(); }
   content::WebContents* contents() { return web_contents(); }
 
@@ -772,6 +775,7 @@ class Page : public content::WebContentsObserver,
   }
 
   // content::WebContentsObserver:
+  void WasDiscarded() override { discarded_ = true; }
   void DidFinishNavigation(content::NavigationHandle*) override { SendState(); }
   // The Back and Forward lists, kept with the tab so a restart or Reopen Closed Tab brings them back (at most 50).
   void NavigationEntryCommitted(const content::LoadCommittedDetails&) override { SendSession(); }
@@ -1001,6 +1005,7 @@ class Page : public content::WebContentsObserver,
   bool has_previous_ = false;
   bool has_next_ = false;
   bool keeps_home_ = false;
+  bool discarded_ = false;
   raw_ptr<views::WebView> view_;
   std::unique_ptr<HoverBubble> hover_;
   double progress_ = 1;
@@ -3342,6 +3347,11 @@ void ShellView::SetFrames(const base::DictValue& command) {
     if (color.size() == 7 && color[0] == '#' && base::HexStringToUInt(color.substr(1), &rgb)) {
       const int radius = String(*frame, "page") != fullscreen_page_ ? frame->FindInt("radius").value_or(0) : 0;
       page->view()->SetBackground(views::CreateRoundedRectBackground(SkColorSetRGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF), radius));
+    }
+    // Memory Saver unloaded a Favorite or pinned tab: the UI puts one that had browsed away back on its own page
+    // (macOS wakeIfNeeded), where it would otherwise come back as it was.
+    if (page->TakeDiscarded() && page->keeps_home()) {
+      SendEvent(EventOf("page.discarded").Set("page", String(*frame, "page")));
     }
     page->view()->SetVisible(true);
   }

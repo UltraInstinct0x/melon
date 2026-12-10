@@ -5,7 +5,7 @@ import { extensionMenu, pageControlsMore, paneMenu } from "./menus/contextMenus.
 import { useMenus, type MenuBase } from "./menus/useMenus.js";
 import "./menus/menus.css";
 import type { Host, Material } from "@melon/bridge";
-import { canSplitPane, leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon/shell-model";
+import { canSplitPane, isAwayFromHome, leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon/shell-model";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { IS_PRIVATE, PRIVATE_SPACE, WINDOW_ROLE } from "./windowRole.js";
 import { BLANK_WINDOW_KEY } from "./menus/commands.js";
@@ -172,6 +172,17 @@ export function App({ host }: { host: Host }) {
       command({ type: "page.home", page: t.id, keeps });
     }
   }, [tabs.tabs, pages, command]);
+  const tabsNow = useRef(tabs);
+  tabsNow.current = tabs;
+  useEffect(
+    () =>
+      host.listen((e) => {
+        if (e.type !== "page.discarded") return;
+        const tab = tabsNow.current.tabs.find((t) => t.id === e.page);
+        if (tab && isAwayFromHome(tab)) command({ type: "page.navigate", page: tab.id, url: tab.home! });
+      }),
+    [host, command],
+  );
   // Little Melon's Open in Space menu (Ctrl+Shift+O) lists the Spaces; the chosen one opens the page there as a tab.
   const spaceNames = spaces.map((x) => `${x.id}\u0000${x.name}`).join("\u0001");
   useEffect(() => host.send({ type: "peek.spaces", spaces: spaces.map((x) => ({ id: x.id, name: x.name })) }), [host, spaceNames]);
