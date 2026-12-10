@@ -214,3 +214,70 @@ export function dropZone(y: number, height: number, hasMiddle: boolean, edge = 0
 
 /** An open folder with tabs has no "into" band: its lower half leads to the top of those tabs. */
 export const folderTakesMiddle = (open: boolean, hasChildren: boolean): boolean => !(open && hasChildren);
+
+/**
+ * Synced `order` values for `keys` in their on-screen order, reusing the agreed value wherever it's still in order so a move
+ * only rewrites the records that moved (macOS Cloud/CloudSync.swift `orders`): the longest increasing run of agreed values
+ * stays, everything else is spread into the gaps.
+ */
+export function orderValues(keys: readonly string[], agreed: (key: string) => number | undefined): Map<string, number> {
+  const vals = keys.map(agreed);
+  const tails: number[] = [];
+  const prevIdx = new Array<number>(keys.length).fill(-1);
+  for (let i = 0; i < keys.length; i++) {
+    const v = vals[i];
+    if (v === undefined) continue;
+    let lo = 0;
+    let hi = tails.length;
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (vals[tails[m]!]! < v) lo = m + 1;
+      else hi = m;
+    }
+    if (lo > 0) prevIdx[i] = tails[lo - 1]!;
+    tails[lo] = i;
+  }
+  const keep = new Set<number>();
+  for (let cur = tails.at(-1) ?? -1; cur >= 0; cur = prevIdx[cur]!) keep.add(cur);
+  const out = new Map<string, number>();
+  let prev: number | undefined;
+  for (let i = 0; i < keys.length; ) {
+    if (keep.has(i)) {
+      prev = vals[i]!;
+      out.set(keys[i]!, prev);
+      i++;
+      continue;
+    }
+    let j = i;
+    while (j < keys.length && !keep.has(j)) j++;
+    const next = j < keys.length ? vals[j]! : undefined;
+    const n = j - i + 1;
+    const lo = prev ?? (next !== undefined ? next - n : 0);
+    const hi = next ?? lo + n;
+    for (let k = 0, idx = i; idx < j; k++, idx++) out.set(keys[idx]!, lo + ((hi - lo) * (k + 1)) / n);
+    prev = out.get(keys[j - 1]!);
+    i = j;
+  }
+  // Out of precision after many moves into one gap: number everything afresh rather than let two share a value.
+  for (let k = 1; k < keys.length; k++)
+    if (!(out.get(keys[k - 1]!)! < out.get(keys[k]!)!)) return new Map(keys.map((key, i) => [key, i + 1]));
+  return out;
+}
+
+/**
+ * `orderValues` over the sidebar's groups of rows, which are ordered among themselves only (macOS `groupedOrders`): a group
+ * with no agreed value is numbered after everything before it, so a first push is in sidebar order top to bottom.
+ */
+export function groupedOrderValues(groups: readonly (readonly string[])[], agreed: (key: string) => number | undefined): Map<string, number> {
+  const out = new Map<string, number>();
+  let top = 0;
+  for (const g of groups) {
+    if (!g.length) continue;
+    const o = g.some((k) => agreed(k) !== undefined) ? orderValues(g, agreed) : new Map(g.map((k, i) => [k, top + i + 1]));
+    for (const [k, v] of o) {
+      if (!out.has(k)) out.set(k, v);
+      top = Math.max(top, v);
+    }
+  }
+  return out;
+}

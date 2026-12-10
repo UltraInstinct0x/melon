@@ -8,6 +8,7 @@
   "references": [
     { "path": "../packages/types" },
     { "path": "../packages/rpc-protocol" },
+    { "path": "../packages/shell-model" },
     { "path": "../packages/agent-adapters" }
   ],
   "include": ["src/**/*"]

@@ -238,6 +238,9 @@ importers:
       '@melon/rpc-protocol':
         specifier: workspace:*
         version: link:../packages/rpc-protocol
+      '@melon/shell-model':
+        specifier: workspace:*
+        version: link:../packages/shell-model
       '@melon/types':
         specifier: workspace:*
         version: link:../packages/types
