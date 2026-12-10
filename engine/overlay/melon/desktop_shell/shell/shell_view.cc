@@ -2669,6 +2669,11 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     }
   } else if (type == "app.quit") {
     QuitAllWindows();
+  } else if (type == "capture.stop") {
+    // Whatever is in front: a recording stops from the start page or History too.
+    if (capture_) {
+      capture_->StopRecording();
+    }
   } else if (type == "little.open") {
     // A link from another app, with no page behind it: Little Melon in the Space's profile.
     const GURL url(String(command, "url"));

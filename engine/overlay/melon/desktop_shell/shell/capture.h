@@ -51,6 +51,8 @@ class Capture {
               const std::string& page,
               content::WebContents* contents,
               views::View* view);
+  // Ends the recording under way, if any (the HUD's button, the command bar).
+  void StopRecording();
 
  private:
   void Shot(const std::string& mode,
@@ -76,7 +78,6 @@ class Capture {
   // Windows: a tab recording reads the page's own frames (not the screen where it was), a copy of its surface 30 times a second.
   void TabFrame();
   void OnTabFrame(const content::CopyFromSurfaceResult& result);
-  void StopRecording();
   // The camera bubble's place in what was recorded, as the editor takes it ("x,y,size"), or "".
   std::string CameraPlace() const;
   void OnRecordingStopped();
