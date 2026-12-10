@@ -1222,8 +1222,8 @@ const PAGE_RADIUS = settings.pageCorners;
               settings.blockAds && activeId && page?.url && /^https?:/.test(page.url)
                 ? (on) => {
                     setBlockingFor(hostOf(page.url), on);
-                    applyBlocking(host.send, settings.blockAds);
-                    command({ type: "page.reload", page: activeId });
+                    // The engine reloads the page once the new rules are in force.
+                    applyBlocking(host.send, settings.blockAds, activeId);
                   }
                 : undefined
             }

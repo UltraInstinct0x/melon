@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "base/files/file_path.h"
+#include "base/functional/callback.h"
 
 class Profile;
 
@@ -16,10 +17,11 @@ base::FilePath MelonHomeDir();
 // The lists the Core keeps fresh: blocklist/hosts.txt (Safe Browsing) and blocklist/ads.txt (ad blocking).
 base::FilePath BlocklistFile(const char* name);
 
-// The shell UI's switch and exceptions (hosts where nothing is blocked); applies them to every loaded profile.
-void SetContentBlocking(bool enabled, std::vector<std::string> exceptions);
+// The shell UI's switch and exceptions (hosts where nothing is blocked); applies them to every loaded profile. `done`
+// runs once the new rules are in force everywhere (the page whose site was just exempted reloads then).
+void SetContentBlocking(bool enabled, std::vector<std::string> exceptions, base::OnceClosure done = {});
 // Brings one profile's blocker in line (a profile loaded later).
-void ApplyContentBlocker(Profile* profile);
+void ApplyContentBlocker(Profile* profile, base::OnceClosure done = {});
 
 }  // namespace melon
 

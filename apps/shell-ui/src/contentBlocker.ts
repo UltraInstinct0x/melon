@@ -34,7 +34,7 @@ export function setBlockingFor(host: string, on: boolean) {
   localStorage.setItem(KEY, JSON.stringify([...set].sort()));
 }
 
-/** Pushes the switch and the exceptions to the engine. */
-export function applyBlocking(send: (c: Command) => void, blockAds: boolean) {
-  send({ type: "content.blocking", enabled: blockAds, exceptions: blockerExceptions().flatMap((s) => [s, `www.${s}`]) });
+/** Pushes the switch and the exceptions to the engine; `reload` is a page to reload once they apply. */
+export function applyBlocking(send: (c: Command) => void, blockAds: boolean, reload?: string) {
+  send({ type: "content.blocking", enabled: blockAds, exceptions: blockerExceptions().flatMap((s) => [s, `www.${s}`]), ...(reload ? { reload } : {}) });
 }

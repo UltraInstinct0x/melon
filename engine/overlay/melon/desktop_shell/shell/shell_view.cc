@@ -2095,7 +2095,19 @@ void ShellView::HandleCommand(const base::DictValue& command) {
         if (v.is_string()) hosts.push_back(v.GetString());
       }
     }
-    SetContentBlocking(command.FindBool("enabled").value_or(true), std::move(hosts));
+    // "reload": the page whose site was just turned on or off, reloaded once the new rules apply.
+    base::OnceClosure applied;
+    if (const std::string* reload = command.FindString("reload")) {
+      applied = base::BindOnce(
+          [](base::WeakPtr<ShellView> self, std::string page) {
+            if (!self) return;
+            if (auto it = self->pages_.find(page); it != self->pages_.end()) {
+              it->second->contents()->GetController().Reload(content::ReloadType::NORMAL, true);
+            }
+          },
+          weak_factory_.GetWeakPtr(), *reload);
+    }
+    SetContentBlocking(command.FindBool("enabled").value_or(true), std::move(hosts), std::move(applied));
   } else if (type == "safeBrowsing.local") {
     // Melon's list on or off; Google's stays off (no key in this build).
     SetSafeBrowsingConfig(command.FindBool("enabled").value_or(true), false, std::string());

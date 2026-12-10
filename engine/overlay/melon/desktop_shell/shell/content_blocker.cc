@@ -11,6 +11,9 @@
 #include "base/timer/timer.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/barrier_closure.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/logging.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
@@ -18,6 +21,7 @@
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/task/thread_pool.h"
+#include "base/task/bind_post_task.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
@@ -160,7 +164,7 @@ base::FilePath BlocklistFile(const char* name) {
   return MelonHomeDir().AppendASCII("blocklist").AppendASCII(name);
 }
 
-void SetContentBlocking(bool enabled, std::vector<std::string> exceptions) {
+void SetContentBlocking(bool enabled, std::vector<std::string> exceptions, base::OnceClosure done) {
   State& st = Get();
   st.enabled = enabled;
   st.exceptions.clear();
@@ -171,15 +175,19 @@ void SetContentBlocking(bool enabled, std::vector<std::string> exceptions) {
   st.list_time = ListModified();
   WatchList();
   ProfileManager* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
-  if (manager) {
-    for (Profile* profile : manager->GetLoadedProfiles()) {
-      ApplyContentBlocker(profile);
-    }
+  const std::vector<Profile*> profiles = manager ? manager->GetLoadedProfiles() : std::vector<Profile*>();
+  base::RepeatingClosure applied =
+      done ? base::BarrierClosure(profiles.size(), std::move(done)) : base::RepeatingClosure(base::DoNothing());
+  for (Profile* profile : profiles) {
+    ApplyContentBlocker(profile, applied);
   }
 }
 
-void ApplyContentBlocker(Profile* profile) {
+void ApplyContentBlocker(Profile* profile, base::OnceClosure done) {
   extensions::ComponentLoader* loader = profile ? extensions::ComponentLoader::Get(profile) : nullptr;
+  // Runs `done` on every way out, after the caller's own work.
+  base::ScopedClosureRunner finished(
+      done ? base::BindPostTask(base::SequencedTaskRunner::GetCurrentDefault(), std::move(done)) : base::OnceClosure());
   if (!loader) {
     return;
   }
@@ -196,7 +204,7 @@ void ApplyContentBlocker(Profile* profile) {
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
       base::BindOnce(&BuildRules, BlocklistFile("ads.txt"), st.exceptions, dir),
       base::BindOnce(
-          [](base::WeakPtr<Profile> weak, int generation, base::FilePath dir,
+          [](base::WeakPtr<Profile> weak, int generation, base::FilePath dir, base::ScopedClosureRunner finished,
              std::vector<extensions::api::declarative_net_request::Rule> rules) {
             Profile* p = weak.get();
             if (!p || generation != Get().generation || rules.empty()) {
@@ -216,12 +224,13 @@ void ApplyContentBlocker(Profile* profile) {
             }
             const size_t count = rules.size();
             svc->UpdateDynamicRules(*ext, {1, 2}, std::move(rules),
-                                    base::BindOnce([](size_t n, std::optional<std::string> error) {
+                                    base::BindOnce([](size_t n, base::ScopedClosureRunner finished,
+                                                      std::optional<std::string> error) {
                                       LOG(INFO) << "[Melon] CONTENT_BLOCKER: " << n << " rules "
                                                 << (error ? *error : std::string("applied"));
-                                    }, count));
+                                    }, count, std::move(finished)));
           },
-          profile->GetWeakPtr(), generation, dir));
+          profile->GetWeakPtr(), generation, dir, std::move(finished)));
 }
 
 }  // namespace melon
