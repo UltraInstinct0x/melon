@@ -130,11 +130,15 @@ No device available: `cloud.vault.recover { words }`.
 
 Events: `cloud.remote { changes }`, `cloud.status { …cloud.status }`.
 
-## Not covered (yet)
+## Space sharing
 
-Space sharing/grants (`/v1/shares`, `/v1/grants`), the `prefs`/`history`/`extensions`/`passwords` collections
-(`SyncExtras.swift`), Space `location` negotiation (`SpaceLocation.swift`: the shell puts `location` in the Space record),
-Core↔server session hand-off (`remote.cloudSession`) and telemetry.
+`core/src/cloud/shares.ts` keeps the account's shares (`/v1/shares`) after each sync round: a synced Space this computer
+owns (with a folder) is registered, copies follow a share that was stopped or removed, and requests to open a Space are
+listed. `cloud.shares.status` → `{grants, detach, remove, revoke}`; the shell answers a grant with `remote.issueGrant`
+followed by `cloud.shares.issue {grantId, sealed}` (or `cloud.shares.decline`), and reports `cloud.shares.done {spaceId}`
+before it removes or detaches a copy. `cloud.sync.stopSpace` / `resumeSpace` switch one Space's sync off and on.
+
+Space `location` is decided in the shell (`spaceLocation.ts`).
 
 ## Testing
 
