@@ -1623,7 +1623,7 @@ const PAGE_RADIUS = settings.pageCorners;
           ) : (
             <>
               <p className="sub">{(() => { try { return new URL(appAsk.url).host; } catch { return appAsk.url; } })()}</p>
-              <p className="sub">It will be added to Web Apps in this Space and open in its own tab.</p>
+              <p className="sub wrap">It will be added to Web Apps in this Space and open in its own tab.</p>
             </>
           )}
           <div className="buttons">
