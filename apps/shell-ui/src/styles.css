@@ -100,7 +100,7 @@ input:focus-visible {
   position: absolute;
   inset: -80px;
   background-repeat: no-repeat;
-  filter: blur(36px) saturate(1.5);
+  filter: blur(36px) saturate(var(--wallpaper-saturate, 1.5));
 }
 .titlebar {
   grid-column: 2;

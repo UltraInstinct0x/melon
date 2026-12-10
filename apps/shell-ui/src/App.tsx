@@ -251,7 +251,18 @@ export function App({ host }: { host: Host }) {
   );
   const desktopBlurred = (windowState?.blur !== false && settings.material !== "none") || windowState?.backdrop === "wallpaper";
   setDesktopBlurred(desktopBlurred);
-  const surface = surfaceFor(preview ? preview.accent : space?.accent, preview ? preview.accent2 : space?.accent2, background);
+  // The glass tint is calibrated to the Mac's for the backdrops measured (glassMaterial.ts); Mica and Clear keep the
+  // plain tint.
+  const backdrop = !desktopBlurred
+    ? "none"
+    : windowState?.backdrop === "wallpaper"
+      ? "wallpaper"
+      : windowState?.platform === "linux"
+        ? "blur"
+        : windowState?.platform === "windows" && settings.material === "acrylic"
+          ? "acrylic"
+          : undefined;
+  const surface = surfaceFor(preview ? preview.accent : space?.accent, preview ? preview.accent2 : space?.accent2, background, backdrop);
   // What the native shell draws itself (Little Melon, Quick Ask) follows the Space's look: `surface.dark` is dark ink.
   useEffect(() => host.send({ type: "window.look", light: !!surface.dark }), [host, !!surface.dark]);
   // Glass shows the desktop through the system's blur; Flat covers the window, so it needs none.
@@ -796,6 +807,7 @@ const PAGE_RADIUS = settings.pageCorners;
           "--accent": preview ? hexColor(preview.accent) : accentOf(space),
           "--surface": surface.fill,
           "--grain": surface.grain,
+          "--wallpaper-saturate": surface.saturate,
           ...(surface.grain > 0 ? { "--grain-image": `url(${grainImage().url})`, "--grain-size": grainImage().size } : {}),
           "--page-margin": `${settings.pageMargin}px`,
           "--page-radius": `${settings.pageCorners}px`,

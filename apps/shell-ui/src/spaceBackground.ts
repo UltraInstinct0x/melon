@@ -6,6 +6,7 @@
  * blurred through the window, tinted by the Space's color as strongly as See-through leaves it.
  */
 import { useSyncExternalStore } from "react";
+import { glassOverlay, type Backdrop } from "./glassMaterial.js";
 
 export type BackgroundStyle = "flat" | "glass";
 export type BackgroundTone = "dark" | "light";
@@ -329,17 +330,22 @@ export function meshCSS(hex: string | null | undefined, hex2: string | null | un
   return [blob(p.primary, 0.05, 0.08, 0.7), blob(p.warm, 0.62, -0.05, 0.62), blob(p.cool, 0.92, 0.9, 0.72), css(p.base)].join(", ");
 }
 
-/** The window's surface for a Space: what fills the frame, and whether the window shows the desktop through. */
-export function surfaceFor(hex: string | null | undefined, hex2: string | null | undefined, bg: SpaceBackground) {
+/** The window's surface for a Space: what fills the frame, and whether the window shows the desktop through. With a
+ *  `backdrop`, Glass's tint is calibrated for it to look as the Mac's glass (glassMaterial.ts); without (previews, other
+ *  materials) it is the ink at the Mac's tint strength. */
+export function surfaceFor(hex: string | null | undefined, hex2: string | null | undefined, bg: SpaceBackground, backdrop?: Backdrop) {
   const light = bg.tone === "light";
   const accent = accentRGB(hex);
   if (bg.style === "glass") {
-    return { fill: css(glassInk(accent, light), glassTint(bg.seeThrough)), translucent: true, grain: 0, dark: inkIsDark(accent, bg) };
+    const ink = glassInk(accent, light);
+    const tint = backdrop ? glassOverlay(ink, bg.seeThrough, light, backdrop, glassTint(bg.seeThrough)) : { color: ink, alpha: glassTint(bg.seeThrough), saturate: 1 };
+    return { fill: css(tint.color, tint.alpha), translucent: true, grain: 0, dark: inkIsDark(accent, bg), saturate: tint.saturate };
   }
   return {
     fill: hex2 ? meshCSS(hex, hex2, light) : css(frameColor(accent, light)),
     translucent: false,
     grain: grainOpacity(bg),
     dark: inkIsDark(accent, bg),
+    saturate: 1,
   };
 }
