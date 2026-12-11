@@ -6,4 +6,5 @@ rm -rf "$OUTDIR"
 env -u MELON_SOCK node "$REPO/tooling/package-core.mjs" --os linux --arch "$ARCH" --runtime node --out "$OUTDIR"
 mkdir "$OUTDIR/core"
 tar -xzf "$OUTDIR"/melon-service-*.tar.gz -C "$OUTDIR/core" --strip-components 1
+node "$REPO/tooling/fetch-cloudflared.mjs" "linux-$ARCH" "$OUTDIR/core" >&2
 echo "$OUTDIR/core"

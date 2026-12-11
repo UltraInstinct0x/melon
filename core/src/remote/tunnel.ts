@@ -9,9 +9,11 @@
  * tunnel after a failure with bounded exponential backoff and jitter, health-checks the public URL, and reports every new
  * host name (bumping the persisted endpoint generation) so discovery can publish it. LAN and SSH remain as fallbacks.
  *
- * `cloudflared` comes from (in order): `MELON_CLOUDFLARED`, a previously installed verified copy under `<home>/bin`,
- * `cloudflared` on PATH, or a pinned release downloaded from Cloudflare's GitHub releases and checked against the SHA-256
- * digests below (plus Cloudflare's Developer ID signature on macOS) before it is ever executed.
+ * `cloudflared` comes from (in order): `MELON_CLOUDFLARED`, the copy a desktop app ships beside its Core (`<core>/bin`,
+ * tooling/fetch-cloudflared.mjs), a previously installed verified copy under `<home>/bin`, `cloudflared` on PATH, or a
+ * pinned release downloaded from Cloudflare's GitHub releases and checked against the SHA-256 digests below (plus
+ * Cloudflare's Developer ID signature on macOS) before it is ever executed. A computer that can't reach github.com
+ * couldn't publish a tunnel at all without the shipped copy.
  */
 import { EventEmitter } from "node:events";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -19,6 +21,7 @@ import { createHash, randomInt } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { arch, platform } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { logDebug, logWarn } from "../log.js";
 import { probeHello } from "./connection.js";
 
@@ -72,9 +75,21 @@ function onPath(): string | null {
   return p || null;
 }
 
+/** The copy shipped with a desktop app: `bin/` beside the packaged Core's `app/` (this file is app/dist/remote/). */
+function shipped(): string | null {
+  try {
+    const p = fileURLToPath(new URL(`../../../bin/${binName()}`, import.meta.url));
+    return existsSync(p) ? p : null;
+  } catch {
+    return null; // a single-binary build has no files beside it
+  }
+}
+
 /** Find (or install) a cloudflared binary. `allowDownload` false = never touch the network. */
 export async function ensureCloudflared(home: string, allowDownload = true): Promise<string> {
   if (process.env.MELON_CLOUDFLARED) return process.env.MELON_CLOUDFLARED;
+  const bundled = shipped();
+  if (bundled) return bundled;
   const dir = join(home, "bin");
   const local = join(dir, binName());
   const marker = join(dir, "cloudflared.verified");
@@ -82,9 +97,17 @@ export async function ensureCloudflared(home: string, allowDownload = true): Pro
   const sys = onPath();
   if (sys) return sys;
   if (!allowDownload) throw new CloudflaredUnavailableError("cloudflared is not installed");
+  await downloadCloudflared(`${platform()}-${arch()}`, dir);
+  writeFileSync(marker, CLOUDFLARED_VERSION);
+  return local;
+}
+
+/** Download the pinned release for `target` (`<platform>-<arch>`) into `dir`, verified; returns the binary's path. */
+export async function downloadCloudflared(target: string, dir: string): Promise<string> {
+  const os = target.split("-")[0]!;
   // Cloudflare ships no Windows ARM64 build; the x64 one runs under Windows' own emulation there.
-  const asset = ASSETS[`${platform()}-${arch()}`] ?? (platform() === "win32" ? ASSETS["win32-x64"] : undefined);
-  if (!asset) throw new CloudflaredUnavailableError(`no cloudflared build for ${platform()}-${arch()}; install it from https://github.com/cloudflare/cloudflared/releases`);
+  const asset = ASSETS[target] ?? (os === "win32" ? ASSETS["win32-x64"] : undefined);
+  if (!asset) throw new CloudflaredUnavailableError(`no cloudflared build for ${target}; install it from https://github.com/cloudflare/cloudflared/releases`);
   const url = `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/${asset.name}`;
   logDebug("tunnel", `downloading cloudflared ${CLOUDFLARED_VERSION}`);
   const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(180_000) }).catch((e: Error) => {
@@ -95,27 +118,24 @@ export async function ensureCloudflared(home: string, allowDownload = true): Pro
   const body = Buffer.from(await res.arrayBuffer());
   const digest = createHash("sha256").update(body).digest("hex");
   if (digest !== asset.sha256) throw new CloudflaredUnavailableError(`cloudflared download failed verification (sha256 ${digest})`);
+  const name = os === "win32" ? "cloudflared.exe" : "cloudflared";
+  const local = join(dir, name);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const stage = join(dir, `.cloudflared-${process.pid}`);
   rmSync(stage, { recursive: true, force: true });
   mkdirSync(stage, { recursive: true, mode: 0o700 });
-  let staged: string;
+  const staged = join(stage, name);
   if (asset.tgz) {
     writeFileSync(join(stage, "a.tgz"), body);
     const t = spawnSync("tar", ["-xzf", join(stage, "a.tgz"), "-C", stage]);
     if (t.status !== 0) throw new CloudflaredUnavailableError("couldn't unpack cloudflared");
-    staged = join(stage, "cloudflared");
     if (platform() === "darwin") {
       const cs = spawnSync("codesign", ["-dv", "--verbose=2", staged], { encoding: "utf8" });
       if (!`${cs.stderr}`.includes(`TeamIdentifier=${CLOUDFLARE_TEAM_ID}`)) throw new CloudflaredUnavailableError("cloudflared isn't signed by Cloudflare");
     }
-  } else {
-    staged = join(stage, binName());
-    writeFileSync(staged, body);
-  }
+  } else writeFileSync(staged, body);
   chmodSync(staged, 0o755);
   renameSync(staged, local);
-  writeFileSync(marker, CLOUDFLARED_VERSION);
   rmSync(stage, { recursive: true, force: true });
   return local;
 }
@@ -233,6 +253,8 @@ export class QuickTunnel extends EventEmitter {
     try {
       bin = await (this.o.binary ?? (() => ensureCloudflared(this.o.home)))();
     } catch (e) {
+      // Without it there is no address outside this network: never a silent failure.
+      if (this.status.error !== (e as Error).message) logWarn("tunnel", (e as Error).message);
       this.set({ ...this.status, state: "error", error: (e as Error).message });
       return this.retry(true);
     }
