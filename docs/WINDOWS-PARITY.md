@@ -1460,7 +1460,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | F-148 | Check / make default browser | | UI/DayOneCheckIn.swift:105 | Done | SettingsPanel.tsx:230; shell_view.cc:820 |
 | F-149 | Open links from other apps / second launch | | AppDelegate.swift:20-39 | Done | melon_desktop_delegate.cc:133 sets kNoStartupWindow; URL args not routed to a shell tab — breaks default-browser use |
 | F-150 | Updates: check, download, Restart to Update | | Update/Updater.swift:77-229 | Partial | Updates.tsx; Core `appupdate` (signed feed, swap on restart); official feed not wired. The same module now serves Linux (tarball; `managed` hint for .deb) |
-| F-151 | Crash capture + crash notice + send | | Diagnostics/Diagnostics.swift:11-256; UI/SidebarView.swift:1411 | Done | engine emits `app.crashed`; row shown, or sent automatically when Settings ▸ Privacy says so |
+| F-151 | Crash capture + crash notice + send | | Diagnostics/Diagnostics.swift:11-256; UI/SidebarView.swift:1411 | Done | engine emits `app.crashed`; row shown, or sent automatically when Settings ▸ Privacy says so. Windows now runs Crashpad (patch 0003); the dump can go with Report a Problem when turned on |
 | F-152 | Hang watchdog | | Diagnostics/HangWatchdog.swift:13-134 | Partial (Batch 25: UI-thread hang seen; page and renderer paths not driven) | `hang_watchdog.cc` (a thread pings the UI thread; a stall of 0.4 s or more is sampled with SuspendThread + RtlVirtualUnwind and reported as `app.hang` with the dominant `module+0xoffset` stack; Diagnostics sends it when auto-send is on); the shell UI's renderer hung is given one more period, then ended and reloaded; a Core silent to `core.ping` for 30 s is ended and the supervisor restarts it; web pages use Chrome's "Page Unresponsive" dialog. Seen on the VM: `--melon-test-hang=4` logs `the UI thread did not answer for 3.97 s`. The Core ping uses the same code as Linux (verified there). Hooks `--melon-test-hang=<s>`. Not the Mac's "recover state" flow |
 | F-153 | Report a Problem / Request a Feature | | Diagnostics/FeedbackWindow.swift:7-96; AppDelegate.swift:148-149 | Partial | See D-65 |
 | F-154 | Show logs | | AppDelegate.swift:150 | Done | Help ▸ Show Logs in Explorer (`app.revealLogs`) |
@@ -1469,7 +1469,7 @@ Ctrl+K (command bar) exists only on Windows. Windows keys marked "proposed" need
 | F-157 | melon://history and bookmarks (Melon's own HTML) | | Browser/MelonScheme.swift:25-138 | Partial | mapped to chrome:// pages (tools.ts:27-32) |
 | F-158 | melon://settings opens Settings | | Browser/MelonScheme.swift | Done | App.tsx:739 |
 | F-159 | Quit confirm (hold to quit, Warn Before Quitting) | | UI/QuitConfirm.swift:7-111; AppDelegate.swift:153-154 | Done | Ctrl+Shift+Q hold + HUD + Warn Before Quitting (menus/useMenus.ts) |
-| F-160 | Accessibility: labels, keyboard row nav, Reduce Motion, accessibility menu | | UI/Accessibility.swift:7-56; UI/AccessibilityCommands.swift:6-53 | Partial | aria-labels + partial reduced-motion; no row nav; not tested with Narrator |
+| F-160 | Accessibility: labels, keyboard row nav, Reduce Motion, accessibility menu | | UI/Accessibility.swift:7-56; UI/AccessibilityCommands.swift:6-53 | Partial | aria-labels, dialog focus trap + aria-modal, forced-colors CSS, arrow-key rows; UIA tree checked; not tested with Narrator |
 
 ## 9. Totals (2026-12-07)
 

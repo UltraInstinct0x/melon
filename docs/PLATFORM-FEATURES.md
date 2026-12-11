@@ -123,11 +123,11 @@ How to read the evidence:
 | Dock / taskbar badge and download progress | ✅¹ | ✅ | 🟡 | L: signals seen on D-Bus; no dock shown them |
 | Menu-bar / tray icon | — | — | — | None by design |
 | Self-update | ✅¹ | ✅ | ✅ | W: run end to end from a local feed (download, signature, swap, relaunch with the same arguments). L: tarball only; a .deb install is told to use apt |
-| Crash capture and notice | ✅¹ | ◐ | ◐ | W/L: no full minidump. A note with the faulting thread's stack (module + offset), the notice, and the report with it attached were driven. The Mac sends macOS's own report, with all threads |
+| Crash capture and notice | ✅¹ | ✅ | ✅ | W/L: a note with the faulting thread's stack (module + offset), the notice, and a real Crashpad minidump (all threads; Linux ran Crashpad already, Windows needed patch 0003 in `tooling/win/patches`). A forced crash on each VM left the dump, the next start found it, and Report a Problem showed "Crash dump of the last quit" (off by default; sent gzipped only when turned on, the note goes with the log switch). The send to the server itself was not driven from a VM (the Core test covers the attachments). The Mac sends macOS's own report |
 | Hang watchdog | ✅¹ | ✅ | ✅ | W/L: UI thread stall reported (`--melon-test-hang`), hung page shows Page Unresponsive, a hung UI renderer is ended and reloaded |
 | Report a Problem / Request a Feature | ✅¹ | ✅ | ✅ | W/L: sent to a local cloud with the window picture and the log |
 | Opt-in telemetry | ✅¹ | ✅ | ✅ | |
-| Accessibility (keyboard rows, labels, reduced motion) | ✅¹ | ◐ | ◐ | W/L: sidebar rows move with the arrow keys (driven on L); not tried with a screen reader |
+| Accessibility (keyboard rows, labels, reduced motion) | ✅¹ | ◐ | ◐ | W/L: names and roles read back through Windows UIA and Linux AT-SPI (buttons, address field, tab rows, dialogs); dialogs are now modal with focus moved in, trapped and restored; window buttons are out of the Tab order; command bar is a combobox; forced-colors styling (Windows high contrast; screenshot by emulation, not the real theme); reduced motion follows GTK `enable-animations` (driven on L). Not run with Narrator or Orca (nothing was heard) |
 | Packaging | ✅¹ | 🟡 | ✅ | M: DMG and zip. W: zip with `install.ps1`, and an Inno Setup installer (`tooling/win/installer.sh`); install and uninstall driven with a build under a test name, into a clean folder. L: `.deb` (dependencies resolve; not installed, as it would replace the installed copy) and tarball with `install.sh`, installed, run and uninstalled in a clean home |
 | Code signing / notarization | ✅¹ | ❌ | ❌ | Nothing is signed on Windows or Linux (Windows warns on download) |
 | Architecture: arm64 | ✅¹ | ✅ | ✅ | |
