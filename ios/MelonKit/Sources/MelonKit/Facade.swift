@@ -620,6 +620,12 @@ public struct FsEntry: Codable, Hashable, Sendable, Identifiable {
     public var git: String?
     public var id: String { path }
     public var isDirectory: Bool { kind == "dir" }
+
+    public init(path: String, name: String, kind: String) {
+        self.path = path
+        self.name = name
+        self.kind = kind
+    }
 }
 
 public struct AgentRun: Codable, Hashable, Sendable, Identifiable {

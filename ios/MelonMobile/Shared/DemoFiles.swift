@@ -49,6 +49,19 @@ nonisolated enum DemoFiles {
         }
     }
 
+    static func resolve(_ path: String) -> JSON {
+        if path == ".." { return ["path": "/Users/demo/Projects", "kind": "dir"] }
+        if allPaths.contains(path) { return ["path": .string(path), "kind": "file"] }
+        let folders = [".", "Sources", "web", "docs", "web/server", "/Users/demo/Projects", "/Users/demo", "/Users", "/"]
+        return folders.contains(path) ? ["path": .string(path), "kind": "dir"] : .null
+    }
+
+    static func find(_ query: String) -> JSON {
+        let hits = allPaths.filter { ($0 as NSString).lastPathComponent.localizedCaseInsensitiveContains(query) }
+        return ["hits": .array(hits.map { ["path": .string($0), "kind": "file"] }), "total": .number(Double(hits.count)),
+                "scanned": .number(Double(allPaths.count)), "done": true, "truncated": false]
+    }
+
     /// Every file, for `search.files` (a "Did you mean" for a missing one).
     static let allPaths = ["Sources/TabStrip.swift", "web/SpaceCard.tsx", "docs/notes.md", "README.md", "logo.png",
                            "package.json", "web/server/limit.ts"]
