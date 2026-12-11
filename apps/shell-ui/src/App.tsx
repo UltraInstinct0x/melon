@@ -1347,7 +1347,9 @@ const PAGE_RADIUS = settings.pageCorners;
               ]);
             }}
             more={(at) => {
-              showMenu(command, { clientX: at.left, clientY: at.bottom + 4 }, pageControlsMore(menus.ctx, { loadUnpacked: activeId ? () => { setShowControls(false); command({ type: "extension.loadUnpacked", page: activeId }); } : undefined, installFromId: activeId ? () => { setShowControls(false); prompts.askInstall(activeId); } : undefined }));
+              // Every row ends the popover, as it does on macOS (a tab opened by "Show History" would otherwise sit under it).
+              const rows = pageControlsMore(menus.ctx, { loadUnpacked: activeId ? () => command({ type: "extension.loadUnpacked", page: activeId }) : undefined, installFromId: activeId ? () => prompts.askInstall(activeId) : undefined });
+              showMenu(command, { clientX: at.left, clientY: at.bottom + 4 }, rows.map((row) => (row?.run ? { ...row, run: (how) => { setShowControls(false); row.run?.(how); } } : row)));
             }}
             devtools={() => {
               setShowControls(false);
