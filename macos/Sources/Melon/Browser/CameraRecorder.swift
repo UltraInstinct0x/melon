@@ -129,6 +129,7 @@ final class CameraRecorder: NSObject {
             queue.async { session.startRunning(); c.resume() }
         }
         bubble.show(session: s, over: window)
+        NSLog("%@", "[Melon] camera: recording \(device.localizedName), microphone \(audioOut == nil ? "none" : mic?.localizedName ?? "?")")
         return true
     }
 
@@ -172,6 +173,8 @@ private final class CameraSink: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var first: CMTime?
     private var firstSource: CMTime?
     private var finished = false
+    private var pictures = 0, sounds = 0
+    private var lastPicture: CMTime?
 
     init(url: URL, width: Int, height: Int, clock: CMClock?, audio: Bool) throws {
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
@@ -201,24 +204,32 @@ private final class CameraSink: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
         guard !finished, writer.status == .writing else { return }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        // Some webcams stamp their first frames from zero instead of with the clock's time: the file would then start
+        // days (the Mac's uptime) before its sound, and two frames with one stamp end the writer, losing the whole clip.
+        let now = CMClockGetTime(clock ?? CMClockGetHostTimeClock())
+        guard pts.isValid, abs(pts.seconds - now.seconds) < 60 else { return }
         if let fmt = CMSampleBufferGetFormatDescription(sampleBuffer), CMFormatDescriptionGetMediaType(fmt) == kCMMediaType_Audio {
             // Sound from before the first picture is dropped (the file starts with the camera).
             guard let audioInput, let firstSource, CMTimeCompare(pts, firstSource) >= 0, audioInput.isReadyForMoreMediaData else { return }
-            audioInput.append(sampleBuffer)
+            if audioInput.append(sampleBuffer) { sounds += 1 }
             return
         }
+        // The writer takes frames in order only.
+        if let lastPicture, CMTimeCompare(pts, lastPicture) <= 0 { return }
+        lastPicture = pts
         if first == nil {
             writer.startSession(atSourceTime: pts)
             firstSource = pts
             // On the host clock, the one the screen capture stamps its frames with.
             first = clock.map { CMSyncConvertTime(pts, from: $0, to: CMClockGetHostTimeClock()) } ?? pts
         }
-        if input.isReadyForMoreMediaData { input.append(sampleBuffer) }
+        if input.isReadyForMoreMediaData, input.append(sampleBuffer) { pictures += 1 }
     }
 
     /// Finish the file (after the session stopped). The first frame's host time, or nil when there was none.
     func finish() async -> CMTime? {
         finished = true
+        NSLog("%@", "[Melon] camera: \(pictures) frames, \(audioInput == nil ? "no microphone" : "\(sounds) pieces of sound")")
         guard let first, writer.status == .writing else { writer.cancelWriting(); return nil }
         input.markAsFinished()
         audioInput?.markAsFinished()
