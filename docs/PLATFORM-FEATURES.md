@@ -1,6 +1,6 @@
 # Feature matrix: macOS, Windows, Linux
 
-State of `main` on 2026-12-09. Details behind the Windows and Linux cells: `docs/WINDOWS-PARITY.md` and
+State of `main` on 2026-12-11. Details behind the Windows and Linux cells: `docs/WINDOWS-PARITY.md` and
 `docs/LINUX-PARITY.md` (older rows there can lag behind the code).
 
 | Mark | Meaning |
@@ -25,7 +25,7 @@ How to read the evidence:
 | Chromium browsing, tabs, reopen closed, MRU switcher, session and lazy restore | ✅¹ | ✅ | ✅ | |
 | Pinned tabs, Favorites, nested folders, archive and auto-archive | ✅¹ | ✅ | ✅ | |
 | Tab memory (sleep, Memory Saver, freezing, discard) | ✅¹ | ✅ | ✅ | W/L: Memory Saver on by default; discard and reload in place checked; a hidden or background tab counts as hidden. A pinned tab's return to its page checked on L. Freezing is switched on but was not watched happen |
-| Sidebar: layout, drag and drop, hide, float at the left edge | ✅¹ | ✅ | ✅ | |
+| Sidebar: layout, drag and drop, hide, float at the left edge | ✅¹ | ✅ | ✅ | The floating sidebar's edge resizes it too. W: resizing it not driven |
 | Sidebar: multi-select | ✅¹ | ✅ | ✅ | |
 | Address bar in the sidebar | ✅¹ | ◐ | ◐ | W/L: split panes have small labels and a lone page runs up to a thin strip kept for the window buttons (they are on the right, over the page; left-hand buttons on L not tried) |
 | Splits (2-D grid, header drag, resize, persistence) | ✅¹ | ✅ | ✅ | W: header drag and split-row drag were not re-driven in the latest passes |
@@ -49,7 +49,7 @@ How to read the evidence:
 | Per-Space profiles (cookies, extensions) | ✅¹ | ✅ | ✅ | |
 | Noise look: space colour and grain | ✅¹ | ✅ | ✅ | |
 | Glass look | ✅¹ | 🟡 | ◐ | W: system acrylic/Mica; the VM cannot blur, so the blur is unseen. L: GNOME shows the desktop unblurred or a blurred copy of the wallpaper; KDE X11 blur never run on Plasma; KDE Wayland blur not requested |
-| Light and dark Spaces | ✅¹ | ✅ | ✅ | |
+| Light and dark Spaces | ✅¹ | ✅ | ✅ | Tools follow the Space's background, and open ones change with it |
 
 ## Page features
 
@@ -75,7 +75,7 @@ How to read the evidence:
 | Picture in Picture, auto PiP | ✅¹ | ✅ | ✅ | |
 | Now Playing card, tab audio and mute | ✅¹ | 🟡 | ✅ | W/L: the Mac's card |
 | Cast to TVs | 🟡 | 🟡 | 🟡 | No Cast device tested |
-| Protected video (Widevine) | 🟡 | ✅ | ✅ | All: Google's module taken from an installed Google Chrome; Windows falls back to Microsoft Edge's copy. W/L: ARM64 DRM test stream played with Chrome's module supplied by `MELON_WIDEVINE_DIR`; finding an installed Chrome, x64 and services that require a verified browser are untested |
+| Protected video (Widevine) | 🟡 | ✅ | 🟡 | All: Google's module taken from an installed Google Chrome; Windows falls back to Microsoft Edge's copy. W: the installed app used Edge's copy (key session opened). W/L: ARM64 DRM test stream played with Chrome's module supplied by `MELON_WIDEVINE_DIR`. L: needs an installed Google Chrome, which Google does not ship for ARM64. x64 and services that require a verified browser are untested |
 | Permission prompts, per-site controls, page dialogs, leave-page warning | ✅¹ | ✅ | ✅ | L: camera and microphone prompts not seen (no devices) |
 | Web notifications | ✅¹ | ✅ | ✅ | |
 | Device choosers (USB, serial, HID), screen share picker | 🟡 | 🟡 | 🟡 | No devices tested |
@@ -100,7 +100,7 @@ How to read the evidence:
 | Remote SSH Space (host check, password, runtime install, folder browser) | ✅¹ | ✅ | ✅ | L as the client: host check, runtime install, folder browser, terminal, git, a 100 MB upload, reconnect after a dropped and a frozen connection, terminal restored after a restart. Password sign-in was not re-driven on L |
 | Adding a server over SSH in Connections | ✅¹ | ✅ | ✅ | W: through a forwarded port |
 | Melon Server: pairing, approval, authorized devices, revoke | ✅¹ | ✅ | ✅ | |
-| Routes: Quick Tunnel | ✅¹ | ✅ | ✅ | The apps ship `cloudflared`, so hosting no longer needs GitHub (the Windows VM can't reach it). 2026-12-10: Windows→Linux, Linux→Windows and Mac→Linux through the tunnel with direct unreachable, on a local cloud. Installed apps need new builds |
+| Routes: Quick Tunnel | ✅¹ | ✅ | ✅ | Works on a network with only IPv6 (2026-12-11, checked between the installed Windows and Linux apps). The apps ship `cloudflared`, so hosting no longer needs GitHub (the Windows VM can't reach it). 2026-12-10: Windows→Linux, Linux→Windows and Mac→Linux through the tunnel with direct unreachable, on a local cloud. Installed apps need new builds |
 | Routes: direct / LAN | ✅¹ | 🟡 | ✅ | W: listens and shows its addresses, but Windows Firewall blocks it until allowed at its prompt (Connections says so); a connection after allowing was not tested. L: the Mac reached a Linux server directly over the VM network. The two VMs are on separate virtual networks, so not VM to VM, and not on a physical LAN |
 | Server and remote runtime updates | ✅¹ | ✅ | ✅ | Over SSH between test builds, without downgrading. A server downloading a published release itself could not be tested (nothing was released) |
 | Account sign-in by emailed code | ✅¹ | ✅ | ✅ | |
