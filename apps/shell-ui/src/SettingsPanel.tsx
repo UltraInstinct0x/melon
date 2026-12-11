@@ -261,11 +261,19 @@ function GeneralPane({ settings, change, host }: Props) {
 function DefaultBrowser({ host }: { host: Host }) {
   const [isDefault, setIsDefault] = useState<boolean | null>(null);
   const [asking, setAsking] = useState(false);
+  // The browser links open in until then, and whether the system's settings were opened without the choice being made.
+  const [current, setCurrent] = useState<string>();
+  const [tried, setTried] = useState(false);
+  const askedRef = useRef(false);
   useEffect(() => {
     const stop = host.listen((e) => {
       if (e.type === "browser.default") {
         setIsDefault(e.isDefault);
-        if (e.isDefault) setAsking((was) => (was && track("default_browser_set", { ok: true }), false));
+        setCurrent(e.current);
+        if (e.isDefault) {
+          setAsking((was) => (was && track("default_browser_set", { ok: true }), false));
+          setTried(false);
+        } else if (askedRef.current) setTried(true);
       }
     });
     host.send({ type: "browser.default" });
@@ -288,7 +296,13 @@ function DefaultBrowser({ host }: { host: Host }) {
           icon="link"
           iconColor={isDefault ? "#6FD3A8" : undefined}
           title={isDefault ? "Melon is your default browser" : "Make Melon the default browser"}
-          detail={isDefault ? "Links from Mail, Teams and other apps open in Melon." : `Links from other apps open in another browser now. ${onLinux ? "Your desktop may ask you to confirm." : "Windows asks you to confirm."}`}
+          detail={
+            isDefault
+              ? "Links from Mail, Teams and other apps open in Melon."
+              : tried && !onLinux
+                ? "Windows only lets you make this choice yourself: in Default apps, open Melon and press Set default."
+                : `Links from other apps open in ${current ?? "another browser"} now. ${onLinux ? "Your desktop may ask you to confirm." : "Windows asks you to confirm."}`
+          }
         >
           {isDefault ? (
             <span className="sd-ok">
@@ -299,10 +313,11 @@ function DefaultBrowser({ host }: { host: Host }) {
               disabled={asking}
               onClick={() => {
                 setAsking(true);
+                askedRef.current = true;
                 host.send({ type: "browser.makeDefault" });
               }}
             >
-              {asking ? "Waiting…" : "Make Default"}
+              {asking ? "Waiting…" : tried ? "Open Default Apps" : "Make Default"}
             </SoftButton>
           )}
         </Row>

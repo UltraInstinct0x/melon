@@ -350,7 +350,7 @@ export type Event =
   /** The bookmarks Chrome's importer read (Firefox, a bookmarks file): the shell makes them a pinned folder. */
   | { type: "import.bookmarks"; items: readonly { url: string; title: string; path: readonly string[] }[] }
   | { type: "import.done"; ok: boolean; reason?: "locked" | "timeout"; counts?: Partial<Record<ImportItem, number>> }
-  | { type: "browser.default"; isDefault: boolean }
+  | { type: "browser.default"; isDefault: boolean; /** The browser links open in now, when it is not Melon. */ current?: string }
   /** Memory Saver (browser-wide) and search suggestions (every Space's profile), as Chromium has them. */
   | ({ type: "prefs.state"; safeBrowsingKey?: boolean } & Record<ChromePref, boolean> & Partial<Record<ChromePrivacyPref, boolean>>)
   | { type: "translate.result"; id: string; result?: unknown }
@@ -494,7 +494,7 @@ export interface ImportSource {
   index: number;
   name: string;
   profile: string;
-  kind: "edge" | "firefox" | "ie" | "safari" | "file" | "other" | "arc" | "chromium";
+  kind: "edge" | "firefox" | "ie" | "safari" | "file" | "other" | "arc" | "chromium" | "passwords";
   items: ImportItem[];
 }
 

@@ -106,6 +106,9 @@
 #include "melon/desktop_shell/shell/extension_actions.h"
 #include "ui/events/event_constants.h"
 #include "chrome/browser/shell_integration.h"
+#include "chrome/browser/file_select_helper.h"
+#include "content/public/browser/file_select_listener.h"
+#include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "chrome/browser/ui/browser.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "melon/desktop_shell/shell/clean_link.h"
@@ -560,6 +563,13 @@ class ShellUIContentsDelegate : public content::WebContentsDelegate {
                                   const url::Origin&,
                                   blink::mojom::MediaStreamType) override {
     return true;
+  }
+  // The UI's own file pickers (a Space's image, a passwords file to import): Chrome's chooser, as a tab's <input type=file> has.
+  // Without it the picker is cancelled the moment it opens.
+  void RunFileChooser(content::RenderFrameHost* frame,
+                      scoped_refptr<content::FileSelectListener> listener,
+                      const blink::mojom::FileChooserParams& params) override {
+    FileSelectHelper::RunFileChooser(frame, std::move(listener), params);
   }
   // The UI's renderer ignores input: see ShellView::UIUnresponsive.
   void RendererUnresponsive(content::WebContents* source,
@@ -2552,9 +2562,27 @@ void ShellView::HandleCommand(const base::DictValue& command) {
   } else if (type == "browser.default" || type == "browser.makeDefault") {
     auto reply = base::BindOnce(
         [](base::WeakPtr<ShellView> self, shell_integration::DefaultWebClientState state) {
-          if (self) {
-            self->SendEvent(EventOf("browser.default").Set("isDefault", state == shell_integration::IS_DEFAULT));
+          if (!self) {
+            return;
           }
+          // The browser links open in when it is not Melon ("Links from other apps open in Microsoft Edge now"). Looked up
+          // off the UI thread: Windows asks its file associations, Linux reads a desktop file.
+          const bool is_default = state == shell_integration::IS_DEFAULT;
+          base::ThreadPool::PostTaskAndReplyWithResult(
+              FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+              base::BindOnce([] { return base::UTF16ToUTF8(shell_integration::GetApplicationNameForScheme(GURL("https://example.com"))); }),
+              base::BindOnce(
+                  [](base::WeakPtr<ShellView> self, bool is_default, std::string current) {
+                    if (self) {
+                      base::DictValue event = EventOf("browser.default");
+                      event.Set("isDefault", is_default);
+                      if (!is_default && !current.empty()) {
+                        event.Set("current", current);
+                      }
+                      self->SendEvent(std::move(event));
+                    }
+                  },
+                  self, is_default));
         },
         weak_factory_.GetWeakPtr());
     auto worker = base::MakeRefCounted<shell_integration::DefaultBrowserWorker>();
@@ -4275,6 +4303,7 @@ void ShowShellWindow(Profile* profile,
   std::string note;
   if (base::GetFileInfo(crash_file, &info) && base::ReadFileToString(crash_file, &note)) {
     base::DeleteFile(crash_file);
+    const std::string dump = CrashDumpFor(info.last_modified);
     // The first line says what crashed (the notice, the report's title); the stack under it goes with a report.
     PreviousCrash() = base::DictValue()
                           .Set("id", base::StrCat({BUILDFLAG(IS_WIN) ? "win-" : "linux-", base::NumberToString(
@@ -4282,6 +4311,16 @@ void ShowShellWindow(Profile* profile,
                           .Set("process", "Melon")
                           .Set("message", note.substr(0, note.find('\n')))
                           .Set("stack", note);
+    // Kept for the Core, which attaches it to the next Report a Problem (the dump only when the person turns that on).
+    base::DictValue last = PreviousCrash()->Clone();
+    last.Set("time", static_cast<double>(info.last_modified.InMillisecondsSinceUnixEpoch()));
+    if (!dump.empty()) {
+      last.Set("dump", dump);
+    }
+    std::string json;
+    if (base::JSONWriter::Write(last, &json)) {
+      base::WriteFile(dir.AppendASCII("melon-last-crash.json"), json);
+    }
   }
   WatchForCrashes(crash_file);
   if (base::CommandLine::ForCurrentProcess()->HasSwitch("melon-test-crash")) {
@@ -4293,7 +4332,6 @@ void ShowShellWindow(Profile* profile,
   OpenWindow(profile, WindowRole::kPrimary, GURL(), nullptr);
 }
 
-    const std::string dump = CrashDumpFor(info.last_modified);
 void OpenShellWindow(Profile* profile, WindowRole role, const GURL& open, ShellView* near) {
   // With the first window gone, the next ordinary one keeps the session.
   if (role == WindowRole::kSecondary &&
@@ -4301,16 +4339,6 @@ void OpenShellWindow(Profile* profile, WindowRole role, const GURL& open, ShellV
     role = WindowRole::kPrimary;
   }
   const gfx::Rect bounds = near && near->GetWidget() ? near->GetWidget()->GetRestoredBounds() : gfx::Rect();
-    // Kept for the Core, which attaches it to the next Report a Problem (the dump only when the person turns that on).
-    base::DictValue last = PreviousCrash()->Clone();
-    last.Set("time", static_cast<double>(info.last_modified.InMillisecondsSinceUnixEpoch()));
-    if (!dump.empty()) {
-      last.Set("dump", dump);
-    }
-    std::string json;
-    if (base::JSONWriter::Write(last, &json)) {
-      base::WriteFile(dir.AppendASCII("melon-last-crash.json"), json);
-    }
   OpenWindow(profile, role, open, near && near->GetWidget() ? &bounds : nullptr);
 }
 

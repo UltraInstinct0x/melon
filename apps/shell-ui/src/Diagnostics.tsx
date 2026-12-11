@@ -639,6 +639,7 @@ export function useDayOneCheckIn(allowed: boolean, busy: boolean): [boolean, () 
 /** "A day with Melon": make it the default browser (when it isn't), and what would make it better. */
 export const CheckInDialog = forwardRef<HTMLDivElement, { host: Host; close(): void }>(function CheckInDialog({ host, close }, ref) {
   const [isDefault, setIsDefault] = useState<boolean>();
+  const [current, setCurrent] = useState<string>();
   const [asking, setAsking] = useState(false);
   const [comment, setComment] = useState("");
   const [email, setEmail] = useState("");
@@ -653,6 +654,7 @@ export const CheckInDialog = forwardRef<HTMLDivElement, { host: Host; close(): v
     const stop = host.listen((e) => {
       if (e.type !== "browser.default") return;
       setIsDefault(e.isDefault);
+      setCurrent(e.current);
       setWasDefault((was) => was ?? (track("checkin_shown", { is_default: e.isDefault }), e.isDefault));
       if (e.isDefault) setAsking(false);
     });
@@ -710,7 +712,7 @@ export const CheckInDialog = forwardRef<HTMLDivElement, { host: Host; close(): v
                 </span>
                 <div>
                   <b>{isDefault ? "Melon is your default browser" : "Make Melon your default browser"}</b>
-                  <small>{isDefault ? "Links from other apps open in Melon." : `Links from other apps open in another browser now. ${onLinux ? "Your desktop may ask you to confirm." : "Windows asks you to confirm."}`}</small>
+                  <small>{isDefault ? "Links from other apps open in Melon." : `Links from other apps open in ${current ?? "another browser"} now. ${onLinux ? "Your desktop may ask you to confirm." : "Windows asks you to confirm."}`}</small>
                 </div>
                 {!isDefault && (
                   <button
