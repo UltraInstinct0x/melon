@@ -19,6 +19,7 @@
 #include "third_party/boringssl/src/include/openssl/md5.h"
 #include "base/memory/ref_counted.h"
 #include "base/strings/string_util.h"
+#include "base/strings/stringprintf.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/download/download_prefs.h"
 #include "chrome/browser/download/drag_download_item.h"
@@ -55,6 +56,9 @@
 #else
 #include <fcntl.h>
 
+#include "base/environment.h"
+#include "base/nix/xdg_util.h"
+#include "base/time/time.h"
 #include "base/files/scoped_file.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/strings/escape.h"
@@ -339,17 +343,20 @@ void OpenWithPortal(base::ScopedFD fd) {
 #endif
 
 // "Open With…": the system's own chooser of the apps that open the file.
-void OpenWith(const base::FilePath& path) {
+void OpenWith(const base::FilePath& path, [[maybe_unused]] gfx::NativeWindow window) {
 #if BUILDFLAG(IS_WIN)
+  // The dialog belongs to the window, so it opens in front of it instead of behind whatever has the foreground.
+  aura::WindowTreeHost* host = window ? window->GetHost() : nullptr;
+  const HWND parent = host ? host->GetAcceleratedWidget() : nullptr;
   base::ThreadPool::CreateCOMSTATaskRunner({base::MayBlock(), base::TaskPriority::USER_BLOCKING})
       ->PostTask(FROM_HERE, base::BindOnce(
-                                [](base::FilePath path) {
+                                [](base::FilePath path, HWND parent) {
                                   OPENASINFO info = {};
                                   info.pcszFile = path.value().c_str();
                                   info.oaifInFlags = OAIF_ALLOW_REGISTRATION | OAIF_EXEC;
-                                  ::SHOpenWithDialog(nullptr, &info);
+                                  ::SHOpenWithDialog(parent, &info);
                                 },
-                                path));
+                                path, parent));
 #else
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING},
@@ -372,6 +379,44 @@ void MoveToTrash(const base::FilePath& path) {
   op.pFrom = from.c_str();
   op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT;
   ::SHFileOperationW(&op);
+#else
+  // The FreeDesktop trash (what Files, KDE and the others share): the file under Trash/files, with a .trashinfo beside it
+  // in Trash/info saying where it came from and when, so "Put Back" finds the way.
+  std::unique_ptr<base::Environment> env = base::Environment::Create();
+  const base::FilePath trash = base::nix::GetXDGDirectory(env.get(), "XDG_DATA_HOME", ".local/share").Append("Trash");
+  const base::FilePath files = trash.Append("files");
+  const base::FilePath info = trash.Append("info");
+  if (!base::CreateDirectory(files) || !base::CreateDirectory(info)) {
+    return;
+  }
+  base::SetPosixFilePermissions(trash, 0700);
+  const base::Time::Exploded now = [] {
+    base::Time::Exploded exploded;
+    base::Time::Now().LocalExplode(&exploded);
+    return exploded;
+  }();
+  const std::string record = base::StringPrintf(
+      "[Trash Info]\nPath=%s\nDeletionDate=%04d-%02d-%02dT%02d:%02d:%02d\n",
+      base::EscapePath(path.value()).c_str(), now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
+  // A name not in the trash yet: the info file is created first (exclusively), which reserves it.
+  for (int attempt = 0; attempt < 1000; ++attempt) {
+    const std::string name = attempt == 0 ? path.BaseName().value() : base::StringPrintf("%s.%d", path.BaseName().value().c_str(), attempt);
+    const base::FilePath record_path = info.Append(name + ".trashinfo");
+    const base::FilePath target = files.Append(name);
+    if (base::PathExists(target)) {
+      continue;
+    }
+    base::File reserve(record_path, base::File::FLAG_CREATE | base::File::FLAG_WRITE);
+    if (!reserve.IsValid()) {
+      continue;
+    }
+    const bool wrote = reserve.WriteAtCurrentPosAndCheck(base::as_byte_span(record));
+    reserve.Close();
+    if (!wrote || !base::Move(path, target)) {
+      base::DeleteFile(record_path);
+    }
+    return;
+  }
 #endif
 }
 
@@ -504,7 +549,7 @@ void DownloadWatcher::Act(const std::string& guid,
     ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste)
         .WriteFilenames(ui::FileInfosToURIList({ui::FileInfo(item->GetTargetFilePath(), base::FilePath())}));
   } else if (action == "openWith" && item->GetState() == download::DownloadItem::COMPLETE) {
-    OpenWith(item->GetTargetFilePath());
+    OpenWith(item->GetTargetFilePath(), window);
   } else if (action == "trash" && item->GetState() == download::DownloadItem::COMPLETE) {
     // To the Recycle Bin (the Mac's Trash), then off the list.
     base::ThreadPool::PostTaskAndReply(
