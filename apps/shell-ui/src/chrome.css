@@ -1021,6 +1021,10 @@
   display: flex;
   flex-direction: column;
 }
+.dl-pop:focus-visible {
+  /* The list takes the keyboard when it opens, but the popover has no ring (DownloadsPopover). */
+  outline: none;
+}
 .dl-pop button {
   color: inherit;
 }
