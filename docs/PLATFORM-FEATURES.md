@@ -45,7 +45,7 @@ How to read the evidence:
 | Feature | macOS | Windows | Linux | Notes |
 |---|---|---|---|---|
 | Spaces: create, edit, icons, colours, switcher, reorder, move tabs | ✅¹ | ✅ | ✅ | L: reordering by dragging a switcher tile was not driven |
-| Space folder | ✅¹ | ✅ | ✅ | Native folder chooser |
+| Space folder | ✅¹ | ✅ | ✅ | W/L: the Mac's folder browser (places, drives, path bar) and the system chooser. As on the Mac, a Space is moved to another computer only from that computer |
 | Per-Space profiles (cookies, extensions) | ✅¹ | ✅ | ✅ | |
 | Noise look: space colour and grain | ✅¹ | ✅ | ✅ | |
 | Glass look | ✅¹ | 🟡 | ◐ | W: system acrylic/Mica; the VM cannot blur, so the blur is unseen. L: GNOME shows the desktop unblurred or a blurred copy of the wallpaper; KDE X11 blur never run on Plasma; KDE Wayland blur not requested |

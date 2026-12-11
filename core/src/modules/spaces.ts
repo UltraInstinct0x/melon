@@ -5,11 +5,13 @@
  */
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
+import { listLocalDir } from "./localFolders.js";
 
 export const spacesModule: ModuleFactory = (ctx: CoreContext): CoreModule => ({
   name: "spaces",
   handlers: {
     "spaces.list": () => ctx.store.listSpaces(),
+    "local.listDir": ({ path }) => listLocalDir(path),
     "spaces.get": ({ id }) => ctx.store.getSpace(id),
     "spaces.create": async (params) => {
       const space = await ctx.store.createSpace(params);

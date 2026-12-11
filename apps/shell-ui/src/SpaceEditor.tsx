@@ -12,7 +12,7 @@ import { locationOf as savedLocation } from "./spaceLocation.js";
 import type { StopMode } from "./Sync.js";
 import type { Environment } from "./Connections.js";
 import { callCore } from "./core.js";
-import { editSshConfig, RemoteHostSetup } from "./RemoteHostSetup.js";
+import { editSshConfig, FolderBrowser, RemoteHostSetup } from "./RemoteHostSetup.js";
 import { showMenu, type MenuEntry } from "./menu.js";
 import { Line, type LineName } from "./settingsKit.js";
 import { backgroundString, DEFAULT_BACKGROUND, grainImage, parseBackground, surfaceFor, type BackgroundStyle, type BackgroundTone, type SpaceBackground } from "./spaceBackground.js";
@@ -159,7 +159,7 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
   const [newProfile, setNewProfile] = useState(false);
   const iconFile = useRef<HTMLInputElement>(null);
   const [servers, setServers] = useState<readonly Environment[]>([]);
-  const [sub, setSub] = useState<"local" | "remote" | { device: AccountDevice } | null>(null);
+  const [sub, setSub] = useState<"local" | "remote" | null>(null);
   // The account's other devices running Melon (the synced device directory), for "Folder on <device>…".
   const [devices, setDevices] = useState<AccountDevice[]>([]);
   // The test harness's way into the location dialogs (tooling/win/scenarios/remote.ps1).
@@ -521,7 +521,6 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
                 menuAt(e.currentTarget, [
                   { label: "Folder on This PC…", run: () => setSub("local") },
                   { label: "Remote Server (SSH)…", run: () => setSub("remote") },
-                  ...(space && devices.length ? [null, ...devices.map((d) => ({ label: `Folder on ${d.name}…`, run: () => setSub({ device: d }) }))] : []),
                   ...(location.kind !== "none" ? [null, { label: "Remove Location", run: () => setLocation({ kind: "none" }) }] : []),
                 ])
               }
@@ -658,20 +657,6 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
           recents={localRecents}
           done={(path) => {
             setLocation({ kind: "local", path });
-            setSub(null);
-          }}
-          cancel={() => setSub(null)}
-        />
-      )}
-      {sub && typeof sub === "object" && (
-        <LocalFolderDialog
-          host={host}
-          device={sub.device.name}
-          initial={location.kind === "server" && location.deviceId === sub.device.deviceId ? location.path : (sub.device.home ?? "")}
-          recents={[]}
-          done={(path) => {
-            const d = sub.device;
-            setLocation({ kind: "server", environmentId: d.serverId, path, name: d.name, deviceId: d.deviceId });
             setSub(null);
           }}
           cancel={() => setSub(null)}
@@ -991,9 +976,22 @@ function DialogFrame(p: { title: string; subtitle: string; glyph: LineName; heig
   );
 }
 
-function LocalFolderDialog({ host, initial, recents, done, cancel, device }: { host: Host; initial: string; recents: string[]; done(path: string): void; cancel(): void; device?: string }) {
+const PLACE_GLYPHS: Record<string, LineName> = {
+  Code: "chevron.left.forwardslash.chevron.right", GitHub: "arrow.triangle.branch",
+  Desktop: "menubar.dock.rectangle", Documents: "doc", Downloads: "arrow.down.circle",
+};
+type LocalListing = { path: string; dirs: string[]; home: string; places: { title: string; path: string; kind: "home" | "folder" | "disk" | "drive" }[] };
+
+/** A folder on this computer (SpaceLocationDialogs.swift LocalFolderDialog): browsed here, or picked in the system's chooser. */
+function LocalFolderDialog({ host, initial, recents, done, cancel }: { host: Host; initial: string; recents: string[]; done(path: string): void; cancel(): void }) {
   const [path, setPath] = useState(initial);
   const p = path.trim();
+  // The first reading tells where home is and which places there are; the browser starts once it is in.
+  const [at, setAt] = useState<LocalListing | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    void callCore<LocalListing>(host, "local.listDir", {}, 10_000).then(setAt, () => setFailed(true));
+  }, [host]);
   // The system's own folder chooser (macOS "Choose in Finder…"): the folder picked there is used straight away.
   const asked = useRef("");
   const chosen = useRef(done);
@@ -1011,55 +1009,42 @@ function LocalFolderDialog({ host, initial, recents, done, cancel, device }: { h
     asked.current = crypto.randomUUID();
     host.send({ type: "dialog.pickFolder", token: asked.current, initial: p });
   };
+  const name = !p ? "" : p === at?.home ? "Home" : lastPart(p) || p;
   return (
     <DialogFrame
-      title={device ? `Folder on ${device}` : "Project Folder"}
-      subtitle={device ? `The Space moves there: terminals, agents and files open in this folder on ${device}, which has to be on and running Melon.` : "Terminals, agents and files in this Space open in this folder on this PC."}
+      title="Project Folder"
+      subtitle="Terminals, agents and files in this Space open in this folder on this PC."
       glyph="folder"
       height={470}
       cancel={cancel}
       submit={() => p && done(p)}
       footer={
         <>
-          {!device && (
-            <button type="button" className="se-button" onClick={choose}>
-              Choose in {FILE_MANAGER}…
-            </button>
-          )}
+          <button type="button" className="se-button" onClick={choose}>
+            Choose in {FILE_MANAGER}…
+          </button>
           <span className="se-grow" />
           <button type="button" className="se-button" style={{ minWidth: 96 }} onClick={cancel}>
             Cancel
           </button>
           <button type="button" className="se-button prominent" style={{ minWidth: 128, maxWidth: 252 }} disabled={!p} onClick={() => done(p)}>
-            <span className="se-ellipsis">Use “{folderName(p)}”</span>
+            <span className="se-ellipsis">Use “{name}”</span>
           </button>
         </>
       }
     >
-      <div className="se-step">
-        <h6>Folder</h6>
-        <label className="se-input mono">
-          <Line name="folder" size={13} />
-          <input autoFocus value={path} placeholder={device ? "The folder's full path on that computer" : "C:\\Users\\you\\Projects\\app"} spellCheck={false} onChange={(e) => setPath(e.target.value)} />
-        </label>
-      </div>
-      {recents.length > 0 && (
-        <div className="se-step">
-          <h6>Recent</h6>
-          <div className="se-list">
-            {recents.map((r) => (
-              <button key={r} type="button" className={r === p ? "se-list-row on" : "se-list-row"} title={r} onClick={() => setPath(r)} onDoubleClick={() => done(r)}>
-                <Line name="clock" size={13} />
-                <span className="se-list-text">
-                  <strong>{lastPart(r)}</strong>
-                  <small>{r}</small>
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
+      {at ? (
+        <FolderBrowser
+          path={path}
+          setPath={setPath}
+          home={at.home}
+          places={at.places.map((x) => ({ title: x.title, path: x.path, glyph: x.kind === "home" ? "house" : x.kind === "disk" ? "internaldrive" : x.kind === "drive" ? "externaldrive" : (PLACE_GLYPHS[x.title] ?? "folder") }))}
+          recents={recents.map((r) => ({ title: lastPart(r), glyph: "clock", path: r }))}
+          list={(dir) => callCore<LocalListing>(host, "local.listDir", { path: dir }, 10_000).catch(() => null)}
+        />
+      ) : (
+        <p className="se-footnote">{failed ? `This PC's folders couldn't be read. Use “Choose in ${FILE_MANAGER}”.` : "Reading…"}</p>
       )}
-      <p className="se-footnote">{device ? "Type or paste the folder's full path. Terminals, agents and files open there." : "Choose a folder, or type or paste its full path. Terminals, agents and files open there."}</p>
     </DialogFrame>
   );
 }

@@ -534,15 +534,31 @@ const Message = ({ children }: { children: ReactNode }) => <p className="se-mess
 
 // MARK: - Folder browser (SpaceLocationDialogs.swift FolderBrowser)
 
+type Place = { title: string; glyph: LineName; path: string };
+
+const separator = (x: string) => (/^[A-Za-z]:|^\\\\/.test(x) ? "\\" : "/");
+/** The top of the path's tree: a drive, a Windows share, or "/". */
+const rootOf = (x: string) => (separator(x) === "/" ? "/" : (/^[A-Za-z]:\\?|^\\\\[^\\]+\\[^\\]+/.exec(x)?.[0] ?? x));
+const standard = (x: string) => (x.length > rootOf(x).length && x.endsWith(separator(x)) ? x.slice(0, -1) : x);
+const nameOf = (x: string) => (x === rootOf(x) ? x : x.split(separator(x)).pop() || x);
+const join = (a: string, b: string) => (a.endsWith(separator(a)) ? a + b : a + separator(a) + b);
+const parent = (x: string) => {
+  const root = rootOf(x);
+  const at = standard(x).lastIndexOf(separator(x));
+  return at < root.length ? root : x.slice(0, at);
+};
+
 /**
  * Folders the way Finder's column shows them, in one pane: a path bar whose every folder is a button, the subfolders of
  * where you are (click one to go in), and places on the left. `list` reads one folder on the host.
  */
-function FolderBrowser(p: {
+export function FolderBrowser(p: {
   path: string;
   setPath(p: string): void;
   home: string | null;
-  recents: { title: string; glyph: LineName; path: string }[];
+  recents: Place[];
+  /** The places beside the list (a server's: Home and Root). */
+  places?: Place[];
   list(dir: string): Promise<Listing | null>;
 }) {
   const [listing, setListing] = useState<Listing | null>(null);
@@ -573,24 +589,25 @@ function FolderBrowser(p: {
   }, []);
 
   const expand = (x: string) => (!home ? x : x === "~" ? home : x.startsWith("~/") ? home + x.slice(1) : x);
-  const standard = (x: string) => (x.length > 1 && x.endsWith("/") ? x.slice(0, -1) : x);
-  const parent = (x: string) => (x === "/" ? "/" : x.replace(/\/[^/]*\/?$/, "") || "/");
-  const join = (a: string, b: string) => (a.endsWith("/") ? a + b : `${a}/${b}`);
-  const nameOf = (x: string) => (x === "/" ? "/" : x.split("/").pop() || x);
 
   const crumbs = useMemo(() => {
     const at = listing?.path;
     if (!at) return [];
     const out: { title: string; path: string; home?: boolean }[] = [];
+    const sep = separator(at);
     let rest = at;
     let base = "";
-    if (home && (rest === home || rest.startsWith(home.endsWith("/") ? home : `${home}/`))) {
+    if (home && (rest === home || rest.startsWith(home.endsWith(sep) ? home : home + sep))) {
       out.push({ title: "Home", path: home, home: true });
       rest = rest.slice(home.length);
       base = home;
-    } else out.push({ title: "/", path: "/" });
-    for (const part of rest.split("/").filter(Boolean)) {
-      base = base === "/" ? `/${part}` : `${base}/${part}`;
+    } else {
+      base = rootOf(at);
+      out.push({ title: base, path: base });
+      rest = rest.slice(base.length);
+    }
+    for (const part of rest.split(sep).filter(Boolean)) {
+      base = join(base, part);
       out.push({ title: part, path: base });
     }
     return out;
@@ -600,9 +617,9 @@ function FolderBrowser(p: {
     bar.current?.scrollTo({ left: bar.current.scrollWidth });
   }, [crumbs]);
 
-  const places = [
-    { title: "Home", glyph: "house" as LineName, path: "~" },
-    { title: "Root", glyph: "internaldrive" as LineName, path: "/" },
+  const places: Place[] = p.places ?? [
+    { title: "Home", glyph: "house", path: "~" },
+    { title: "Root", glyph: "internaldrive", path: "/" },
   ];
   const place = (title: string, items: typeof places) => (
     <div className="rh-places">
@@ -628,7 +645,7 @@ function FolderBrowser(p: {
       </div>
       <div className="rh-main">
         <div className="rh-bar">
-          <button type="button" className="rh-icon" title="Enclosing folder" disabled={!listing || listing.path === "/"} onClick={() => listing && void load(parent(listing.path))}>
+          <button type="button" className="rh-icon" title="Enclosing folder" disabled={!listing || listing.path === rootOf(listing.path)} onClick={() => listing && void load(parent(listing.path))}>
             <Line name="chevron.backward" size={10} weight="semibold" />
           </button>
           {typing ? (
@@ -658,7 +675,7 @@ function FolderBrowser(p: {
                 <span key={c.path} className="rh-crumb-wrap">
                   {i > 0 && <span className="rh-sep">›</span>}
                   <button type="button" className={`rh-crumb${i === crumbs.length - 1 ? " last" : ""}`} title={c.path} onClick={() => void load(c.path)}>
-                    {c.home ? <Line name="house" size={10} /> : c.path === "/" ? <Line name="internaldrive" size={10} /> : null}
+                    {c.home ? <Line name="house" size={10} /> : c.path === rootOf(c.path) ? <Line name="internaldrive" size={10} /> : null}
                     {c.path !== "/" && <span>{c.title}</span>}
                   </button>
                 </span>

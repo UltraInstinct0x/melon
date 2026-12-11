@@ -216,6 +216,11 @@ export interface RpcMethods {
   "ssh.trust": { params: { host: string }; result: SshCheckResult };
   "ssh.setupKey": { params: { host: string; password: string }; result: SshCheckResult & { createdKey?: string } };
   "ssh.listDir": { params: { host: string; path: string }; result: { path: string; dirs: string[] } };
+  /** This computer's folders, for the Space editor's folder browser. `path` empty or `~` is the home folder. */
+  "local.listDir": {
+    params: { path?: string };
+    result: { path: string; dirs: string[]; home: string; places: { title: string; path: string; kind: "home" | "folder" | "disk" | "drive" }[] };
+  };
   /** Keep a password for the host in memory (this session only) and connect with it. */
   "ssh.signIn": { params: { host: string; password: string }; result: SshCheckResult };
   "ssh.signOut": { params: { host: string }; result: { ok: boolean } };
