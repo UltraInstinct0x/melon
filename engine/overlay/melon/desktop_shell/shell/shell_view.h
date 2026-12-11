@@ -81,6 +81,8 @@ class ShellView : public views::View,
   ShellView(const ShellView&) = delete;
   ShellView& operator=(const ShellView&) = delete;
   ~ShellView() override;
+  // The profile this window was opened for (a system notification is shown in it).
+  Profile* ShellProfile() const { return profile_; }
 
   // Called once the view is in its window: a web view loaded before that never shows its page.
   void Populate();

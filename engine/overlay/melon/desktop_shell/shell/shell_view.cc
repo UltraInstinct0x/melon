@@ -87,6 +87,12 @@
 #include "base/strings/string_split.h"
 #include "base/task/sequenced_task_runner.h"
 #include "ui/message_center/public/cpp/notifier_id.h"
+#include "chrome/browser/notifications/notification_display_service.h"
+#include "chrome/browser/notifications/notification_display_service_factory.h"
+#include "chrome/browser/notifications/notification_display_service_impl.h"
+#include "chrome/browser/notifications/notification_handler.h"
+#include "ui/message_center/public/cpp/notification.h"
+#include "ui/message_center/public/cpp/notification_delegate.h"
 #include "chrome/browser/status_icons/status_icon.h"
 #include "chrome/browser/status_icons/status_icon_observer.h"
 #include "chrome/browser/status_icons/status_tray.h"
@@ -4185,6 +4191,26 @@ void QuitNext(std::vector<base::WeakPtr<ShellView>> left, std::vector<base::Weak
 
 void Notifier::Show(const std::string& title, const std::string& body, base::WeakPtr<ShellView> from) {
   from_ = from;
+#if BUILDFLAG(IS_LINUX)
+  // GNOME has no notification area, so the tray icon's balloon never shows: the desktop's notification service
+  // (D-Bus org.freedesktop.Notifications, as a web page's notifications use) shows it in the window's own profile.
+  if (from) {
+    static int count = 0;
+    message_center::Notification notification(
+        message_center::NOTIFICATION_TYPE_SIMPLE, "melon.notify." + base::NumberToString(++count), base::UTF8ToUTF16(title),
+        base::UTF8ToUTF16(body), ui::ImageModel::FromImageSkia(AppIcon()), std::u16string(), GURL(),
+        message_center::NotifierId(), message_center::RichNotificationData(), new message_center::NotificationDelegate());
+    // The system bridge refuses the TRANSIENT type (the in-app message center shows those), so a type nothing else uses on
+    // Linux carries it, with a handler that ignores clicks and closes.
+    auto* service = NotificationDisplayServiceImpl::GetForProfile(from->ShellProfile());
+    if (!service->GetNotificationHandler(NotificationHandler::Type::NEARBY_SHARE)) {
+      service->AddNotificationHandler(NotificationHandler::Type::NEARBY_SHARE, std::make_unique<NotificationHandler>());
+    }
+    service->Display(NotificationHandler::Type::NEARBY_SHARE, notification, nullptr);
+    LOG(INFO) << "[Melon] notification shown: " << title;
+    return;
+  }
+#endif
   if (!icon_) {
     StatusTray* tray = g_browser_process->status_tray();
     if (!tray) {
