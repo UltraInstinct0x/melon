@@ -344,3 +344,10 @@
   display: inline-flex;
   color: var(--rh-orange);
 }
+
+/* Alone in a dialog (a folder on this computer), the browser fills it. */
+.se-sub-body > .rh-browser {
+  flex: 1;
+  height: 100%;
+  min-height: 0;
+}
