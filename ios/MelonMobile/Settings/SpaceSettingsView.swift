@@ -125,11 +125,15 @@ struct SpaceSettingsView: View {
                                          set: { model.directory.setAvailableOnAllDevices(spaceId: spaceId, $0) })) {
                         Label("Available on All My Devices", systemImage: "laptopcomputer.and.iphone")
                     }
+                    // A computer's folder is shared only by that computer: from here it can be switched off, not on.
+                    .disabled(space.environment == .local && !space.availableOnAllDevices)
                 } header: {
                     Text("Access")
                 } footer: {
                     Text(space.availableOnAllDevices
                          ? "Any device signed in to your Melon account can open this Space's terminals, agents and files. Turning this off signs out the devices that were let in this way."
+                         : space.environment == .local
+                         ? "Only the computer this Space runs on can share its folder: turn this on there, in the Space's settings."
                          : "Only devices given access to this Space can open its terminals, agents and files.")
                 }
             }
