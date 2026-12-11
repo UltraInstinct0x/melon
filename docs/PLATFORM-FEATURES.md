@@ -88,21 +88,21 @@ How to read the evidence:
 | Feature | macOS | Windows | Linux | Notes |
 |---|---|---|---|---|
 | Terminal, Editor, Files | ✅¹ | ✅ | ✅ | |
-| Git | ✅¹ | 🟡 | ✅ | W: the VM has no Git installed |
-| Agents (Claude, Codex): tabs, badges, approvals | ✅¹ | 🟡 | 🟡 | W/L: panes open and report status; no agent turn was run (not installed on the VMs) |
-| Notes, Tasks, Search, Activity, other tools | ✅¹ | 🟡 | 🟡 | W/L: shared web tools; not exercised one by one |
-| Tool context menus | ✅¹ | 🟡 | 🟡 | |
+| Git | ✅¹ | ✅ | ✅ | W: driven with Git installed in the VM (missing-Git message, Check again finds a new install, init, stage, commit, history), locally and in an SSH Space |
+| Agents (Claude, Codex): tabs, badges, approvals | ✅¹ | 🟡 | 🟡 | W/L: panes, and each platform's install and sign-in prompts, checked; no agent turn was run (it needs a sign-in) |
+| Notes, Tasks, Search, Activity, other tools | ✅¹ | 🟡 | 🟡 | W/L: Notes, Tasks, Find File, Editor and Files driven; Screenshot on L. The Search pane was not driven, and the Activity pane is not offered on any desktop app (the Mac uses its Task Manager) |
+| Tool context menus | ✅¹ | 🟡 | 🟡 | W/L: the Files menu (and on L the terminal menu) opens with its items; picking one with the mouse was not driven |
 
 ## Remote, account and sync
 
 | Feature | macOS | Windows | Linux | Notes |
 |---|---|---|---|---|
-| Remote SSH Space (host check, password, runtime install, folder browser) | ✅¹ | ✅ | 🟡 | L: not driven with Linux as the client |
-| Adding a server over SSH in Connections | ✅¹ | 🟡 | 🟡 | W/L: not live-tested since the host-key confirmation fix |
+| Remote SSH Space (host check, password, runtime install, folder browser) | ✅¹ | ✅ | ✅ | L as the client: host check, runtime install, folder browser, terminal, git, a 100 MB upload, reconnect after a dropped and a frozen connection, terminal restored after a restart. Password sign-in was not re-driven on L |
+| Adding a server over SSH in Connections | ✅¹ | ✅ | ✅ | W: through a forwarded port |
 | Melon Server: pairing, approval, authorized devices, revoke | ✅¹ | ✅ | ✅ | |
-| Routes: Quick Tunnel | ✅¹ | ✅ | ◐ | L: connects as a client; hosting a tunnel was blocked by the VM's network |
-| Routes: direct / LAN | ✅¹ | 🟡 | 🟡 | W/L: only through a relay between the two VMs, never on a real LAN |
-| Server and remote runtime updates | ✅¹ | 🟡 | 🟡 | |
+| Routes: Quick Tunnel | ✅¹ | ✅ | ✅ | L: hosting works; the earlier failure was the test VM not reaching GitHub and Cloudflare (port 7844) at the time |
+| Routes: direct / LAN | ✅¹ | 🟡 | ✅ | W: listens and shows its addresses, but Windows Firewall blocks it until allowed at its prompt (Connections says so); a connection after allowing was not tested. L: the Mac reached a Linux server directly over the VM network. The two VMs are on separate virtual networks, so not VM to VM, and not on a physical LAN |
+| Server and remote runtime updates | ✅¹ | ✅ | ✅ | Over SSH between test builds, without downgrading. A server downloading a published release itself could not be tested (nothing was released) |
 | Account sign-in by emailed code | ✅¹ | ✅ | ✅ | |
 | Encrypted-sync vault: set up, approve a device, recovery key | ✅¹ | ◐ | ◐ | W/L: no reset sheet, and no system notification when a device asks to join (card in the window only) |
 | Sync: Spaces, tabs, Favorites, pinned, folders, splits, tool tabs, order, looks | ✅ | ✅ | ✅ | Tested 2026-12-10 between test copies of all three on a local cloud. A tab on screen on another device moves there once you switch away. M: other computers' tool tabs are not shown, and a new Space syncs once its Sync switch is on. W/L: only the primary window syncs. Installed apps need new builds |
@@ -117,17 +117,17 @@ How to read the evidence:
 
 | Feature | macOS | Windows | Linux | Notes |
 |---|---|---|---|---|
-| First-run guide, Settings, day-one check-in | ✅¹ | ✅ | ✅ | W/L: day-one check-in not driven |
-| Default browser, links from other apps | ✅¹ | 🟡 | 🟡 | W/L: opening links works; making Melon the default was not driven |
+| First-run guide, Settings, day-one check-in | ✅¹ | ✅ | ✅ | W/L: the check-in shown with `--melon-test-checkin`, its feedback sent to a local cloud |
+| Default browser, links from other apps | ✅¹ | 🟡 | ✅ | W: Make Default registers Melon by name and opens Windows' Default apps; the choice there was not made. L: Make Default and the check driven with a private config folder; a link from another process opens in Little Melon |
 | Dock / taskbar badge and download progress | ✅¹ | ✅ | 🟡 | L: signals seen on D-Bus; no dock shown them |
 | Menu-bar / tray icon | — | — | — | None by design |
-| Self-update | ✅¹ | 🟡 | ✅ | W: not run end to end. L: tarball only; a .deb install is told to use apt |
-| Crash capture and notice | ✅¹ | ◐ | ◐ | W/L: a crash note, not a full minidump; L: notice not seen on screen |
-| Hang watchdog | ✅¹ | 🟡 | 🟡 | W/L: hung page and UI renderer paths not driven |
-| Report a Problem / Request a Feature | ✅¹ | 🟡 | 🟡 | |
+| Self-update | ✅¹ | ✅ | ✅ | W: run end to end from a local feed (download, signature, swap, relaunch with the same arguments). L: tarball only; a .deb install is told to use apt |
+| Crash capture and notice | ✅¹ | ◐ | ◐ | W/L: no full minidump. A note with the faulting thread's stack (module + offset), the notice, and the report with it attached were driven. The Mac sends macOS's own report, with all threads |
+| Hang watchdog | ✅¹ | ✅ | ✅ | W/L: UI thread stall reported (`--melon-test-hang`), hung page shows Page Unresponsive, a hung UI renderer is ended and reloaded |
+| Report a Problem / Request a Feature | ✅¹ | ✅ | ✅ | W/L: sent to a local cloud with the window picture and the log |
 | Opt-in telemetry | ✅¹ | ✅ | ✅ | |
 | Accessibility (keyboard rows, labels, reduced motion) | ✅¹ | ◐ | ◐ | W/L: no row navigation; not tried with a screen reader |
-| Packaging | ✅¹ | ◐ | ◐ | M: DMG and zip. W: zip with `install.ps1`, no installer. L: `.deb` and tarball; never installed on a clean machine |
+| Packaging | ✅¹ | 🟡 | ✅ | M: DMG and zip. W: zip with `install.ps1`, and an Inno Setup installer (`tooling/win/installer.sh`); install and uninstall driven with a build under a test name, into a clean folder. L: `.deb` (dependencies resolve; not installed, as it would replace the installed copy) and tarball with `install.sh`, installed, run and uninstalled in a clean home |
 | Code signing / notarization | ✅¹ | ❌ | ❌ | Nothing is signed on Windows or Linux (Windows warns on download) |
 | Architecture: arm64 | ✅¹ | ✅ | ✅ | |
 | Architecture: x64 | ❌ | ❌ | ❌ | M and W/L: no x64 builds are produced. W: earlier x64 work, not rebuilt |
