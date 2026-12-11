@@ -24,28 +24,28 @@ How to read the evidence:
 |---|---|---|---|---|
 | Chromium browsing, tabs, reopen closed, MRU switcher, session and lazy restore | ✅¹ | ✅ | ✅ | |
 | Pinned tabs, Favorites, nested folders, archive and auto-archive | ✅¹ | ✅ | ✅ | |
-| Tab memory (sleep, Memory Saver, freezing, discard) | ✅¹ | ◐ | ◐ | W/L: Unload Tab, pinned sleep and Chrome's Memory Saver switch; discard behaviour not checked |
+| Tab memory (sleep, Memory Saver, freezing, discard) | ✅¹ | ✅ | ✅ | W/L: Memory Saver on by default; discard and reload in place checked; a hidden or background tab counts as hidden. A pinned tab's return to its page checked on L. Freezing is switched on but was not watched happen |
 | Sidebar: layout, drag and drop, hide, float at the left edge | ✅¹ | ✅ | ✅ | |
-| Sidebar: multi-select | ✅¹ | ◐ | ◐ | W/L: select and drag; no bulk context menu |
-| Address bar in the sidebar | ✅¹ | ◐ | ◐ | W/L: a lone page does not run to the top edge; split panes have no small labels |
+| Sidebar: multi-select | ✅¹ | ✅ | ✅ | |
+| Address bar in the sidebar | ✅¹ | ◐ | ◐ | W/L: split panes have small labels and a lone page runs up to a thin strip kept for the window buttons (they are on the right, over the page; left-hand buttons on L not tried) |
 | Splits (2-D grid, header drag, resize, persistence) | ✅¹ | ✅ | ✅ | W: header drag and split-row drag were not re-driven in the latest passes |
 | Command bar, search engines, tab-to-search | ✅¹ | ✅ | ✅ | |
 | Multiple windows, private windows | ✅¹ | ✅ | ✅ | |
 | Little Melon (peek, open as tab, links from other apps) | ✅¹ | ✅ | ✅ | |
-| Little Melon for tools | ✅¹ | ❌ | ❌ | Not built |
-| Quick Ask | ✅¹ | ◐ | ◐ | W/L: opens the provider in Little Melon; no answer window with its own header |
+| Little Melon for tools | ✅¹ | ✅ | ✅ | W: Shift in the command bar checked; modified clicks inside a tool driven on L |
+| Quick Ask | ✅¹ | 🟡 | ✅ | W/L: the answer card with its own header |
 | Keyboard shortcuts, editable, website priority | ✅¹ | ✅ | ✅ | |
-| Find in page, zoom, print, view source, Reader Mode | ✅¹ | ✅ | 🟡 | L: Reader Mode not driven |
+| Find in page, zoom, print, view source, Reader Mode | ✅¹ | ✅ | ✅ | L: Reader Mode works; on all three platforms it takes the whole body rather than the article |
 | DevTools docked (all sides and own window) | ✅¹ | ✅ | ✅ | |
-| Start page | ✅¹ | ◐ | ◐ | W/L: recent sites come from tabs and archive, not history; no cloud messages |
-| Copy Link / as Markdown | ✅¹ | ◐ | ◐ | W/L: tracking parameters are not stripped |
+| Start page | ✅¹ | 🟡 | ✅ | W/L: recent sites from history. Cloud messages in official builds only, driven with sample messages |
+| Copy Link / as Markdown | ✅¹ | ✅ | ✅ | W/L: tracking parameters are stripped, from the page menu and Little Melon too |
 
 ## Spaces and appearance
 
 | Feature | macOS | Windows | Linux | Notes |
 |---|---|---|---|---|
 | Spaces: create, edit, icons, colours, switcher, reorder, move tabs | ✅¹ | ✅ | ✅ | L: reordering by dragging a switcher tile was not driven |
-| Space folder | ✅¹ | ◐ | ◐ | W/L: the path is typed; no folder picker |
+| Space folder | ✅¹ | ✅ | ✅ | Native folder chooser |
 | Per-Space profiles (cookies, extensions) | ✅¹ | ✅ | ✅ | |
 | Noise look: space colour and grain | ✅¹ | ✅ | ✅ | |
 | Glass look | ✅¹ | 🟡 | ◐ | W: system acrylic/Mica; the VM cannot blur, so the blur is unseen. L: GNOME shows the desktop unblurred or a blurred copy of the wallpaper; KDE X11 blur never run on Plasma; KDE Wayland blur not requested |
@@ -57,31 +57,31 @@ How to read the evidence:
 |---|---|---|---|---|
 | Screenshots (area, view, full page, window) and Studio | ✅¹ | ✅ | ✅ | |
 | Screen recording (tab, window, display) and Video Studio | ✅¹ | ✅ | ✅ | |
-| Recording with system audio | ✅¹ | ✅ | ◐ | L: a tab recording takes the whole system output |
-| Camera bubble and microphone | ✅¹ | 🟡 | 🟡 | W: no camera in the VM. L: fake camera only |
-| Downloads: silent save, popover, row menu, taskbar progress | ✅¹ | ◐ | ◐ | W/L: no file thumbnails; drag-out not verified; some Mac row actions missing |
+| Recording with system audio | ✅¹ | ✅ | ✅ | L: a tab recording takes that tab's sound alone |
+| Camera bubble and microphone | ✅¹ | 🟡 | 🟡 | W/L: fake devices only (prompt, live tracks); no camera in the VMs |
+| Downloads: silent save, popover, row menu, taskbar progress | ✅¹ | ◐ | ◐ | W/L: thumbnails, drag-out, row menu with Open With and Move to Trash; no Quick Look. L: no Share (the desktop has no share portal). W: thumbnails checked; Share, Open With and drag-out not driven |
 | Passwords: save banner and manager (Chrome's engine) | ✅¹ | ✅ | ✅ | |
-| Autofill: addresses and cards, suggestion list | ✅¹ | 🟡 | 🟡 | W/L: the suggestion dropdown is unverified |
+| Autofill: addresses and cards, suggestion list | ✅¹ | ✅ | ✅ | W/L: an address saved from a form and offered in the dropdown; cards not driven |
 | macOS AutoFill (Passwords, Contacts) into web forms | 🟡 | — | — | M: picking an entry and the page filling is not verified |
-| Passkeys: USB/NFC security keys | 🟡 | 🟡 | 🟡 | Chromium's stack; no key used in testing |
+| Passkeys: USB/NFC security keys | 🟡 | 🟡 | 🟡 | Chromium's stack; no key used. W: the Windows Security dialog appears and cancels cleanly. L: register and sign in with DevTools' virtual authenticator |
 | Passkeys: Touch ID, iCloud Keychain, Windows Hello | ❌ | 🟡 | ❌ | M: needs an Apple entitlement the builds do not have. W: Chromium's Windows Hello path, never tried |
 | iCloud Passwords extension | ❌ | ❌ | — | M: Apple rejects the browser without the entitlement. W: never tried; Apple does not list Melon |
-| Extensions: install, popup, side panel, commands | ✅¹ | ✅ | ✅ | W: popup and side panel not re-driven in the latest passes |
+| Extensions: install, popup, side panel, commands | ✅¹ | ✅ | ✅ | L: popup and side panel re-driven |
 | Extensions: pin to toolbar, manage popover | ✅¹ | ✅ | ✅ | W/L: pin and unpin, toolbar buttons, Enabled, Options, Remove from the tile and button menus, as macOS; developer mode on, so unpacked extensions stay enabled. Options and Remove not re-driven |
 | Ad and tracker blocking, per-site exceptions | ✅¹ | ✅ | ✅ | W/L: tested with a local list entry and a per-site exception; the downloaded lists were not re-checked |
 | Safe Browsing: Melon's local list | ✅¹ | ✅ | ✅ | W/L: block page, Back to safety and Visit anyway tested with a local list entry |
 | Safe Browsing: Google's lists | 🟡 | 🟡 | 🟡 | All: only with a Google API key (`MELON_SAFE_BROWSING_KEY` at build; Windows/Linux keep it in `safebrowsing.key` beside the program). No key exists yet; W/L tested end to end against a local fake of the service |
 | Page translation | ✅¹ | ✅ | ✅ | All: Google Translate, off until turned on (page text goes to Google when translated). Menu, shortcut (Ctrl+Alt+T; Linux Ctrl+Alt+Shift+T), page context menu, offer card |
 | Picture in Picture, auto PiP | ✅¹ | ✅ | ✅ | |
-| Now Playing card, tab audio and mute | ✅¹ | ◐ | ◐ | W/L: simpler media card |
+| Now Playing card, tab audio and mute | ✅¹ | 🟡 | ✅ | W/L: the Mac's card |
 | Cast to TVs | 🟡 | 🟡 | 🟡 | No Cast device tested |
 | Protected video (Widevine) | 🟡 | ✅ | ✅ | All: Google's module taken from an installed Google Chrome. W/L: ARM64 DRM test stream played with Chrome's module supplied by `MELON_WIDEVINE_DIR`; finding an installed Chrome, x64 and services that require a verified browser are untested |
 | Permission prompts, per-site controls, page dialogs, leave-page warning | ✅¹ | ✅ | ✅ | L: camera and microphone prompts not seen (no devices) |
 | Web notifications | ✅¹ | ✅ | ✅ | |
 | Device choosers (USB, serial, HID), screen share picker | 🟡 | 🟡 | 🟡 | No devices tested |
-| History and bookmarks pages | ✅¹ | ◐ | ◐ | W/L: Chrome's own pages instead of Melon's |
-| Import from other browsers | ✅¹ | 🟡 | ◐ | W: import screen not driven on current code for Chrome-family browsers. L: driven; Firefox partial, cookies not imported |
-| Install site as app | ✅¹ | 🟡 | 🟡 | |
+| History and bookmarks pages | ✅¹ | ✅ | ✅ | W/L: Melon's History page. The Mac has no bookmarks page; `melon://bookmarks` is Chrome's here |
+| Import from other browsers | ✅¹ | ◐ | ✅ | W/L: Chromium browsers bring bookmarks, history, passwords, cookies and Web Store extensions. W: Chrome's app-bound passwords and cookies cannot be read from outside Chrome (counted and said); Firefox not driven |
+| Install site as app | ✅¹ | ✅ | ✅ | W/L: install, shortcut, uninstall. W: the Start menu folder is named "Chromium Apps" |
 
 ## Tools and agents
 
@@ -104,7 +104,7 @@ How to read the evidence:
 | Routes: direct / LAN | ✅¹ | 🟡 | ✅ | W: listens and shows its addresses, but Windows Firewall blocks it until allowed at its prompt (Connections says so); a connection after allowing was not tested. L: the Mac reached a Linux server directly over the VM network. The two VMs are on separate virtual networks, so not VM to VM, and not on a physical LAN |
 | Server and remote runtime updates | ✅¹ | ✅ | ✅ | Over SSH between test builds, without downgrading. A server downloading a published release itself could not be tested (nothing was released) |
 | Account sign-in by emailed code | ✅¹ | ✅ | ✅ | |
-| Encrypted-sync vault: set up, approve a device, recovery key | ✅¹ | ◐ | ◐ | W/L: no reset sheet, and no system notification when a device asks to join (card in the window only) |
+| Encrypted-sync vault: set up, approve a device, recovery key | ✅¹ | 🟡 | 🟡 | W/L: reset sheet, and a system notification when a device asks to join (not seen end to end) |
 | Sync: Spaces, tabs, Favorites, pinned, folders, splits, tool tabs, order, looks | ✅ | ✅ | ✅ | Tested 2026-12-10 between test copies of all three on a local cloud. A tab on screen on another device moves there once you switch away. M: other computers' tool tabs are not shown, and a new Space syncs once its Sync switch is on. W/L: only the primary window syncs. Installed apps need new builds |
 | Sync: a Space's "Own profile" setting | 🟡 | 🟡 | 🟡 | Part of the Space record. Unit-tested; W/L also checked live (setting only, not a reopened page's cookies). M: pages already loaded keep their profile until reopened |
 | Sync: history | ✅¹ | ✅ | ✅ | |
@@ -126,7 +126,7 @@ How to read the evidence:
 | Hang watchdog | ✅¹ | ✅ | ✅ | W/L: UI thread stall reported (`--melon-test-hang`), hung page shows Page Unresponsive, a hung UI renderer is ended and reloaded |
 | Report a Problem / Request a Feature | ✅¹ | ✅ | ✅ | W/L: sent to a local cloud with the window picture and the log |
 | Opt-in telemetry | ✅¹ | ✅ | ✅ | |
-| Accessibility (keyboard rows, labels, reduced motion) | ✅¹ | ◐ | ◐ | W/L: no row navigation; not tried with a screen reader |
+| Accessibility (keyboard rows, labels, reduced motion) | ✅¹ | ◐ | ◐ | W/L: sidebar rows move with the arrow keys (driven on L); not tried with a screen reader |
 | Packaging | ✅¹ | 🟡 | ✅ | M: DMG and zip. W: zip with `install.ps1`, and an Inno Setup installer (`tooling/win/installer.sh`); install and uninstall driven with a build under a test name, into a clean folder. L: `.deb` (dependencies resolve; not installed, as it would replace the installed copy) and tarball with `install.sh`, installed, run and uninstalled in a clean home |
 | Code signing / notarization | ✅¹ | ❌ | ❌ | Nothing is signed on Windows or Linux (Windows warns on download) |
 | Architecture: arm64 | ✅¹ | ✅ | ✅ | |
