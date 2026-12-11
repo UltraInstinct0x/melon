@@ -425,7 +425,13 @@ function cursorSdkBinaries(app, store, targetOs) {
   if (!sdkDirs.length && existsSync(join(flat, "sdk"))) sdkDirs.push(flat);
   if (!sdkDirs.length) return;
   const spec = `@cursor/sdk-${targetOs}-${cpu}`;
-  const version = JSON.parse(readFileSync(join(sdkDirs[0], "sdk", "package.json"), "utf8")).version;
+  const sdk = JSON.parse(readFileSync(join(sdkDirs[0], "sdk", "package.json"), "utf8"));
+  // Cursor publishes none for some targets (Windows arm64): the runtime is packaged without it.
+  if (!sdk.optionalDependencies?.[spec]) {
+    console.log(`==> no ${spec} exists: Grok Build gets no sandbox or search binaries in this runtime`);
+    return;
+  }
+  const version = sdk.version;
   const tgz = join(work, execFileSync("npm", ["pack", `${spec}@${version}`, "--silent"], { cwd: work, encoding: "utf8" }).trim().split("\n").pop());
   checkLockIntegrity(`${spec}@${version}`, tgz);
   for (const scope of sdkDirs) {
