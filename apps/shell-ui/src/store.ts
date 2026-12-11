@@ -5,7 +5,7 @@ import type { PendingPermission } from "./permissions.js";
 import type { Space } from "./spaces.js";
 import { picked } from "./menu.js";
 import { isShellURL, isToolURL } from "./tools.js";
-import { toolThemeFor } from "./settings.js";
+import { toolThemeFor, useSetting } from "./settings.js";
 import { IS_PRIVATE, OPEN_URL, PRIVATE_SPACE, WINDOW_ROLE } from "./windowRole.js";
 
 const KEY = "melon.shell.tabs";
@@ -300,6 +300,23 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
       host.send({ type: "page.close", page: id });
     }
   }, [host, tabs, spaces]);
+
+  // An open tool follows its Space's look and Settings ▸ Mini apps as they change (macOS pushToolTheme).
+  const toolTheme = useSetting("toolTheme");
+  const look = useSetting("look");
+  const told = useRef(new Map<string, string>());
+  useEffect(() => {
+    for (const id of created.current) {
+      const tab = tabs.tabs.find((t) => t.id === id);
+      const space = spaces.find((s) => s.id === tab?.space);
+      if (!tab || !space || !isToolURL(tab.url)) continue;
+      const context = { spaceId: space.id, theme: toolThemeFor(space) };
+      const key = `${context.spaceId}:${context.theme}`;
+      if (told.current.get(id) === key) continue;
+      told.current.set(id, key);
+      host.send({ type: "page.context", page: id, context });
+    }
+  }, [host, tabs, spaces, toolTheme, look]);
 
   useEffect(
     () =>

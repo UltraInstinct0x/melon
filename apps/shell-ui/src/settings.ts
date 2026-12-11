@@ -1,7 +1,8 @@
 import { applyBlocking } from "./contentBlocker.js";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { Host, Material } from "@melon/bridge";
-import { accentOf, isLight, type Space } from "./spaces.js";
+import { DEFAULT_BACKGROUND, parseBackground } from "./spaceBackground.js";
+import type { Space } from "./spaces.js";
 import { track, useTelemetryHost } from "./telemetry.js";
 import { WINDOW_ROLE } from "./windowRole.js";
 
@@ -178,7 +179,8 @@ export const searchURL = (s: Settings) => (ENGINES.find((e) => e.name === s.engi
 export function toolThemeFor(space: Space | undefined): "light" | "dark" {
   const s = load();
   if (s.toolTheme !== "match") return s.toolTheme;
-  return isLight(accentOf(space)) || s.look === "paper" ? "light" : "dark";
+  // The Space's background decides, as on macOS (Prefs.resolvedToolTheme): its accent says nothing about light or dark.
+  return (parseBackground(space?.background) ?? parseBackground(s.look) ?? DEFAULT_BACKGROUND).tone;
 }
 
 /** The usage statistics' name for each choice that is counted (Prefs.changed on macOS; enumerated values only). */

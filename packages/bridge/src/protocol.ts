@@ -137,6 +137,8 @@ export type Command =
   /** One Core call; the native side allows only those groups of methods and answers with core.result. */
   | { type: "core.call"; id: string; method: CoreMethod; params?: object }
   | { type: "page.close"; page: PageId }
+  /** The Space or the light/dark choice of an open tool page changed. */
+  | { type: "page.context"; page: PageId; context: { spaceId: string; theme: "light" | "dark" } }
   /** A tab dragged in from another window: its page moves to this one (it comes back as page.adopted). */
   | { type: "page.transfer"; page: PageId }
   | { type: "page.navigate"; page: PageId; url: string }

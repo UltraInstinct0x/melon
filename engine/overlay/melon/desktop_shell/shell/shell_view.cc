@@ -2975,6 +2975,17 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       }
     } else if (type == "page.stop") {
       page->contents()->Stop();
+    } else if (type == "page.context") {
+      // An open tool's Space or theme changed: kept for its next load, and the theme applied to the one it shows.
+      const base::DictValue* context = command.FindDict("context");
+      if (context && IsToolURL(page->contents()->GetLastCommittedURL())) {
+        SetPageContext(page->contents(), base::WriteJson(*context).value_or(std::string()));
+        const bool light = String(*context, "theme") == "light";
+        page->contents()->GetPrimaryMainFrame()->ExecuteJavaScriptForTests(
+            light ? u"window.__melonSetTheme && window.__melonSetTheme('light')"
+                  : u"window.__melonSetTheme && window.__melonSetTheme('dark')",
+            base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
+      }
     } else if (type == "find.start") {
       const std::string text = String(command, "text");
       auto* helper =
