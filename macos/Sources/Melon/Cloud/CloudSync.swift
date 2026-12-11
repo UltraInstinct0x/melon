@@ -80,6 +80,8 @@ final class CloudSync: ObservableObject {
         /// The newest explicit location of each Space this Mac has seen (docs/REMOTE-PROTOCOL.md §7.1), kept apart from
         /// `base` so a record that lost it (an older build's snapshot) can't make this Mac forget it.
         var locations: [String: SpaceLocation]? = nil
+        /// The folder of this Mac each Space was last given by someone at this Mac. A record never adds one.
+        var localChoices: [String: String]? = nil
     }
     struct Share: Codable, Equatable { var ownerDeviceId: String; var environmentId: String?; var state: String }
     /// "enable" registers the share; "keep" / "remove" stop it (remove also revokes access and deletes the copies).
@@ -874,7 +876,18 @@ final class CloudSync: ObservableObject {
     /// A tool tab's own place in its address (the note, the folder, the selected file, the line, the Git view…), synced
     /// as `params`. Not what the record has its own fields for, nor the page context (Space, theme), nor long values.
     static func syncedToolParam(_ name: String) -> Bool {
-        !["sid", "run", "path", "spaceId", "tool", "theme", "peek"].contains(name) && name.count <= 32
+        // `command` never travels: a terminal runs it as it opens, so a record would run commands on other devices.
+        !["sid", "run", "path", "spaceId", "tool", "theme", "peek", "command"].contains(name) && name.count <= 32
+    }
+    /// A record's address without a command for a terminal to run (a tool's address can arrive as an ordinary tab's).
+    static func withoutCommand(_ url: String) -> String {
+        guard url.range(of: "melon:", options: [.caseInsensitive, .anchored]) != nil else { return url }
+        // Unreadable: nothing of the query is kept.
+        guard var c = URLComponents(string: url) else { return String(url.prefix { $0 != "?" }) }
+        guard let items = c.queryItems, items.contains(where: { $0.name == "command" }) else { return url }
+        let rest = items.filter { $0.name != "command" }
+        c.queryItems = rest.isEmpty ? nil : rest
+        return c.string ?? String(url.prefix { $0 != "?" })
     }
     static func toolParams(_ q: [URLQueryItem]) -> [String: String] {
         var out: [String: String] = [:]
@@ -886,6 +899,8 @@ final class CloudSync: ObservableObject {
 
     static func accountAccess(_ s: Space, record: [String: Any]?) -> Bool {
         if let v = s.sync?.accountAccess { return v }
+        // A record can't switch it on for a Space this Mac runs: only a choice made here does.
+        if s.sync?.isOwnedHere != false && s.folder?.environmentId == nil && s.folder?.ssh == nil { return false }
         if let v = (record?["access"] as? [String: Any])?["account"] as? Bool { return v }
         if s.sync?.isOwnedHere == false { return (record?["environment"] as? [String: Any])?["kind"] as? String == "ssh" }
         return s.isOnRemoteServer
@@ -1005,34 +1020,37 @@ final class CloudSync: ObservableObject {
                     let mine = loc.kind == .none || (me != nil && loc.owner == me)
                     var sync = SpaceSync(enabled: true, ownerDeviceId: loc.owner, enabledAt: Date().timeIntervalSince1970 * 1000,
                                          origin: mine ? "local" : "remote")
-                    sync.accountAccess = (d["access"] as? [String: Any])?["account"] as? Bool
+                    // A record neither names a folder here nor switches on sharing of one: both are chosen at this Mac.
+                    let hosted = loc.kind == .none || (loc.kind == .device && mine)
+                    let access = (d["access"] as? [String: Any])?["account"] as? Bool
+                    sync.accountAccess = hosted && access == true ? nil : access
                     syncOverride[c.id] = true
                     creating[c.id] = Date()
-                    let binding = loc.folder(me: me, spaceId: c.id, accountAccess: sync.accountAccess ?? true)
+                    let binding = loc.kind == .device && mine ? nil : loc.folder(me: me, spaceId: c.id, accountAccess: sync.accountAccess ?? true)
                     model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: nil, icon: d["icon"] as? String,
                                       accent: d["accent"] as? String, accent2: d["accent2"] as? String,
                                       background: d["background"] as? String, profileId: d["ownProfile"] as? Bool == true ? "__own__" : nil, sync: sync,
                                       folderBinding: binding, created: { [weak self] _ in self?.spaceCreated(c.id) })
                 } else {
-                    // A local project folder only binds when that path exists on this device; a Space on an SSH server
-                    // keeps its server and remote path (the path is on the server, never on this Mac: it used to be
-                    // dropped, so a remote Space arrived here as a plain local one).
+                    // A folder on this Mac is never taken from a record; a Space on an SSH server keeps its server and
+                    // remote path (the path is on the server, never on this Mac: it used to be dropped, so a remote Space
+                    // arrived here as a plain local one).
                     // A Space with no folder is this device's own like every device's (§7.1): no owner, no server, its
                     // tools run here, whatever owner and server an older build wrote next to it.
                     let noFolder = SpaceLocation.recordHasNoFolder(d, spaceId: c.id)
                     let remoteSSH = noFolder ? nil : Self.sshBinding(record: d)
-                    let path = noFolder ? nil : remoteSSH?.path ?? (d["folderPath"] as? String).flatMap { FileManager.default.fileExists(atPath: $0) ? $0 : nil }
                     // A copy of a Space another device owns: synced, but never this computer's to share or revoke.
                     let mine = noFolder || ((d["ownerDeviceId"] as? String).map { $0 == me } ?? false)
                     var sync = SpaceSync(enabled: true, ownerDeviceId: noFolder ? nil : d["ownerDeviceId"] as? String,
                                          enabledAt: Date().timeIntervalSince1970 * 1000, origin: mine ? "local" : "remote")
-                    sync.accountAccess = (d["access"] as? [String: Any])?["account"] as? Bool
+                    let access = (d["access"] as? [String: Any])?["account"] as? Bool
+                    sync.accountAccess = access == true && mine && remoteSSH == nil ? nil : access
                     syncOverride[c.id] = true
                     // Available on all my devices: the copy runs on its server directly (account access), no grant needed;
                     // otherwise an SSH Space connects over the same SSH host (this Mac's own SSH config and keys).
                     let binding = mine ? nil : Self.accountBinding(c.id, record: d)
                     creating[c.id] = Date()
-                    model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: binding == nil ? path : nil, icon: d["icon"] as? String,
+                    model.createSpace(id: c.id, name: d["name"] as? String ?? "Space", folder: binding == nil ? remoteSSH?.path : nil, icon: d["icon"] as? String,
                                       accent: d["accent"] as? String, accent2: d["accent2"] as? String,
                                       background: d["background"] as? String, ssh: binding == nil ? remoteSSH?.ssh : nil,
                                       profileId: d["ownProfile"] as? Bool == true ? "__own__" : nil, sync: sync,
@@ -1140,24 +1158,26 @@ final class CloudSync: ObservableObject {
         }
         for c in changed where c.col == "tabs" {
             guard let tid = UUID(uuidString: c.id) else { continue }
-            if let d = c.data, let url = d["url"] as? String {
+            if let d = c.data, let sent = d["url"] as? String {
+                let url = withoutCommand(sent)
+                let pinnedURL = (d["pinnedURL"] as? String).map(withoutCommand)
                 let fid = (d["folderId"] as? String).flatMap(UUID.init(uuidString:))
                 if browser.info(tid) != nil {
                     // What the other device didn't change stays as it is here: a tab only moved or renamed there may have
                     // gone on since.
                     let was = previous("tabs/\(c.id)")
-                    let samePage = was.map { $0["url"] as? String == url } ?? false
+                    let samePage = was.map { $0["url"] as? String == sent } ?? false
                     browser.updateSyncedTab(id: tid, url: samePage ? nil : url,
                                             title: samePage && was?["title"] as? String == d["title"] as? String ? nil : d["title"] as? String ?? url,
                                             spaceId: d["spaceId"] as? String,
                                             pinned: d["pinned"] as? Bool ?? false, folderId: fid,
                                             listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String,
-                                            pinnedURL: d["pinnedURL"] as? String, pinnedTitle: d["pinnedTitle"] as? String)
+                                            pinnedURL: pinnedURL, pinnedTitle: d["pinnedTitle"] as? String)
                 } else {
                     browser.insertSyncedTab(id: tid, url: url, title: d["title"] as? String ?? url, spaceId: d["spaceId"] as? String,
                                             pinned: d["pinned"] as? Bool ?? false, folderId: fid,
                                             listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String,
-                                            pinnedURL: d["pinnedURL"] as? String, pinnedTitle: d["pinnedTitle"] as? String)
+                                            pinnedURL: pinnedURL, pinnedTitle: d["pinnedTitle"] as? String)
                 }
             } else if browser.info(tid) != nil {
                 browser.closeTab(tid, force: true)
@@ -1198,7 +1218,7 @@ final class CloudSync: ObservableObject {
                       arrived.contains(f), browser.folders.contains(where: { $0.id == f && $0.spaceId == t.spaceId }) else { continue }
                 browser.setFolder(t.id, f)
                 if t.kind != .tool, let rec = record("tabs/\(t.id.uuidString)"), let pu = rec["pinnedURL"] as? String {
-                    browser.adoptSyncedPinnedURL(t.id, pu, title: rec["pinnedTitle"] as? String)
+                    browser.adoptSyncedPinnedURL(t.id, withoutCommand(pu), title: rec["pinnedTitle"] as? String)
                 }
             }
         }
@@ -1329,9 +1349,11 @@ final class CloudSync: ObservableObject {
         return out
     }
 
-    /// The folder a copy gets when its Space is available on all the account's devices: on its server, by server id.
+    /// The folder a copy gets when its Space is available on all the account's devices or runs on a computer: on its
+    /// server, by server id. A copy of a computer's Space that isn't shared stays bound to it: the Core says so instead
+    /// of connecting.
     static func accountBinding(_ spaceId: String, record d: [String: Any]) -> [String: Any]? {
-        guard (d["access"] as? [String: Any])?["account"] as? Bool == true,
+        guard (d["access"] as? [String: Any])?["account"] as? Bool == true || (d["environment"] as? [String: Any])?["kind"] as? String == "local",
               let env = d["environmentId"] as? String, env.hasPrefix("ms2_") else { return nil }
         return ["path": d["folderPath"] as? String ?? "~", "environmentId": env, "remoteSpaceId": d["serverSpaceId"] as? String ?? spaceId]
     }
@@ -1431,7 +1453,12 @@ final class CloudSync: ObservableObject {
     /// to (or leaves) its server.
     private func applyAccess(_ s: Space, record d: [String: Any]) {
         guard let model, let v = (d["access"] as? [String: Any])?["account"] as? Bool else { return }
-        if v != s.accountAccessOn || s.sync?.accountAccess == nil {
+        // It is switched on only by the Mac whose folder it shares; off is taken from anywhere.
+        let me = CloudAccount.shared.session?.deviceId
+        let hosted = SpaceLocation.isLocalFolder(s.folder)
+            || explicitLocation(s.id, record: d).map { $0.kind == .none || ($0.kind == .device && $0.owner == me) }
+                ?? (s.sync?.isOwnedHere != false && s.folder?.ssh == nil && s.folder?.environmentId == nil)
+        if !(v && hosted), v != s.accountAccessOn || s.sync?.accountAccess == nil {
             var sync = s.sync ?? SpaceSync(enabled: true)
             if sync.accountAccess != v { sync.accountAccess = v; model.updateSpace(s.id, ["sync": sync.dict]) }
         }
@@ -1440,11 +1467,8 @@ final class CloudSync: ObservableObject {
         if explicitLocation(s.id, record: d) != nil { return }
         // No folder: never bound to another device's server (`neutralizeFolderless`), whatever server the record names.
         if hasNoFolder(s, record: d) { return }
-        if let b = Self.accountBinding(s.id, record: d) {
-            if s.folder?.environmentId == nil { model.updateSpace(s.id, ["folder": b]) }
-        } else if !v, let env = s.folder?.environmentId, env == d["environmentId"] as? String {
-            model.updateSpace(s.id, ["folder": NSNull()])     // no longer reachable from here: signed out of that server
-        }
+        // Switched off, the copy stays bound: unbound it would run in a folder here. The Core says it isn't shared.
+        if let b = Self.accountBinding(s.id, record: d), s.folder?.environmentId == nil { model.updateSpace(s.id, ["folder": b]) }
     }
 
     // MARK: Location (docs/REMOTE-PROTOCOL.md §7.1)
@@ -1460,7 +1484,16 @@ final class CloudSync: ObservableObject {
     /// An older one (a stale snapshot) changes nothing; this Mac's next snapshot writes the newer one back.
     private func learnLocation(_ spaceId: String, _ incoming: SpaceLocation, apply: Bool = true) {
         let known = state.locations?[spaceId]
-        guard let next = SpaceLocation.newest(known, incoming), next != known else { return }
+        guard var next = SpaceLocation.newest(known, incoming), next != known else { return }
+        // It names a folder here that nobody here chose: what is true is said instead (and sent with the next snapshot).
+        if let s = model?.spaces.first(where: { $0.id == spaceId }),
+           let truth = SpaceLocation.refusal(of: next, for: s, known: known, me: CloudAccount.shared.session?.deviceId,
+                                             chosenHere: state.localChoices?[spaceId], now: Date().timeIntervalSince1970 * 1000) {
+            NSLog("%@", "[Melon] Space \(spaceId): refused a location naming a folder on this Mac (set by \(next.setBy))")
+            next = truth
+            scheduleScan()
+            syncSoon()
+        }
         var all = state.locations ?? [:]
         all[spaceId] = next
         state.locations = all
@@ -1508,7 +1541,8 @@ final class CloudSync: ObservableObject {
                 NSLog("%@", "[Melon] Space \(s.id): \(loc.serverName ?? host) runs server \(current) now (the record says \(loc.serverId ?? "none"))")
                 loc.serverId = current
             }
-            let p = loc.plan(for: s, me: me)
+            let access = (Self.object(state.base["spaces/\(s.id)"]?.data)?["access"] as? [String: Any])?["account"] as? Bool
+            let p = loc.plan(for: s, me: me, chosenHere: state.localChoices?[s.id], recordAccess: access)
             var patch: [String: Any] = [:]
             if let sync = p.sync { patch["sync"] = sync.dict }
             if let f = p.folder { patch["folder"] = f ?? NSNull() }
@@ -1571,6 +1605,9 @@ final class CloudSync: ObservableObject {
             var all = state.locations ?? [:]
             all[spaceId] = loc
             state.locations = all
+            var chosen = state.localChoices ?? [:]
+            if case .thisMac(let p?) = choice { chosen[spaceId] = p } else { chosen[spaceId] = nil }
+            state.localChoices = chosen
             if loc.kind == .ssh { serverIds[spaceId] = nil }       // learned again from the new server
             save()
             if let accountAccess, accountAccess != s.accountAccessOn || s.sync?.accountAccess == nil {

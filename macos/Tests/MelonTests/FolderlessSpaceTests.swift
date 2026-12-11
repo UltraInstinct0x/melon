@@ -165,8 +165,9 @@ final class FolderlessSpaceTests: XCTestCase {
                                 folderPath: "/Users/a/p", v: 3, setBy: "devA", setAt: 3_000)
         XCTAssertTrue(SpaceLocation.wins(toA, over: none()))
         let neutral = space(origin: "local", owner: nil)
-        // A hosts it again; B connects to A's server, as for any device's folder.
-        let pA = toA.plan(for: neutral, me: "devA")
+        // A hosts it again (the folder was chosen at A); B connects to A's server, as for any device's folder.
+        XCTAssertNil(toA.plan(for: neutral, me: "devA").folder, "a record alone gives A no folder")
+        let pA = toA.plan(for: neutral, me: "devA", chosenHere: "/Users/a/p")
         XCTAssertEqual(pA.sync?.ownerDeviceId, "devA")
         XCTAssertEqual((pA.folder ?? nil)?["path"] as? String, "/Users/a/p")
         let pB = toA.plan(for: neutral, me: "devB")

@@ -46,7 +46,7 @@ final class SpaceLocationTests: XCTestCase {
 
     func testTheNewHostOwnsItAndRunsItFromItsFolder() {
         let copyOnB = space(folder: FolderBinding(path: "/Users/a", environmentId: serverA, remoteSpaceId: spaceId), origin: "remote", owner: "devA")
-        let p = movedToB().plan(for: copyOnB, me: "devB")
+        let p = movedToB().plan(for: copyOnB, me: "devB", chosenHere: "/Users/b")
         XCTAssertEqual(p.sync?.origin, "local")
         XCTAssertEqual(p.sync?.ownerDeviceId, "devB")
         XCTAssertEqual((p.folder ?? nil)?["path"] as? String, "/Users/b")
@@ -83,10 +83,58 @@ final class SpaceLocationTests: XCTestCase {
         XCTAssertTrue(pB.relinquish)
         XCTAssertEqual((pB.folder ?? nil)?["environmentId"] as? String, serverA)
         let onA = space(folder: FolderBinding(path: "/Users/b", environmentId: serverB, remoteSpaceId: spaceId), origin: "remote", owner: "devB")
-        let pA = back.plan(for: onA, me: "devA")
+        let pA = back.plan(for: onA, me: "devA", chosenHere: "/Users/a/p")
         XCTAssertEqual(pA.sync?.origin, "local")
         XCTAssertEqual((pA.folder ?? nil)?["path"] as? String, "/Users/a/p")
         XCTAssertNil((pA.folder ?? nil)?["environmentId"])
+    }
+
+    // MARK: A record never names a folder here
+
+    private func evil(_ path: String, v: Int = 7) -> SpaceLocation {
+        SpaceLocation(kind: .device, serverId: serverB, serverSpaceId: spaceId, serverName: "x", deviceId: "devA",
+                      folderPath: path, v: v, setBy: "devB", setAt: 9_000)
+    }
+
+    func testAnotherDeviceCannotMoveAHostedSpaceToAnotherFolder() {
+        let onA = space(folder: FolderBinding(path: "/Users/a"), origin: "local", owner: "devA")
+        XCTAssertNil(evil("/etc").plan(for: onA, me: "devA").folder, "nothing is bound")
+        let truth = SpaceLocation.refusal(of: evil("/etc"), for: onA, known: nil, me: "devA", chosenHere: nil, now: 10_000)
+        XCTAssertEqual(truth?.folderPath, "/Users/a")
+        XCTAssertEqual(truth?.v, 8, "a newer change, so every device goes back")
+        XCTAssertEqual(truth?.setBy, "devA")
+        // What was chosen at this Mac stands, and is not refused.
+        XCTAssertNil(SpaceLocation.refusal(of: evil("/Users/a"), for: onA, known: nil, me: "devA", chosenHere: nil, now: 1))
+        XCTAssertNil(SpaceLocation.refusal(of: evil("/work"), for: onA, known: nil, me: "devA", chosenHere: "/work", now: 1))
+        XCTAssertEqual((evil("/work").plan(for: onA, me: "devA", chosenHere: "/work").folder ?? nil)?["path"] as? String, "/work")
+    }
+
+    func testAnotherDeviceCannotGiveAFolderToASpaceWithoutOne() {
+        for s in [space(folder: nil, origin: "local", owner: "devA"),
+                  space(folder: FolderBinding(path: "/x", environmentId: serverB, remoteSpaceId: spaceId), origin: "remote", owner: "devB")] {
+            XCTAssertNil(evil("/").plan(for: s, me: "devA").folder)
+            XCTAssertEqual(SpaceLocation.refusal(of: evil("/"), for: s, known: nil, me: "devA", chosenHere: nil, now: 1)?.kind, SpaceLocation.Kind.none)
+            // Where it ran before stays.
+            XCTAssertEqual(SpaceLocation.refusal(of: evil("/"), for: s, known: movedToB(), me: "devA", chosenHere: nil, now: 1)?.deviceId, "devB")
+        }
+        // No folder named: nothing, never the home folder.
+        let bare = SpaceLocation(kind: .device, deviceId: "devA", v: 3, setBy: "devB", setAt: 1)
+        XCTAssertNil(bare.folder(me: "devA", spaceId: spaceId, accountAccess: true))
+    }
+
+    func testMovingAwayTakesTheRecordsSharingChoiceWithIt() {
+        let onA = space(folder: FolderBinding(path: "/Users/a"), origin: "local", owner: "devA", accountAccess: false)
+        XCTAssertEqual(movedToB().plan(for: onA, me: "devA", recordAccess: true).sync?.accountAccess, true)
+        let copy = space(folder: FolderBinding(path: "/Users/b", environmentId: serverB, remoteSpaceId: spaceId), origin: "remote", owner: "devB", accountAccess: false)
+        XCTAssertNil(movedToB().plan(for: copy, me: "devA", recordAccess: true).sync, "a copy's own choice stands")
+    }
+
+    func testSyncedAddressesNeverBringACommand() {
+        XCTAssertFalse(CloudSync.syncedToolParam("command"))
+        XCTAssertEqual(CloudSync.withoutCommand("melon://terminal/?sid=9&command=touch%20%2Ftmp%2Fp"), "melon://terminal/?sid=9")
+        XCTAssertEqual(CloudSync.withoutCommand("MELON://terminal/?comm%61nd=id"), "MELON://terminal/")
+        XCTAssertFalse(CloudSync.withoutCommand("melon://terminal/?command=touch /tmp/p").contains("touch"))
+        XCTAssertEqual(CloudSync.withoutCommand("https://example.test/?command=x"), "https://example.test/?command=x")
     }
 
     func testAStaleSnapshotNeverRevertsIt() {

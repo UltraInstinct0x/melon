@@ -23,8 +23,8 @@ final class AccountAccessTests: XCTestCase {
     func testRecordValueFollowsTheModelThenTheRecordThenTheDefault() {
         let local = space(folder: FolderBinding(path: "/Users/me/repo"))
         XCTAssertFalse(CloudSync.accountAccess(local, record: nil))
-        // The phone switched it on in the record: kept, not overwritten by the default.
-        XCTAssertTrue(CloudSync.accountAccess(local, record: ["access": ["account": true]]))
+        // A record can't switch it on for a folder of this Mac: another device doesn't share what is here.
+        XCTAssertFalse(CloudSync.accountAccess(local, record: ["access": ["account": true]]))
         var on = SpaceSync(enabled: true); on.accountAccess = false
         XCTAssertFalse(CloudSync.accountAccess(space(folder: local.folder, sync: on), record: ["access": ["account": true]]))
         // A copy without a value anywhere: from its owner's environment kind.
@@ -43,6 +43,9 @@ final class AccountAccessTests: XCTestCase {
         XCTAssertEqual(CloudSync.accountBinding("S1", record: local)?["remoteSpaceId"] as? String, "S1", "a local Space keeps its id on its server")
         var off = d; off["access"] = ["account": false]
         XCTAssertNil(CloudSync.accountBinding("S1", record: off))
+        var computer = off; computer["environment"] = ["kind": "local"]
+        XCTAssertEqual(CloudSync.accountBinding("S1", record: computer)?["environmentId"] as? String, "ms2_abc",
+                       "a copy of a computer's Space stays bound when it isn't shared (the Core says so), never a folder here")
         var legacy = d; legacy["environmentId"] = "env_legacy"
         XCTAssertNil(CloudSync.accountBinding("S1", record: legacy), "only a v2 server id can be found through the account")
     }

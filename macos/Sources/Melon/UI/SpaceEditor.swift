@@ -581,8 +581,13 @@ private struct SpaceEditorView: View {
         case .thisMac: return false
         }
     }
-    /// "Available on all my devices" (docs/ACCOUNT-ACCESS.md §1): on by default for a remote server, off for a local folder.
-    private var accountOn: Bool { accountOverride ?? runsOnRemoteServer }
+    /// "Available on all my devices" (docs/ACCOUNT-ACCESS.md §1): on by default for a remote server, off for a local folder
+    /// (this Mac's, or another computer's).
+    private var accountOn: Bool { accountOverride ?? (hostName == nil && runsOnRemoteServer) }
+    /// The other computer whose folder the Space runs in, when it does.
+    private var hostName: String? { if case .device(_, let name, _, _) = location { return name } else { return nil } }
+    /// Only that computer can share its folder: from here the switch can be turned off, not on.
+    private var sharedByHostOnly: Bool { hostName != nil && space?.sync?.accountAccess != true }
 
     private var accountAccessRow: some View {
         DialogCard {
@@ -591,13 +596,15 @@ private struct SpaceEditorView: View {
                     .foregroundStyle(DialogTheme.secondary).frame(width: 18).padding(.top, 1)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Available on all my devices").font(.system(size: 13)).foregroundStyle(DialogTheme.text)
-                    Text("Any device signed in to your Melon account can open its terminals, agents and files.")
+                    Text(sharedByHostOnly ? "Only \(hostName ?? "that computer") can share its folder: turn this on there, in this Space's settings."
+                                          : "Any device signed in to your Melon account can open its terminals, agents and files.")
                         .font(.system(size: 11.5)).foregroundStyle(DialogTheme.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Toggle("", isOn: Binding(get: { accountOn }, set: { accountOverride = $0 }))
                     .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                    .disabled(sharedByHostOnly)
                     .accessibilityLabel("Available on all my devices")
             }
             .padding(.horizontal, 12).padding(.vertical, 10)

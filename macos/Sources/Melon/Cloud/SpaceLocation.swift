@@ -8,6 +8,9 @@ import Foundation
 /// carry the newest location they know, so a stale snapshot (or an older build that drops the field) can't revert it.
 /// Records written before this existed have none (`v` 0): they keep the older rules (the owner writes the environment,
 /// copies keep it) until someone changes the location.
+///
+/// One thing no record does: name a folder on this Mac. Only this Mac chooses which of its folders a Space runs in and
+/// shares, so a record that says otherwise (another device, an older or forged client) is answered with what is true here.
 struct SpaceLocation: Codable, Equatable {
     enum Kind: String, Codable { case device, ssh, none }
 
@@ -122,7 +125,8 @@ struct SpaceLocation: Codable, Equatable {
         case .none:
             return nil
         case .device:
-            if mine { return ["path": folderPath ?? NSHomeDirectory()] }
+            // Only ever applied after `mayBindHere`: a folder of this Mac is never a record's to choose.
+            if mine { return folderPath.map { ["path": $0] } }
             guard let serverId else { return nil }
             return ["path": path, "environmentId": serverId, "remoteSpaceId": serverSpaceId ?? spaceId]
         case .ssh:
@@ -145,6 +149,37 @@ struct SpaceLocation: Codable, Equatable {
         }
         if let ssh = want["ssh"] as? String { return f?.ssh == ssh && path == want["path"] as? String }
         return path == want["path"] as? String && f?.ssh == nil && f?.environmentId == nil
+    }
+
+    /// A folder of this Mac's own: not a server's, not over SSH.
+    static func isLocalFolder(_ f: FolderBinding?) -> Bool { f?.path.map { !$0.isEmpty } == true && f?.ssh == nil && f?.environmentId == nil }
+
+    /// Whether this location may put `s` in its folder on this Mac: only the folder it is in already, or the one chosen
+    /// at this Mac (`chosenHere`).
+    func mayBindHere(_ s: Space, chosenHere: String?) -> Bool {
+        guard let folderPath else { return false }
+        return folderPath == chosenHere || (Self.isLocalFolder(s.folder) && s.folder?.path == folderPath)
+    }
+
+    /// What this Mac says instead of a location that puts `s` in a folder here that was never chosen here (nil: the
+    /// location stands): where the Space really runs, as a newer change, so that every device goes back to it.
+    static func refusal(of next: SpaceLocation, for s: Space, known: SpaceLocation?, me: String?, chosenHere: String?, now: Double) -> SpaceLocation? {
+        guard next.kind == .device, let me, next.owner == me, next.folderPath != nil, !next.mayBindHere(s, chosenHere: chosenHere) else { return nil }
+        let own = known.flatMap { $0.kind == .device && $0.owner == me ? $0 : nil }
+        func newer(_ l: SpaceLocation) -> SpaceLocation {
+            var n = l
+            n.v = next.v + 1
+            n.setAt = now
+            if n.kind != .ssh { n.setBy = me }          // an SSH server stays named after whoever chose it
+            return n
+        }
+        if let own, own.mayBindHere(s, chosenHere: chosenHere) { return newer(own) }
+        if isLocalFolder(s.folder) {
+            return newer(SpaceLocation(kind: .device, serverId: own?.serverId, serverSpaceId: s.id, serverName: own?.serverName,
+                                       deviceId: me, folderPath: s.folder?.path, v: 1, setBy: me, setAt: now))
+        }
+        if let known, own == nil { return newer(known) }
+        return newer(SpaceLocation(kind: .none, v: 1, setBy: me, setAt: now))
     }
 
     /// A Space record that gives the Space no folder (docs/REMOTE-PROTOCOL.md §7.1): its location says so, or — a record
@@ -198,18 +233,22 @@ struct SpaceLocation: Codable, Equatable {
         }
     }
 
-    func plan(for s: Space, me: String?) -> Plan {
+    /// `chosenHere`: the folder of this Mac someone at this Mac last gave the Space (the only way a folder here is bound).
+    /// `recordAccess`: the record's "Available on all my devices", taken over as the Space moves off this Mac.
+    func plan(for s: Space, me: String?, chosenHere: String? = nil, recordAccess: Bool? = nil) -> Plan {
         // No folder: every device's own (its tools run on this Mac's Core), nobody's in particular.
         let mine = kind == .none || (me != nil && owner == me)
         var sync = s.sync ?? SpaceSync(enabled: true)
         let before = sync
         sync.origin = mine ? "local" : "remote"
         sync.ownerDeviceId = owner
+        if !mine, Self.isLocalFolder(s.folder), let recordAccess { sync.accountAccess = recordAccess }
         let want = folder(me: me, spaceId: s.id, accountAccess: s.accountAccessOn)
+        let refused = kind == .device && mine && !mayBindHere(s, chosenHere: chosenHere)
         let hostedHere = s.sync?.isOwnedHere != false && s.folder?.environmentId == nil && s.folder?.ssh == nil
             && s.folder?.path.map { !$0.isEmpty } == true
         return Plan(sync: sync == before ? nil : sync,
-                    folder: Self.folderMatches(s.folder, want) ? nil : .some(want),
+                    folder: refused || Self.folderMatches(s.folder, want) ? nil : .some(want),
                     relinquish: hostedHere && !(mine && kind == .device))
     }
 }
