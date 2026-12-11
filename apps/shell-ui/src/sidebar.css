@@ -1133,7 +1133,7 @@
   left: 0;
   top: 0;
   bottom: 0;
-  width: 248px;
+  /* The docked sidebar's width: dragging either's edge sets both (.sb-resize). */
   z-index: 40;
   /* The Space's own surface, as behind the docked sidebar; only the right corners round. */
   background: var(--surface);

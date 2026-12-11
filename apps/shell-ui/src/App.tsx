@@ -239,9 +239,14 @@ export function App({ host }: { host: Host }) {
     report();
     const observer = new MutationObserver(report);
     observer.observe(document.querySelector(".titlebar")!, { childList: true, subtree: true, attributes: true });
+    // The floating sidebar's width can be dragged: the strip over it stays the UI's at the new width.
+    const sized = new ResizeObserver(report);
+    const sidebar = document.querySelector(".sidebar");
+    if (sidebar) sized.observe(sidebar);
     window.addEventListener("resize", report);
     return () => {
       observer.disconnect();
+      sized.disconnect();
       window.removeEventListener("resize", report);
     };
   }, [command, collapsed, peek, ownsLeftEdge, slot]);
