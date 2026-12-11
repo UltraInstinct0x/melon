@@ -236,6 +236,9 @@
   font-family: var(--m-font-system);
   overflow: hidden;
 }
+.dg-dialog.feedback.with-dump {
+  height: 690px;
+}
 .dg-dialog.checkin {
   width: 500px;
   translate: -50% calc(-50% - 40px);

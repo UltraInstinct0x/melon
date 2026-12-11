@@ -415,6 +415,12 @@ export const FeedbackDialog = forwardRef<
   const [email, setEmail] = useState("");
   const [withPicture, setWithPicture] = useState(true);
   const [withLog, setWithLog] = useState(true);
+  // The minidump of the last crash (Windows and Linux): memory excerpts, so it is off until the person turns it on.
+  const [dumpBytes, setDumpBytes] = useState<number>();
+  const [withDump, setWithDump] = useState(false);
+  useEffect(() => {
+    void callCore<{ dumpBytes?: number }>(host, "cloud.lastCrash", {}).then((r) => setDumpBytes(r?.dumpBytes)).catch(() => undefined);
+  }, [host]);
   const [sending, setSending] = useState(demo === "sending");
   const [progress, setProgress] = useState<number | undefined>(demo === "sending" ? 0.42 : undefined);
   const [error, setError] = useState<string>();
@@ -440,6 +446,7 @@ export const FeedbackDialog = forwardRef<
         ...(email.trim() ? { email: email.trim() } : {}),
         ...(bug && withPicture && picture ? { screenshot: picture } : {}),
         includeLog: bug && withLog,
+        ...(bug && withDump && dumpBytes ? { includeCrashDump: true } : {}),
       },
       120_000,
     )
@@ -456,7 +463,7 @@ export const FeedbackDialog = forwardRef<
   return (
     <div
       ref={ref}
-      className="dg-dialog feedback"
+      className={`dg-dialog feedback${bug && dumpBytes ? " with-dump" : ""}`}
       role="dialog"
       aria-label="Send to Melon"
       onKeyDown={(e) => {
@@ -542,6 +549,18 @@ export const FeedbackDialog = forwardRef<
                   </div>
                   <Switch on={withLog} set={setWithLog} label="Recent log and last crash report" />
                 </div>
+                {dumpBytes ? (
+                  <div className="dg-attach">
+                    <span className="dg-thumb icon">
+                      <Icon name="memorychip" size={19} />
+                    </span>
+                    <div>
+                      <b>Crash dump of the last quit</b>
+                      <small>{`${Math.max(1, Math.round(dumpBytes / 1024))} KB snapshot of Melon's memory. It can hold fragments of what was open, so it is only sent if you turn this on`}</small>
+                    </div>
+                    <Switch on={withDump} set={setWithDump} label="Crash dump of the last quit" />
+                  </div>
+                ) : null}
               </div>
             )}
           </div>
