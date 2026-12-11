@@ -130,14 +130,14 @@ class MelonSchemeThrottle : public content::NavigationThrottle {
   }
 };
 
-// Chromium asks for its content decryption modules here: Widevine comes from an installed Google Chrome.
+// Chromium asks for its content decryption modules here: Widevine comes from an installed Google Chrome (Edge on Windows without it).
 class DesktopContentClient : public MelonContentClient {
  public:
   void AddContentDecryptionModules(std::vector<content::CdmInfo>* cdms,
                                    std::vector<media::CdmHostFilePath>* cdm_host_file_paths) override {
     MelonContentClient::AddContentDecryptionModules(cdms, cdm_host_file_paths);
     if (cdms) {
-      AddInstalledChromeWidevine(cdms);
+      AddInstalledWidevine(cdms);
     }
   }
 };

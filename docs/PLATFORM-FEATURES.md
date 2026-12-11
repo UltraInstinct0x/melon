@@ -75,7 +75,7 @@ How to read the evidence:
 | Picture in Picture, auto PiP | ✅¹ | ✅ | ✅ | |
 | Now Playing card, tab audio and mute | ✅¹ | 🟡 | ✅ | W/L: the Mac's card |
 | Cast to TVs | 🟡 | 🟡 | 🟡 | No Cast device tested |
-| Protected video (Widevine) | 🟡 | ✅ | ✅ | All: Google's module taken from an installed Google Chrome. W/L: ARM64 DRM test stream played with Chrome's module supplied by `MELON_WIDEVINE_DIR`; finding an installed Chrome, x64 and services that require a verified browser are untested |
+| Protected video (Widevine) | 🟡 | ✅ | ✅ | All: Google's module taken from an installed Google Chrome; Windows falls back to Microsoft Edge's copy. W/L: ARM64 DRM test stream played with Chrome's module supplied by `MELON_WIDEVINE_DIR`; finding an installed Chrome, x64 and services that require a verified browser are untested |
 | Permission prompts, per-site controls, page dialogs, leave-page warning | ✅¹ | ✅ | ✅ | L: camera and microphone prompts not seen (no devices) |
 | Web notifications | ✅¹ | ✅ | ✅ | |
 | Device choosers (USB, serial, HID), screen share picker | 🟡 | 🟡 | 🟡 | No devices tested |

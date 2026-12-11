@@ -869,7 +869,7 @@ function PrivacyPane({ host, open, reportProblem, settings, change }: Props) {
             <Row
               icon="play.rectangle"
               title="Play protected video (Widevine)"
-              detail={`Google's DRM module, taken from Google Chrome on this computer, plays Netflix, Disney+ and Spotify.${restartNote("widevine")}`}
+              detail={`Google's DRM module, taken from ${/Windows/.test(navigator.userAgent) ? "Google Chrome or Microsoft Edge" : "Google Chrome"} on this computer, plays Netflix, Disney+ and Spotify.${restartNote("widevine")}`}
               reset={() => chrome.set("widevine", true)}
             >
               <Toggle label="Play protected video (Widevine)" on={p.widevine} set={(on) => chrome.set("widevine", on)} />

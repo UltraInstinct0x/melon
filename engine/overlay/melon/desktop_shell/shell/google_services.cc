@@ -1,5 +1,6 @@
 #include "melon/desktop_shell/shell/google_services.h"
 
+#include <initializer_list>
 #include <optional>
 #include <utility>
 
@@ -36,36 +37,45 @@ base::FilePath ModuleIn(const base::FilePath& cdm_dir) {
   return media::GetPlatformSpecificDirectory(cdm_dir).AppendASCII(base::GetNativeLibraryName(kWidevineCdmLibraryName));
 }
 
-// The folders where an installed Google Chrome keeps its WidevineCdm.
-std::vector<base::FilePath> ChromeWidevineDirs() {
-  std::vector<base::FilePath> dirs;
-  std::optional<std::string> forced = base::Environment::Create()->GetVar("MELON_WIDEVINE_DIR");  // tests
-  if (forced && !forced->empty()) {
-    dirs.push_back(base::FilePath::FromUTF8Unsafe(*forced));
-    return dirs;
-  }
 #if BUILDFLAG(IS_WIN)
+// The WidevineCdm folders of every installed version of the given browsers, e.g. "Google\\Chrome".
+std::vector<base::FilePath> VersionWidevineDirs(std::initializer_list<const char*> products) {
+  std::vector<base::FilePath> dirs;
   for (int key : {static_cast<int>(base::DIR_PROGRAM_FILES), static_cast<int>(base::DIR_PROGRAM_FILESX86),
                   static_cast<int>(base::DIR_LOCAL_APP_DATA)}) {
     base::FilePath root;
     if (!base::PathService::Get(key, &root)) {
       continue;
     }
-    for (const char* channel : {"Chrome", "Chrome Beta", "Chrome Dev"}) {
-      base::FileEnumerator versions(
-          root.AppendASCII("Google").AppendASCII(channel).AppendASCII("Application"), false,
-          base::FileEnumerator::DIRECTORIES);
+    for (const char* product : products) {
+      base::FileEnumerator versions(root.AppendASCII(product).AppendASCII("Application"), false,
+                                    base::FileEnumerator::DIRECTORIES);
       for (base::FilePath v = versions.Next(); !v.empty(); v = versions.Next()) {
         dirs.push_back(v.AppendASCII("WidevineCdm"));
       }
     }
   }
-#else
-  for (const char* app : {"/opt/google/chrome", "/opt/google/chrome-beta", "/opt/google/chrome-unstable"}) {
-    dirs.push_back(base::FilePath(app).AppendASCII("WidevineCdm"));
-  }
-#endif
   return dirs;
+}
+#endif
+
+// Where an installed browser keeps Google's WidevineCdm, in order of preference: Google Chrome (as the Mac takes it),
+// then on Windows Microsoft Edge, which ships the same module and is on every Windows computer.
+std::vector<std::vector<base::FilePath>> WidevineSources() {
+  std::optional<std::string> forced = base::Environment::Create()->GetVar("MELON_WIDEVINE_DIR");  // tests
+  if (forced && !forced->empty()) {
+    return {{base::FilePath::FromUTF8Unsafe(*forced)}};
+  }
+#if BUILDFLAG(IS_WIN)
+  return {VersionWidevineDirs({"Google\\Chrome", "Google\\Chrome Beta", "Google\\Chrome Dev"}),
+          VersionWidevineDirs({"Microsoft\\Edge", "Microsoft\\Edge Beta", "Microsoft\\Edge Dev"})};
+#else
+  std::vector<base::FilePath> chrome_dirs;
+  for (const char* app : {"/opt/google/chrome", "/opt/google/chrome-beta", "/opt/google/chrome-unstable"}) {
+    chrome_dirs.push_back(base::FilePath(app).AppendASCII("WidevineCdm"));
+  }
+  return {chrome_dirs};
+#endif
 }
 
 struct Found {
@@ -73,23 +83,29 @@ struct Found {
   media::CdmCapability capability;
 };
 
-std::optional<Found> NewestChromeWidevine() {
-  std::optional<Found> best;
-  for (const base::FilePath& dir : ChromeWidevineDirs()) {
-    media::CdmCapability capability;
-    if (!base::PathExists(ModuleIn(dir)) ||
-        !ParseCdmManifestFromPath(dir.AppendASCII("manifest.json"), &capability) || !capability.version.IsValid()) {
-      continue;
+// The newest module of the most preferred browser that has one.
+std::optional<Found> InstalledWidevine() {
+  for (const std::vector<base::FilePath>& dirs : WidevineSources()) {
+    std::optional<Found> best;
+    for (const base::FilePath& dir : dirs) {
+      media::CdmCapability capability;
+      if (!base::PathExists(ModuleIn(dir)) ||
+          !ParseCdmManifestFromPath(dir.AppendASCII("manifest.json"), &capability) || !capability.version.IsValid()) {
+        continue;
+      }
+      if (!best || capability.version > best->capability.version) {
+        best = Found{dir, std::move(capability)};
+      }
     }
-    if (!best || capability.version > best->capability.version) {
-      best = Found{dir, std::move(capability)};
+    if (best) {
+      return best;
     }
   }
-  return best;
+  return std::nullopt;
 }
 
 #if BUILDFLAG(IS_WIN)
-// Chrome removes a version's folder when it updates, so Windows keeps its own copy, as the Mac does.
+// The browser removes a version's folder when it updates, so Windows keeps its own copy, as the Mac does.
 base::FilePath OwnCopy(const Found& found) {
   base::FilePath user_data;
   if (!base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) {
@@ -104,7 +120,7 @@ base::FilePath OwnCopy(const Found& found) {
     base::DeletePathRecursively(partial);
     base::CreateDirectory(dest.DirName());
     if (!base::CopyDirectory(found.dir, partial, true) || !base::Move(partial, dest)) {
-      LOG(WARNING) << "[Melon] WIDEVINE: couldn't copy " << found.dir << "; using Chrome's own copy";
+      LOG(WARNING) << "[Melon] WIDEVINE: couldn't copy " << found.dir << "; using it where it is";
       return found.dir;
     }
   }
@@ -148,7 +164,7 @@ void SetWidevineEnabled(bool enabled) {
   }
 }
 
-void AddInstalledChromeWidevine(std::vector<content::CdmInfo>* cdms) {
+void AddInstalledWidevine(std::vector<content::CdmInfo>* cdms) {
   for (const content::CdmInfo& cdm : *cdms) {
     if (cdm.key_system == kWidevineKeySystem) {
       return;
@@ -157,9 +173,9 @@ void AddInstalledChromeWidevine(std::vector<content::CdmInfo>* cdms) {
   if (!WidevineEnabled()) {
     return;
   }
-  std::optional<Found> found = NewestChromeWidevine();
+  std::optional<Found> found = InstalledWidevine();
   if (!found) {
-    VLOG(1) << "[Melon] WIDEVINE: no installed Google Chrome with a Widevine module";
+    VLOG(1) << "[Melon] WIDEVINE: no installed browser with a Widevine module";
     return;
   }
 #if BUILDFLAG(IS_WIN)
