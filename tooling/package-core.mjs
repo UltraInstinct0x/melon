@@ -413,6 +413,27 @@ async function crossTarget() {
   const rgDir = join(app, "node_modules", "@vscode", `ripgrep-${rgOs}-${cpu}`);
   mkdirSync(rgDir, { recursive: true });
   run("tar", ["-xzf", tgz, "-C", rgDir, "--strip-components", "1"]);
+  cursorSdkBinaries(app, store, rgOs);
+}
+
+/** The Cursor SDK (Grok Build) keeps its sandbox and ripgrep in a package per platform: the target's, next to the SDK. */
+function cursorSdkBinaries(app, store, targetOs) {
+  const sdkDirs = existsSync(store)
+    ? readdirSync(store).filter((d) => d.startsWith("@cursor+sdk@")).map((d) => join(store, d, "node_modules", "@cursor"))
+    : [];
+  const flat = join(app, "node_modules", "@cursor");
+  if (!sdkDirs.length && existsSync(join(flat, "sdk"))) sdkDirs.push(flat);
+  if (!sdkDirs.length) return;
+  const spec = `@cursor/sdk-${targetOs}-${cpu}`;
+  const version = JSON.parse(readFileSync(join(sdkDirs[0], "sdk", "package.json"), "utf8")).version;
+  const tgz = join(work, execFileSync("npm", ["pack", `${spec}@${version}`, "--silent"], { cwd: work, encoding: "utf8" }).trim().split("\n").pop());
+  checkLockIntegrity(`${spec}@${version}`, tgz);
+  for (const scope of sdkDirs) {
+    const dir = join(scope, `sdk-${targetOs}-${cpu}`);
+    rmSync(dir, { recursive: true, force: true });
+    mkdirSync(dir, { recursive: true });
+    run("tar", ["-xzf", tgz, "-C", dir, "--strip-components", "1"]);
+  }
 }
 
 /** A package tarball must match the integrity pnpm-lock.yaml records for it. */
