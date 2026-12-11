@@ -12,4 +12,9 @@ $link.TargetPath = Join-Path $to "chrome.exe"
 $link.WorkingDirectory = $to
 $link.IconLocation = (Join-Path $to "chrome.exe") + ",0"
 $link.Save()
+# Windows' Default apps lists Melon (http, https and the web file types) once it is entered as a browser.
+# (A scratch profile folder keeps that start apart from a Melon that is running.)
+$scratch = Join-Path $env:TEMP ("melon-register-" + [guid]::NewGuid())
+Start-Process -FilePath (Join-Path $to "chrome.exe") -ArgumentList "--melon-register-browser", "--no-first-run", "`"--user-data-dir=$scratch`"" -WindowStyle Hidden -Wait
+Remove-Item -Recurse -Force $scratch -ErrorAction SilentlyContinue
 Write-Host "Melon is installed. Find it in the Start menu."

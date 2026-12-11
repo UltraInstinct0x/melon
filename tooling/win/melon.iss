@@ -39,6 +39,9 @@ Name: "{userprograms}\{#Name}"; Filename: "{app}\chrome.exe"; WorkingDir: "{app}
 Name: "{userdesktop}\{#Name}"; Filename: "{app}\chrome.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
+; Enters Melon as a browser (ProgIds, http/https and file associations, Default apps) before it is ever asked to be the default.
+; A scratch profile folder keeps it apart from a Melon that is running (an update).
+Filename: "{app}\chrome.exe"; Parameters: "--melon-register-browser --no-first-run ""--user-data-dir={tmp}\register"""; StatusMsg: "Registering Melon as a browser..."; Flags: runhidden waituntilterminated
 Filename: "{app}\chrome.exe"; Description: "{cm:LaunchProgram,{#Name}}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]

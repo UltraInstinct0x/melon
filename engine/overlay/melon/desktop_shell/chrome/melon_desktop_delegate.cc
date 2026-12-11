@@ -35,6 +35,12 @@
 #include "melon/embedder/melon_content_browser_client.h"
 #include "melon/embedder/melon_content_client.h"
 #include "melon/embedder/melon_content_renderer_client.h"
+#if BUILDFLAG(IS_WIN)
+#include "base/files/file_path.h"
+#include "base/path_service.h"
+#include "base/process/process.h"
+#include "chrome/installer/util/shell_util.h"
+#endif
 
 namespace melon {
 namespace {
@@ -63,6 +69,21 @@ class ShellMainParts : public ChromeBrowserMainExtraParts {
     if (is_initial_profile) {
       profile_ = profile;
     }
+  }
+
+  void PreProfileInit() override {
+#if BUILDFLAG(IS_WIN)
+    // The installer runs `chrome.exe --melon-register-browser --user-data-dir=<a scratch folder> --no-first-run`: this copy is
+    // entered in the registry the way Chrome's setup does it (ProgIds, the Default apps entry with its http/https and file
+    // associations, StartMenuInternet), so Windows' Default apps lists Melon before it was ever asked to be the default.
+    // Nothing else starts. (It is done here and not at startup: the registration's strings come from the resource bundle.)
+    if (base::CommandLine::ForCurrentProcess()->HasSwitch("melon-register-browser")) {
+      base::FilePath exe;
+      const bool ok = base::PathService::Get(base::FILE_EXE, &exe) && ShellUtil::RegisterChromeBrowser(exe, std::wstring(), false);
+      LOG(INFO) << "[Melon] registered as a browser: " << ok;
+      base::Process::TerminateCurrentProcessImmediately(ok ? 0 : 1);
+    }
+#endif
   }
 
   void PostBrowserStart() override {
