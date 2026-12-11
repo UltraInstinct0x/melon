@@ -50,6 +50,8 @@ export interface CoreContext {
   bus: EventBus;
   store: SpaceStore;
   runtime: CoreRuntime;
+  /** Melon's own app is the server (not a Melon Server): remote devices can't choose its folders (remote/appHost.ts). */
+  desktopApp?: boolean;
   /** The environment's SQLite state (devices, sessions, durable agent sessions/events); null if unavailable. */
   getDb(): Db | null;
   /** Why the durable state couldn't be opened, when it couldn't. */

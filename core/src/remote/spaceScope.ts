@@ -10,7 +10,8 @@
  * Unrestricted principals (every pairing made before grants existed) never reach this code.
  */
 import { realpathSync } from "node:fs";
-import { dirname, isAbsolute, posix, resolve, sep } from "node:path";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, posix, resolve, sep } from "node:path";
 import { RpcError } from "@melon/rpc-protocol";
 import type { Space, SpaceId } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
@@ -37,7 +38,7 @@ const DENY =
   /^(secrets|ssh|profiles|activity|remote)\.|^spaces\.(create|delete|reorder)$|^fs\.reveal$|^git\.worktree(Add|Remove|Prune)$/;
 
 /** `spaces.update` fields a restricted device may change (cosmetic + pins; never folder, profile or sync). */
-const SPACE_PATCH_ALLOW = new Set(["name", "icon", "accent", "accent2", "background", "pinned"]);
+export const SPACE_PATCH_ALLOW = new Set(["name", "icon", "accent", "accent2", "background", "pinned"]);
 
 /** Methods whose Space is `params.id`. */
 const SPACE_BY_ID = /^spaces\.(get|update|open|close|saveLayout)$/;
@@ -104,16 +105,19 @@ export function confinePath(space: Space, root: string, rel: unknown, method: st
   if (rel === undefined || rel === null || rel === "") return;
   if (typeof rel !== "string" || rel.includes("\0")) throw denied(method, "bad path");
   const hosted = !!(space.folder?.ssh || space.folder?.environmentId);
+  // `~` is the home directory to whatever opens the path (ctx.resolveInSpace), never a folder named `~` in the Space.
+  const home = rel === "~" || rel.startsWith("~/");
   if (hosted) {
     // A path on another machine: lexical confinement only (the host resolves it).
     const r = posix.normalize(root).replace(/\/+$/, "") || "/";
-    const abs = rel.startsWith("/") ? posix.normalize(rel) : posix.normalize(posix.join(r, rel));
+    const abs = rel.startsWith("/") || home ? posix.normalize(rel) : posix.normalize(posix.join(r, rel));
     if (r.startsWith("~") && rel.startsWith("/")) throw denied(method, "path escapes Space folder");
     if (abs !== r && !abs.startsWith(r === "/" ? "/" : r + "/")) throw denied(method, "path escapes Space folder");
     return;
   }
   const r = resolve(root);
-  const abs = isAbsolute(rel) ? resolve(rel) : resolve(r, rel);
+  const path = home ? join(homedir(), rel.slice(2)) : rel;
+  const abs = isAbsolute(path) ? resolve(path) : resolve(r, path);
   const inside = (p: string, base: string): boolean => p === base || p.startsWith(base.endsWith(sep) ? base : base + sep);
   if (!inside(abs, r)) throw denied(method, "path escapes Space folder");
   // Symlinks: the nearest existing ancestor must resolve inside the real root.
@@ -148,7 +152,10 @@ function pathsOf(method: string, params: any): unknown[] {
     return [repo, ...inner.map((p) => (typeof p === "string" && !p.startsWith("/") ? posix.join(repo, p) : p))];
   }
   if (method === "git.repoOf") return [params.path];
-  if (method.startsWith("fs.")) return [params.path, params.dir, params.from, params.to];
+  if (method.startsWith("fs.")) {
+    if (params.paths !== undefined && !Array.isArray(params.paths)) return [42];
+    return [params.path, params.dir, params.from, params.to, ...(params.paths ?? [])];
+  }
   if (method.startsWith("lsp.")) return [params.path];
   if (method === "git.diff" || method === "git.diffDetail") return [params.path];
   if (/^git\.(stage|unstage|discard|commit|ignored)$/.test(method)) {
@@ -157,12 +164,30 @@ function pathsOf(method: string, params: any): unknown[] {
     return ps ?? [];
   }
   if (method === "pty.create") return [params.cwd];
+  // Where `git worktree add` puts the checkout, when the caller says.
+  if (method === "git.worktreeAdd") return [params.path];
   if (method === "agents.readImage") return [params.path];
-  if (method === "agents.start") {
-    const cf = params.request?.contextFiles;
-    return Array.isArray(cf) ? cf : [];
+  if (method.startsWith("agents.")) {
+    const lists = [params.attachments, params.request?.attachments, params.request?.contextFiles];
+    if (lists.some((l) => l !== undefined && l !== null && !Array.isArray(l))) return [42];
+    const [attached = [], requested = [], context = []] = lists.map((l) => l ?? []);
+    return [...[...attached, ...requested].map((a: any) => a?.path), ...context];
   }
   return [];
+}
+
+/** Hold every file path a call names to the folder of Space `spaceId`. */
+export async function confineCall(ctx: CoreContext, spaceId: string, method: string, params: any): Promise<void> {
+  const paths = pathsOf(method, params);
+  if (!paths.some((p) => p !== undefined && p !== null && p !== "")) return;
+  const space = await ctx.store.getSpace(spaceId as SpaceId);
+  if (!space) throw new RpcError("not_found", `space not found: ${spaceId}`);
+  let root = ctx.spaceRoot(space);
+  if (method === "agents.readImage") {
+    const run = ctx.runtime.agentRuns.get(params.runId);
+    if (run?.cwd) root = run.cwd;
+  }
+  for (const p of paths) confinePath(space, root, p, method);
 }
 
 /**
@@ -206,20 +231,11 @@ export async function authorizeSpaceCall(
     if (fork !== undefined && (typeof fork !== "string" || !allowed.includes(runSpace(ctx, fork) ?? "")))
       throw denied(method, "fork source not shared with this device");
   }
-  // A device with a terminal in the Space (a shell, and agents, that go anywhere the Mac's user can) gets the same reach
-  // in its files and editor: confining those to the folder protected nothing and only broke links to other places.
+  // On a Melon Server, a device with a terminal in the Space (a shell, and agents, that go anywhere the server's user can)
+  // gets the same reach in its files and editor: confining those to the folder protected nothing and only broke links to
+  // other places. (The desktop app confines them all the same: appHost.ts.)
   if (scopes?.includes("pty") || scopes?.includes("*")) return spaceId;
-  const paths = pathsOf(method, params);
-  if (paths.some((p) => p !== undefined && p !== null && p !== "")) {
-    const space = await ctx.store.getSpace(spaceId as SpaceId);
-    if (!space) throw new RpcError("not_found", `space not found: ${spaceId}`);
-    let root = ctx.spaceRoot(space);
-    if (method === "agents.readImage") {
-      const run = ctx.runtime.agentRuns.get(params.runId);
-      if (run?.cwd) root = run.cwd;
-    }
-    for (const p of paths) confinePath(space, root, p, method);
-  }
+  await confineCall(ctx, spaceId, method, params);
   return spaceId;
 }
 

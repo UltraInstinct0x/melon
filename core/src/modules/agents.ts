@@ -653,10 +653,13 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         if (link) {
           // Its Space was deleted (nowhere to carry it on), or the person asked to bring it here: it moves to this Space.
           const other = await ctx.store.getSpace(link.spaceId);
-          if (!other || params.moveHere === true) {
+          // Another device of this computer's app takes no conversation (and the folder it runs in) out of another Space.
+          const held = (params as { __held?: unknown }).__held === true;
+          if (!held && (!other || params.moveHere === true)) {
             await service.orch.execute({ type: "thread.move", commandId: randomUUID(), threadId: link.runId, spaceId: space.id }, callerOf(params));
             return { runId: asAgentRunId(link.runId) };
           }
+          if (held || !other) throw new RpcError("conflict", "That session belongs to another Space on that computer.");
           throw new RpcError("conflict", `That session is already open in ${other.name}. Carry it on there, or move it here.`, { openIn: other.name, canMove: true });
         }
         const sc = await sessionScope(space, scope === "all");

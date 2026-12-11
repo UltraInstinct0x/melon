@@ -45,6 +45,7 @@ export async function boot(opts: BootOptions = {}): Promise<BootResult> {
   await store.init();
 
   const ctx = createContext(config, bus, store);
+  ctx.desktopApp = !opts.noLocalListener;
   let runtime: RemoteRuntime | null = null;
   let runtimeError: string | null = null;
   try {

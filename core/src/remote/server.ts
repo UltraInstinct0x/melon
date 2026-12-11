@@ -36,6 +36,7 @@ import type { AuthorizedDevice, DeviceAuthority } from "./authority.js";
 import type { EnvironmentIdentityStore } from "./identity.js";
 import { runtimeFacts } from "./identity.js";
 import { RateLimiter } from "./ratelimit.js";
+import { authorizeAppHostCall, heldToThisComputer } from "./appHost.js";
 import { authorizeSpaceCall, eventSpace, filterSpaceResult } from "./spaceScope.js";
 import { THREAD_EVENTS } from "../agents/subscriptions.js";
 import { logWarn } from "../log.js";
@@ -284,6 +285,8 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     if (NOTES_V2_METHOD.test(method)) throw new RpcError("permission_denied", `${method} is only available on this Mac`);
     const restricted = c.device.spaces;
     if (restricted) await authorizeSpaceCall(o.ctx, restricted, method, params ?? {}, c.device.scopes);
+    const held = heldToThisComputer(o.ctx, c.device);
+    if (held) await authorizeAppHostCall(o.ctx, method, params ?? {});
     if (isSensitive(method)) o.audit.write({ event: "rpc", method, deviceId: c.device.rowId, sessionId: c.ch.id, ip: c.source });
     // Remote-only handlers (device management, pairing) get the calling device.
     let p = (method.startsWith("devices.") || method.startsWith("pairing.") || method.startsWith("account.")) && params && typeof params === "object"
@@ -291,7 +294,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
       : params ?? {};
     if (method.startsWith("agents.") && p && typeof p === "object") {
       // Agents: who sent it (receipts), and this session's own downlink for the subscribe calls.
-      p = { ...(p as object), __client: `dev:${c.device.rowId}`, subscriberId: subId(c) };
+      p = { ...(p as object), __client: `dev:${c.device.rowId}`, subscriberId: subId(c), ...(held ? { __held: true } : {}) };
       o.ctx.runtime.agentSubs.noteCall(subId(c), method, p as Record<string, unknown>);
     }
     const work = Promise.resolve().then(() => o.router.dispatch(method as never, p as never));
