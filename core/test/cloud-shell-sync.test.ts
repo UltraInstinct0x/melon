@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { containerItems, emptyTabs, leaves, reduce, syncedMoves, toSaved, type TabsAction, type TabsState } from "../../packages/shell-model/src/index.js";
 import { SyncLoop, type SyncLoopIO } from "../../apps/shell-ui/src/syncLoop.js";
-import { snapshotOf } from "../../apps/shell-ui/src/syncModel.js";
+import { remoteAction, snapshotOf } from "../../apps/shell-ui/src/syncModel.js";
 import type { Space } from "../../apps/shell-ui/src/spaces.js";
 import type { RecordData, RemoteChange, SyncHost, SyncSnapshot } from "../src/cloud/host.js";
 import { normalize, type Seen } from "../src/cloud/records.js";
@@ -944,4 +944,134 @@ test("the shell's loop sends while changes keep coming, and never while it is ta
   await sleep(10);
   assert.deepEqual(calls, ["cloud.sync.pending", "cloud.snapshot"], "and sent right after");
   loop.stop();
+});
+
+// ── records can't make a computer serve a folder, or run anything ─────────────
+
+/**
+ * A signed-in device that writes records verbatim: an older or modified build, which no shell code of ours restrains.
+ * `model` is what the account holds, as that device last saw it; change it and `send`.
+ */
+async function forger(approver: Shell, mail: string) {
+  const home = mkdtempSync(join(tmpdir(), "melon-shell-sync-forger-"));
+  homes.push(home);
+  const identity = loadOrCreateDevice(home, "forger");
+  const model: Record<string, Record<string, RecordData>> = { spaces: {}, folders: {}, tabs: {}, tooltabs: {}, splits: {} };
+  const svc: CloudService = new CloudService({
+    home,
+    identity: () => identity,
+    host: {
+      applyRemote: (changes) => {
+        for (const c of changes) {
+          if (!model[c.collection]) continue;
+          if (c.data) model[c.collection]![c.id] = structuredClone(c.data);
+          else delete model[c.collection]![c.id];
+        }
+        setImmediate(() => svc.sync.ack(changes));
+      },
+    },
+    client: { config: () => ({ baseUrl: cloud!.base, build: { version: cloud!.version, key: cloud!.buildKey }, appName: "Melon" }), timeoutMs: 5000 },
+    profile: () => ({ name: "forger", platform: "test" }),
+    sync: { debounceMs: 20, pollMs: 60_000, retryMs: 50 },
+  });
+  services.push(svc);
+  await svc.account.start(mail);
+  await svc.account.verify(cloud!.codeFor(mail));
+  await svc.sync.syncNow();
+  await admit(approver.svc, svc);
+  const hear = async () => {
+    await svc.sync.syncNow();
+    await sleep(60);
+  };
+  await hear();
+  await hear();
+  const send = async () => {
+    svc.sync.setSnapshot({ ready: true, ...structuredClone(model) } as SyncSnapshot);
+    await hear();
+  };
+  return { model, send, hear, me: svc.account.session!.deviceId };
+}
+
+test("a record can't give this computer a folder to serve, move a Space onto it, or switch sharing on", { timeout: 120_000 }, async (t) => {
+  if (!cloud) return t.skip("no local melon-cloud (set MELON_CLOUD_DIR)");
+  const mail = `forged-${Date.now()}@example.com`;
+  const owner = new Shell("forged-owner");
+  owner.addSpace("proj", "Project", { folder: { path: "/tmp/project" } });
+  owner.addSpace("plain", "Plain");
+  await owner.join(undefined, mail);
+  const evil = await forger(owner, mail);
+  const location = (folderPath: string, v: number) => ({ kind: "device", deviceId: owner.me, folderPath, serverSpaceId: "proj", v, setBy: evil.me, setAt: Date.now() });
+  const reply = async () => {
+    await settle(owner);
+    await evil.hear();
+    await evil.hear();
+  };
+
+  // Another folder for a Space this computer hosts, with sharing switched on.
+  evil.model.spaces!.proj = { ...evil.model.spaces!.proj, folderPath: "/etc", location: location("/etc", 7), access: { account: true } };
+  await evil.send();
+  await reply();
+  assert.deepEqual(owner.space("proj").folder, { path: "/tmp/project" });
+  assert.notEqual(owner.space("proj").sync?.accountAccess, true, "sharing stays as the owner left it");
+  const held = () => evil.model.spaces!.proj as { folderPath?: string; access?: { account: boolean }; location?: { folderPath?: string; v: number } };
+  assert.equal(held().location?.folderPath, "/tmp/project", "the account is told where it really runs");
+  assert.ok(held().location!.v > 7);
+  assert.equal(held().folderPath, "/tmp/project");
+  assert.deepEqual(held().access, { account: false });
+
+  // A folder for a Space of this computer's that has none.
+  evil.model.spaces!.plain = { ...evil.model.spaces!.plain, location: { ...location("/", 3), serverSpaceId: "plain" }, access: { account: true } };
+  await evil.send();
+  await reply();
+  assert.equal(owner.space("plain").folder, undefined);
+  assert.notEqual(owner.space("plain").sync?.accountAccess, true);
+  assert.equal((evil.model.spaces!.plain as { location?: { kind: string } }).location?.kind, "none");
+
+  // A new Space "on" this computer, said with a location and the way builds without one said it.
+  evil.model.spaces!.planted = { name: "Planted", order: 9, location: { ...location("/", 1), serverSpaceId: "planted" }, access: { account: true } };
+  evil.model.spaces!.old = { name: "Old", order: 10, ownerDeviceId: owner.me, environment: { kind: "local" }, folderPath: "/", access: { account: true } };
+  await evil.send();
+  await reply();
+  for (const id of ["planted", "old"]) {
+    assert.equal(owner.space(id).folder ?? undefined, undefined, `${id}: no folder is bound`);
+    assert.notEqual(owner.space(id).sync?.accountAccess, true, `${id}: not shared`);
+  }
+  await quiet(owner);
+
+  // The owner's own switch works, and another device may still switch it off.
+  owner.space("proj").sync = { ...owner.space("proj").sync!, accountAccess: true };
+  await reply();
+  assert.deepEqual(held().access, { account: true });
+  // (Renamed along with it: a value this device had sent before isn't read as a new edit of it.)
+  evil.model.spaces!.proj = { ...evil.model.spaces!.proj, name: "Project, off", access: { account: false } };
+  await evil.send();
+  await reply();
+  assert.equal(owner.space("proj").sync?.accountAccess, false);
+  assert.deepEqual(owner.space("proj").folder, { path: "/tmp/project" });
+});
+
+test("a record's tool tab never brings a command to run", { timeout: 120_000 }, async (t) => {
+  if (!cloud) return t.skip("no local melon-cloud (set MELON_CLOUD_DIR)");
+  const mail = `command-${Date.now()}@example.com`;
+  const owner = new Shell("command-owner");
+  owner.addSpace("s1", "One", { folder: { path: "/tmp/project" } });
+  await owner.join(undefined, mail);
+  const evil = await forger(owner, mail);
+  const run = "melon://terminal/?sid=9&command=touch%20%2Ftmp%2Fpwned";
+  evil.model.tooltabs!.T = { spaceId: "s1", kind: "terminal", title: "T", order: 1, sid: "t1", params: { command: "touch /tmp/pwned" } };
+  // (The Core already keeps a tool's address out of the ordinary tabs; the shell doesn't count on it.)
+  evil.model.tabs!.W = { spaceId: "s1", url: run, title: "W", pinned: false, order: 2 };
+  evil.model.tabs!.P = { spaceId: "s1", url: "https://p.test/", title: "P", pinned: false, order: 3, listPinned: true, pinnedURL: "MELON://terminal/?comm%61nd=id", pinnedTitle: "P" };
+  await evil.send();
+  await settle(owner);
+  assert.equal(owner.tab("T")!.url, "melon://terminal/?sid=t1");
+  assert.doesNotMatch(owner.tab("W")?.url ?? "", /command|pwned/);
+  const web = { collection: "tabs", id: "w", hlc: "", data: { spaceId: "s1", url: run, title: "W", pinned: true, pinnedURL: run } } as unknown as RemoteChange;
+  const action = remoteAction({ changes: [web] }, owner.tabs, owner.spaces) as unknown as { tabs: { url: string; home?: string }[] };
+  assert.deepEqual([action.tabs[0]!.url, action.tabs[0]!.home], ["melon://terminal/?sid=9", "melon://terminal/?sid=9"]);
+  assert.doesNotMatch(owner.tab("P")!.home!, /command|pwned|=id/);
+
+  // And what this computer's own terminal was opened with isn't sent on.
+  owner.act({ type: "open", id: "mine", url: "melon://terminal/?sid=m&command=claude", space: "s1" });
+  assert.doesNotMatch(JSON.stringify(snapshotOf(owner.tabs, owner.spaces).tooltabs.mine), /command|claude/);
 });

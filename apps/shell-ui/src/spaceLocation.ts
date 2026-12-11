@@ -3,6 +3,9 @@
  * folder on one of the account's devices, a server over SSH, or no folder. Changing it is an explicit act on any device,
  * and the newest explicit change wins (`v`, then `setAt`, then `setBy`). A device that didn't change it never rewrites it:
  * the Core carries the record's location through this shell's snapshots, and a Space keeps the newest one it has seen.
+ *
+ * One thing no record does: name a folder on this computer. Only this computer chooses which of its folders a Space runs in
+ * and shares, so a record that says otherwise (another device, an older or forged client) is answered with what is true here.
  */
 import type { Host } from "@melon/bridge";
 import { callCore } from "./core.js";
@@ -82,7 +85,16 @@ export function legacyFields(l: SpaceLocation): Record<string, unknown> {
   return d;
 }
 
-/** The folder the Space gets on device `me` (SpaceLocation.folder): null = no folder; undefined = nothing to bind it to yet. */
+/** A folder on this computer's own disk: not a server's and not over SSH. */
+export const isLocalFolder = (f: Space["folder"] | null | undefined): boolean => !!f?.path && !f.ssh && !f.environmentId;
+
+/** Whether `l` says this computer hosts the Space from a folder of its own. */
+export const hostedBy = (l: SpaceLocation, me: string | undefined): boolean => l.kind === "device" && !!me && ownerOf(l) === me;
+
+/**
+ * The folder the Space gets on device `me` (SpaceLocation.folder): null = no folder; undefined = nothing to bind it to yet.
+ * A folder on `me` itself is never one of the answers.
+ */
 export function folderFor(l: SpaceLocation, me: string | undefined, spaceId: string, accountAccess: boolean): FolderBinding | null | undefined {
   const path = l.folderPath ?? "~";
   const mine = !!me && ownerOf(l) === me;
@@ -90,7 +102,7 @@ export function folderFor(l: SpaceLocation, me: string | undefined, spaceId: str
     case "none":
       return null;
     case "device":
-      if (mine) return l.folderPath ? { path: l.folderPath } : undefined;
+      if (mine) return undefined;
       return l.serverId ? { path, environmentId: l.serverId, remoteSpaceId: l.serverSpaceId ?? spaceId } : undefined;
     case "ssh":
       if (!mine && accountAccess && l.serverId) return { path, environmentId: l.serverId, remoteSpaceId: l.serverSpaceId ?? spaceId };
@@ -122,10 +134,24 @@ export function applyIncoming(s: Space | undefined, spaceId: string, record: Rec
   const known = locationOf(s);
   const next = newest(known, readLocation(record.location));
   if (!next || (known && JSON.stringify(next) === JSON.stringify(known))) return {};
+  // It puts the Space in a folder of this computer's that it isn't in: refused, and where it really runs is said again.
+  if (s && me && next.folderPath && hostedBy(next, me) && !(isLocalFolder(s.folder) && s.folder!.path === next.folderPath))
+    return { location: stays(s, known, next, me) } as SpacePatch;
   const patch: SpacePatch & { location?: SpaceLocation } = { location: next };
   const want = folderFor(next, me, spaceId, accountAccessOn(s));
   if (want !== undefined && !folderMatches(s?.folder, want)) patch.folder = want;
   return patch;
+}
+
+/** Where a Space really runs, as a change newer than the refused one, so that every device goes back to it. */
+function stays(s: Space, known: SpaceLocation | undefined, refused: SpaceLocation, me: string): SpaceLocation {
+  const base = { v: refused.v + 1, setBy: me, setAt: Date.now() };
+  const own = known && hostedBy(known, me) ? known : undefined;
+  if (isLocalFolder(s.folder))
+    return { kind: "device", deviceId: me, serverId: own?.serverId, serverName: own?.serverName, serverSpaceId: s.id, folderPath: s.folder!.path, ...base };
+  // An SSH server stays named after whoever chose it.
+  if (known && !own) return { ...known, ...base, ...(known.kind === "ssh" ? { setBy: known.setBy } : {}) };
+  return { kind: "none", ...base };
 }
 
 /**
@@ -240,13 +266,15 @@ export function recordHasNoFolder(d: Rec, spaceId: string): boolean {
 
 /**
  * The folder a copy gets from a record without a location: on its server by id when the Space is available on all the
- * account's devices, else over the same SSH host (CloudSync.accountBinding / sshFolder). Undefined: nothing to bind.
+ * account's devices or runs on a computer, else over the same SSH host (CloudSync.accountBinding / sshFolder). A copy of a
+ * computer's Space that isn't shared stays bound to it: the Core says so instead of connecting. Undefined: nothing to bind.
  */
 export function recordBinding(d: Rec, spaceId: string): FolderBinding | undefined {
   const account = (d.access as { account?: unknown } | undefined)?.account === true;
   const env = text(d.environmentId);
   const path = text(d.folderPath) ?? "~";
-  if (account && env?.startsWith("ms2_")) return { path, environmentId: env, remoteSpaceId: text(d.serverSpaceId) ?? spaceId };
+  const onComputer = (d.environment as { kind?: unknown } | undefined)?.kind === "local";
+  if ((account || onComputer) && env?.startsWith("ms2_")) return { path, environmentId: env, remoteSpaceId: text(d.serverSpaceId) ?? spaceId };
   const ssh = text(d.ssh);
   if ((d.environment as { kind?: unknown } | undefined)?.kind === "ssh" && ssh) return { path, ssh, ...(text(d.serverSpaceId) ? { remoteSpaceId: text(d.serverSpaceId) } : {}) };
   return undefined;

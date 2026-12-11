@@ -4,7 +4,7 @@
  */
 import { containerItems, leaves, sortedInGroups, toSaved, type Folder, type PaneNode, type SavedPane, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
 import { syncIconData } from "./spaceIcons.js";
-import { applyIncoming, legacyFields, locationOf, ownerOf, readLocation, recordBinding, recordHasNoFolder } from "./spaceLocation.js";
+import { applyIncoming, hostedBy, isLocalFolder, legacyFields, locationOf, ownerOf, readLocation, recordBinding, recordHasNoFolder } from "./spaceLocation.js";
 import type { Space, SpacePatch } from "./spaces.js";
 import { toolFor, type ToolKind } from "./tools.js";
 
@@ -104,7 +104,20 @@ export function spaceRecord(s: Space, order: number, here: Here): Record<string,
 }
 
 /** A tool tab's own place in its address (the note, the folder, the line…), synced as `params`. */
-const SHELL_PARAMS = ["sid", "run", "path", "spaceId", "tool", "theme", "peek"];
+// `command` never travels: a terminal runs it as it opens, so a record would run commands on the devices that take it in.
+const SHELL_PARAMS = ["sid", "run", "path", "spaceId", "tool", "theme", "peek", "command"];
+/** A record's address without a command for a terminal to run (a tool's address can arrive as an ordinary tab's). */
+export function withoutCommand(url: string): string {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return url;
+  }
+  if (u.protocol !== "melon:" || !u.searchParams.has("command")) return url;
+  u.searchParams.delete("command");
+  return u.toString();
+}
 function toolFields(url: string): Record<string, unknown> {
   const q = new URL(url.replace(/^melon:/, "http:")).searchParams;
   const params: Record<string, string> = {};
@@ -225,13 +238,18 @@ export function spacePatch(here: Space | undefined, id: string, d: Record<string
   const noFolder = location ? location.kind === "none" : recordHasNoFolder(d, id);
   const owner = noFolder ? undefined : location ? ownerOf(location) : str(d.ownerDeviceId);
   const mine = noFolder || (!!owner && owner === me) || (!!here && owned(here) && !owner);
+  // "Available on all my devices" is switched on only by the computer whose folder it shares; off is taken from anywhere.
+  const folderAfter = patch.folder !== undefined ? patch.folder : here?.folder;
+  const sharesFolderHere =
+    isLocalFolder(folderAfter) || (location ? location.kind === "none" || hostedBy(location, me) : mine && !folderAfter?.ssh && !folderAfter?.environmentId);
+  const shared = typeof access === "boolean" && !(access && sharesFolderHere) ? { accountAccess: access } : {};
   if (!here) {
-    patch.sync = { enabled: true, ownerDeviceId: owner, enabledAt: Date.now(), origin: mine ? "local" : "remote", ...(typeof access === "boolean" ? { accountAccess: access } : {}) };
+    patch.sync = { enabled: true, ownerDeviceId: owner, enabledAt: Date.now(), origin: mine ? "local" : "remote", ...shared };
   } else if (here.sync?.enabled !== false) {
     const sync = here.sync ?? { enabled: true };
     const next = {
       ...sync,
-      ...(typeof access === "boolean" ? { accountAccess: access } : {}),
+      ...shared,
       ...(location ? { ownerDeviceId: owner, origin: mine ? ("local" as const) : ("remote" as const) } : {}),
     };
     if (JSON.stringify(next) !== JSON.stringify(sync)) patch.sync = next;
@@ -239,13 +257,10 @@ export function spacePatch(here: Space | undefined, id: string, d: Record<string
   // Without a chosen location, a copy of another device's Space is bound to its server from the record.
   if (!location && patch.folder === undefined && !noFolder) {
     const bound = here?.folder?.environmentId || here?.folder?.ssh;
-    if (!here) {
-      const folder = mine ? (str(d.folderPath) ? { path: str(d.folderPath) } : undefined) : recordBinding(d, id);
-      if (folder) patch.folder = folder;
-    } else if (!owned(here)) {
+    // A computer's own folder is never taken from a record: one of this computer's Spaces arrives without a folder.
+    if (!here ? !mine : !owned(here) && !bound) {
       const folder = recordBinding(d, id);
-      if (folder && !bound) patch.folder = folder;
-      else if (access === false && here.folder?.environmentId && here.folder.environmentId === d.environmentId) patch.folder = null;
+      if (folder) patch.folder = folder;
     }
   }
   return patch;
@@ -270,7 +285,7 @@ export function remoteAction({ changes, orders = {}, splitGroups = [] }: Pending
     const mine = current.get(c.id);
     // What the other device didn't change stays as it is here: a tab only moved or renamed there may have gone on since.
     const same = (k: string) => !!mine && !!c.previous && c.previous[k] === d[k];
-    const url = same("url") ? (mine!.syncedUrl ?? mine!.url) : (str(d.url) ?? "");
+    const url = same("url") ? (mine!.syncedUrl ?? mine!.url) : withoutCommand(str(d.url) ?? "");
     return {
       id: c.id,
       space: str(d.spaceId) ?? "",
@@ -279,7 +294,7 @@ export function remoteAction({ changes, orders = {}, splitGroups = [] }: Pending
       favorite: favorite || undefined,
       pinned: pinned || undefined,
       // A record without a pinned address (an older build) keeps this computer's.
-      home: favorite || pinned ? (str(d.pinnedURL) ?? mine?.home ?? url) : undefined,
+      home: favorite || pinned ? (str(d.pinnedURL) ? withoutCommand(str(d.pinnedURL)!) : (mine?.home ?? url)) : undefined,
       folder,
       name: str(d.customTitle),
       // A pinned tab or Favorite from elsewhere arrives asleep.
