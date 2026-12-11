@@ -27,6 +27,7 @@ import {
   readFileBlob,
   READ_CHUNK,
   joinPath,
+  resolveTyped,
   toSpacePath,
   aboveRoot,
   rangeBetween,
@@ -357,5 +358,34 @@ describe("Windows folder paths", () => {
     expect(baseName("\\\\server\\share\\docs")).toBe("docs");
     expect(baseName("/w/a\\b")).toBe("a\\b");
     expect(filesTitle("C:\\Users\\someone\\Documents\\projects\\proj", "proj")).toBe("…/projects/proj");
+  });
+});
+
+describe("a typed destination", () => {
+  it("is relative to the folder shown unless it is absolute or under home", () => {
+    expect(resolveTyped("lib", "src")).toBe("src/lib");
+    expect(resolveTyped("./lib/", "src")).toBe("src/lib");
+    expect(resolveTyped("..", "src/lib")).toBe("src");
+    expect(resolveTyped("..", "src")).toBe(".");
+    expect(resolveTyped("..", ".")).toBe("..");
+    expect(resolveTyped("../../x", "src")).toBe("../x");
+    expect(resolveTyped("..", "/w")).toBe("/");
+    expect(resolveTyped("/etc//hosts", "src")).toBe("/etc/hosts");
+    expect(resolveTyped("~", "src")).toBe("~");
+    expect(resolveTyped("~/Documents/", "src")).toBe("~/Documents");
+    expect(resolveTyped("   ", "src")).toBeNull();
+  });
+  it("accepts what gets pasted", () => {
+    expect(resolveTyped("'/a/My Folder'", ".")).toBe("/a/My Folder");
+    expect(resolveTyped("/a/My\\ Folder\\ \\(1\\)", ".")).toBe("/a/My Folder (1)");
+    expect(resolveTyped("file:///a/My%20Folder", ".")).toBe("/a/My Folder");
+  });
+  it("handles Windows paths", () => {
+    expect(resolveTyped("C:\\Users\\a", ".", true)).toBe("C:/Users/a");
+    expect(resolveTyped("d:", ".")).toBe("d:/");
+    expect(resolveTyped("..\\b", "C:/Users/a", true)).toBe("C:/Users/b");
+    expect(parentOf("C:/Users")).toBe("C:/");
+    expect(parentOf("C:/")).toBe("C:/");
+    expect(crumbsFor("C:/Users", "x").map((c) => c.path)).toEqual(["C:/", "C:/Users"]);
   });
 });

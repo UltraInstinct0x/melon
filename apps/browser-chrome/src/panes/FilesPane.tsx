@@ -22,6 +22,7 @@ import {
 import type { IDockviewPanelProps } from "dockview";
 import { useClient, useCoreEvent } from "@melon/client";
 import type { FsEntry, GitFileState, GitStatus } from "@melon/types";
+import type { RpcResult } from "@melon/rpc-protocol";
 import { FILE_MANAGER, REVEAL_LABEL } from "./keyHints.js";
 import { paneParams } from "./util.js";
 import { keepInUrl, openToolPage, toolURL, urlParam, type OpenModifiers } from "../toolUrl.js";
@@ -61,6 +62,7 @@ import {
   highlightParts,
   isInside,
   joinPath,
+  resolveTyped,
   loadPrefs,
   nameProblem,
   navBack,
@@ -213,6 +215,68 @@ type Creating = { kind: "file" | "dir"; parent: string };
 /** Files whose opening previews them instead of opening the Editor. */
 const PREVIEWED = new Set<string>(["image", "video", "audio", "pdf", "markdown", "svg"]);
 
+const SEARCH_LIMIT = 200;
+type Found = RpcResult<"search.find"> & { query: string };
+
+function searchSummary(f: Found): string {
+  const matches = `${f.total.toLocaleString()} ${f.total === 1 ? "match" : "matches"}`;
+  const shown = f.total > f.hits.length ? `Best ${f.hits.length} of ${matches}` : matches;
+  if (!f.done) return `${shown} · still searching… ${f.scanned.toLocaleString()} items so far`;
+  if (f.error) return `${shown} · ${f.error}`;
+  return f.truncated ? `${shown} · too many files to search them all` : shown;
+}
+
+/** The path bar while a destination is being typed: starts as the folder shown, selected, so typing replaces it. */
+function GoToField({
+  from,
+  go,
+  onClose,
+}: {
+  from: string;
+  go: (text: string) => Promise<boolean>;
+  onClose: (refocus: boolean) => void;
+}): ReactNode {
+  const [text, setText] = useState(from);
+  const [error, setError] = useState<string | null>(null);
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => ref.current?.select(), []);
+  return (
+    <form
+      className={`fx-goto ${error ? "is-bad" : ""}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        go(text)
+          .then((found) => (found ? onClose(true) : setError("Nothing at that path")))
+          .catch((err) => setError(errorText(err)));
+      }}
+    >
+      <input
+        ref={ref}
+        autoFocus
+        value={text}
+        aria-label="Go to folder"
+        aria-invalid={!!error}
+        placeholder="Full path, ~, or relative to this folder"
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        onChange={(e) => {
+          setText(e.target.value);
+          setError(null);
+        }}
+        onKeyDown={(e) => {
+          e.stopPropagation(); // the list's own keys (arrows, ⌫, type-ahead) stay out of the field
+          if (e.key === "Escape") onClose(true);
+        }}
+        onBlur={() => onClose(false)}
+      />
+      <span className="fx-goto__hint" role="status">
+        {error ?? "↵ to go"}
+      </span>
+    </form>
+  );
+}
+
 export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const client = useClient();
   const { spaceId, dir: initialDir } = paneParams(props);
@@ -255,9 +319,12 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
 
   // ── Search ──
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<string[] | null>(null);
+  const [found, setFound] = useState<Found | null>(null); // fills in while the search still runs
   const [searchBusy, setSearchBusy] = useState(false);
+  const [searchRun, setSearchRun] = useState(0); // bumped to walk the folder afresh (something was renamed or deleted)
+  const searchId = useRef("");
   const searching = query.trim().length > 0;
+  const [goingTo, setGoingTo] = useState(false); // the path bar is a field for a typed destination
 
   // ── Editing and transient state ──
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -419,6 +486,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       setCreating(null);
       setRenaming(null);
       setQuery("");
+      setGoingTo(false);
       if (select) selectOnly(select);
       else clearSelection();
     },
@@ -438,6 +506,19 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     setNav(navForward);
     clearSelection();
     setQuery("");
+  };
+
+  // A Space on a Windows host writes its folder with "\".
+  const windowsPaths = /^([A-Za-z]:|\\\\)/.test(rootPath ?? "");
+  /** Go to what was typed into the path bar: a folder, or a file (shown in its folder). False: nothing is there. */
+  const goToTyped = async (text: string): Promise<boolean> => {
+    const path = resolveTyped(text, dir, windowsPaths);
+    if (!path || !spaceId) return true;
+    const to = await client.call("fs.resolve", { spaceId, path });
+    if (!to) return false;
+    if (to.kind === "dir") goTo(to.path);
+    else goTo(parentOf(to.path), to.path);
+    return true;
   };
 
   // The remote Space came (back) online, or was just shared with this device: open the folder it couldn't.
@@ -479,15 +560,15 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const isGrid = prefs.view === "grid" && !searching;
   const rows: TreeRow[] = useMemo(() => {
     if (searching) {
-      return (results ?? []).map((p) => ({
+      return (found?.hits ?? []).map((h) => ({
         t: "entry" as const,
-        key: p,
+        key: h.path,
         depth: 0,
-        entry: { path: p, name: baseName(p), kind: "file" as const },
+        entry: { path: h.path, name: baseName(h.path), kind: h.kind },
       }));
     }
     return flattenTree(dir, tree, isGrid ? new Set<string>() : expanded, order);
-  }, [searching, results, dir, tree, isGrid, expanded, order]);
+  }, [searching, found, dir, tree, isGrid, expanded, order]);
   const entryRows = useMemo(() => rows.filter((r): r is Extract<TreeRow, { t: "entry" }> => r.t === "entry"), [rows]);
   // The files the preview window steps through: those shown, in their order.
   const filesHereRef = useRef<FsEntry[]>([]);
@@ -526,33 +607,48 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     };
   }, [pathsKey, spaceId, client, !!git]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ── Recursive fuzzy search (VS Code "Go to File"): debounced ripgrep/find via the Core ──
+  // ── Search: names anywhere below the folder shown. The Core walks it; results are asked for until it's done. ──
+  // One walk per folder searched (letters typed later only re-rank it), stopped when the search is closed.
+  useEffect(() => {
+    if (!searching || !spaceId) return;
+    const id = `files-${Math.random().toString(36).slice(2)}`;
+    searchId.current = id;
+    return () => void client.call("search.find", { spaceId, dir, query: "", id, cancel: true }).catch(() => {});
+  }, [searching, spaceId, dir, client, searchRun]);
   useEffect(() => {
     const q = query.trim();
     if (!q || !spaceId) {
-      setResults(null);
+      setFound(null);
       setSearchBusy(false);
       return;
     }
     let alive = true;
+    const id = searchId.current;
     setSearchBusy(true);
-    const t = setTimeout(() => {
-      client
-        .call("search.files", { spaceId, query: q, limit: 200 })
-        .then((r) => {
+    const t = setTimeout(async () => {
+      try {
+        for (let done = false; alive && !done; ) {
+          const r = await client.call("search.find", { spaceId, dir, query: q, id, limit: SEARCH_LIMIT });
           if (!alive) return;
-          setResults(r as string[]);
-          setSel(new Set());
-          setCursor(null);
-        })
-        .catch(() => alive && setResults([]))
-        .finally(() => alive && setSearchBusy(false));
-    }, 170);
+          setFound({ ...r, query: q });
+          done = r.done;
+        }
+      } catch (e) {
+        if (alive) setFound({ hits: [], total: 0, scanned: 0, done: true, truncated: false, error: errorText(e), query: q });
+      }
+      if (alive) setSearchBusy(false);
+    }, 120);
     return () => {
       alive = false;
       clearTimeout(t);
     };
-  }, [query, spaceId, client]);
+  }, [query, spaceId, dir, client, searchRun]);
+  // A new query starts from no selection; results arriving keep what's selected.
+  useEffect(() => {
+    if (!query.trim()) return;
+    setSel(new Set());
+    setCursor(null);
+  }, [query]);
 
   // ── Disclosure ──
   const collapsingRef = useRef(collapsing);
@@ -814,6 +910,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     } catch (e) {
       setBanner({ text: `Couldn't move ${baseName(from)}: ${errorText(e)}` });
     }
+    if (searching) setSearchRun((n) => n + 1);
     reloadDirs([parentOf(from), destDir]);
   };
 
@@ -950,7 +1047,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     }
     if (next) selectOnly(next);
     else clearSelection();
-    if (searching) setResults((r) => r?.filter((p) => !gone.has(p)) ?? r);
+    if (searching) {
+      setFound((f) => f && { ...f, hits: f.hits.filter((h) => !gone.has(h.path)) });
+      setSearchRun((n) => n + 1);
+    }
     reloadDirs(touched);
   };
   const askDelete = (list: string[]) => {
@@ -1064,6 +1164,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       { id: "newFolder", label: "New Folder" },
       { id: "upload", label: "Upload Files…" },
       { type: "separator" },
+      { id: "goTo", label: "Go to Folder…" },
       { id: "refresh", label: "Refresh" },
       ...(repoState.root ? [{ id: "git", label: "Open in Source Control" } as MenuItem] : []),
       ...(remote ? [] : [{ id: "reveal", label: REVEAL_LABEL } as MenuItem]),
@@ -1074,6 +1175,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       { id: "copyRel", label: "Copy Relative Path" },
     ];
     switch (await nativeMenu(items, x, y)) {
+      case "goTo":
+        setGoingTo(true);
+        break;
       case "copyPath":
         copyPaths([absolutePath(dir, rootPath)]);
         break;
@@ -1111,10 +1215,13 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     const items: MenuItem[] = [
       { id: "copyPath", label: "Copy Path" },
       { id: "copyRel", label: "Copy Relative Path" },
+      { type: "separator" },
+      { id: "goTo", label: "Go to Folder…" },
       ...(remote ? [] : [{ type: "separator" } as MenuItem, { id: "reveal", label: REVEAL_LABEL } as MenuItem]),
     ];
     const picked = await nativeMenu(items, x, y);
-    if (picked === "copyPath") copyPaths([absolutePath(p, rootPath)]);
+    if (picked === "goTo") setGoingTo(true);
+    else if (picked === "copyPath") copyPaths([absolutePath(p, rootPath)]);
     else if (picked === "copyRel") copyPaths([relativePath(p, rootPath)]);
     else if (picked === "reveal") reveal({ path: p, name: baseName(p), kind: "dir" });
   };
@@ -1280,7 +1387,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   // Shortcuts that work from anywhere in the pane, including the search box.
   const onRootKeyDown = (ev: ReactKeyboardEvent) => {
     if (!(ev.metaKey || ev.ctrlKey)) return;
-    if (ev.key === "f") {
+    if (ev.shiftKey && ev.key.toLowerCase() === "g") {
+      ev.preventDefault();
+      setGoingTo(true);
+    } else if (ev.key === "f") {
       ev.preventDefault();
       searchRef.current?.focus();
       searchRef.current?.select();
@@ -1470,7 +1580,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     const on = sel.has(e.path);
     const dest = isDir ? e.path : parentOf(e.path);
     const parts = searching ? highlightParts(e.name, query) : null;
-    const parent = searching ? parentOf(e.path) : ".";
+    // Where a result is, from the folder searched.
+    const inside = parentOf(e.path);
+    const parent = !searching || inside === dir ? "." : dir !== "." && inside.startsWith(`${dir}/`) ? inside.slice(dir.length + 1) : inside;
     return (
       <div
         key={row.key}
@@ -1706,19 +1818,31 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             <Ico name="up" />
           </button>
         </span>
-        <PathBar
-          crumbs={crumbs}
-          onSelect={(c) => (c.path === dir && !searching ? undefined : goTo(c.path))}
-          dropProps={(c) => dropHandlers(c.path)}
-          dropTarget={drop?.dir === dir ? null : drop?.dir}
-          onMenu={(c, ev) => void showCrumbMenu(c.path, ev.clientX, ev.clientY)}
-        />
+        {goingTo ? (
+          <GoToField
+            from={absolutePath(dir, rootPath)}
+            go={goToTyped}
+            onClose={(refocus) => {
+              setGoingTo(false);
+              if (refocus) focusBody();
+            }}
+          />
+        ) : (
+          <PathBar
+            crumbs={crumbs}
+            onSelect={(c) => (c.path === dir && !searching ? setGoingTo(true) : goTo(c.path))}
+            onEdit={() => setGoingTo(true)}
+            dropProps={(c) => dropHandlers(c.path)}
+            dropTarget={drop?.dir === dir ? null : drop?.dir}
+            onMenu={(c, ev) => void showCrumbMenu(c.path, ev.clientX, ev.clientY)}
+          />
+        )}
         <label className="fx-search">
           {searchBusy ? <span className="fx-spin" /> : <Ico name="search" size={15} />}
           <input
             ref={searchRef}
             value={query}
-            placeholder="Search files"
+            placeholder={`Search ${crumbs[crumbs.length - 1]?.label ?? "files"}`}
             spellCheck={false}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
@@ -1926,26 +2050,25 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           >
             {searching ? (
               <div className={listClass}>
-                {results === null ? (
-                  <SkeletonRows />
-                ) : results.length === 0 ? (
+                {!found || (found.hits.length === 0 && !found.done) ? (
+                  <>
+                    {found && <div className="fx-count">Searching… {found.scanned.toLocaleString()} items so far</div>}
+                    <SkeletonRows />
+                  </>
+                ) : found.hits.length === 0 ? (
                   <div className="mln-empty">
                     <div className="mln-empty__icon">
-                      <Ico name="search" size={22} />
+                      <Ico name={found.error ? "error" : "search"} size={22} />
                     </div>
-                    <div className="mln-empty__title">No files match “{q}”</div>
-                    <div className="mln-empty__hint">Check the spelling, or search for part of the name.</div>
+                    <div className="mln-empty__title">{found.error ? "Couldn't search" : `Nothing matches “${found.query}”`}</div>
+                    <div className="mln-empty__hint">{found.error ?? "Check the spelling, or search for part of the name."}</div>
                     <button className="mln-btn" onClick={() => setQuery("")}>
                       Clear search
                     </button>
                   </div>
                 ) : (
                   <>
-                    <div className="fx-count">
-                      {results.length >= 200
-                        ? "Showing the first 200 matches"
-                        : `${results.length} ${results.length === 1 ? "match" : "matches"}`}
-                    </div>
+                    <div className="fx-count">{searchSummary(found)}</div>
                     <div className="fx-rows">{rows.map(renderRow)}</div>
                   </>
                 )}

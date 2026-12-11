@@ -10,16 +10,18 @@ import type { MelonClient } from "@melon/client";
 // A Space's folder on a Windows host is `C:\…` (or `\\server\…`); elsewhere `\` is part of a name.
 const separators = (p: string): RegExp => (/^([A-Za-z]:|\\\\)/.test(p) ? /[\\/]/ : /\//);
 export const baseName = (p: string): string => p.split(separators(p)).filter(Boolean).pop() ?? p;
-export const isAbsolutePath = (p: string): boolean => p.startsWith("/") || p === "~" || p.startsWith("~/");
+export const isAbsolutePath = (p: string): boolean =>
+  p.startsWith("/") || p === "~" || p.startsWith("~/") || /^[A-Za-z]:\//.test(p);
 export const parentOf = (p: string): string => {
-  if (p === "/" || p === "~") return p;
+  if (p === "/" || p === "~" || /^[A-Za-z]:\/$/.test(p)) return p;
   const i = p.lastIndexOf("/");
   if (i < 0) return ".";
   if (i === 0) return "/";
+  if (i === 2 && /^[A-Za-z]:/.test(p)) return p.slice(0, 3); // a drive's top folder keeps its "/"
   return p.slice(0, i);
 };
 export const joinPath = (dir: string, name: string): string =>
-  dir === "." || dir === "" ? name : dir === "/" ? `/${name}` : `${dir}/${name}`;
+  dir === "." || dir === "" ? name : dir.endsWith("/") ? `${dir}${name}` : `${dir}/${name}`;
 export const isInside = (p: string, dir: string): boolean =>
   dir === "." ? !isAbsolutePath(p) : dir === "/" ? p.startsWith("/") && p !== "/" : p.startsWith(`${dir}/`);
 
@@ -39,6 +41,37 @@ export function aboveRoot(root: string | null | undefined): string | null {
   const r = root?.replace(/\/+$/, "");
   if (!r || !r.startsWith("/")) return null;
   return parentOf(r) === r ? null : parentOf(r);
+}
+
+/**
+ * What a typed destination asks for, from the folder `dir`: an absolute or `~` path as it is, anything else below (or
+ * with "..", above) that folder. Quotes, a `file://` address and a terminal's `\ ` escapes are taken off. Null when
+ * nothing was typed. `windows`: "\" separates folders too.
+ */
+export function resolveTyped(raw: string, dir: string, windows = false): string | null {
+  let t = raw.trim().replace(/^(["'])(.*)\1$/, "$2");
+  if (t.startsWith("file://")) {
+    try {
+      t = decodeURIComponent(new URL(t).pathname).replace(/^\/([A-Za-z]:)/, "$1");
+    } catch {
+      return null;
+    }
+  } else if (windows || /^[A-Za-z]:/.test(t)) t = t.replace(/\\/g, "/");
+  else t = t.replace(/\\([ ()'"&])/g, "$1");
+  if (!t) return null;
+  if (/^[A-Za-z]:$/.test(t)) t += "/";
+  const joined = isAbsolutePath(t) ? t : joinPath(dir, t);
+  const head = /^(\/|~\/?|[A-Za-z]:\/)/.exec(joined)?.[0] ?? "";
+  const out: string[] = [];
+  for (const part of joined.slice(head.length).split("/")) {
+    if (!part || part === ".") continue;
+    // ".." above where a relative path starts stays, for the Core to follow.
+    if (part === ".." && out.length && out[out.length - 1] !== "..") out.pop();
+    else if (part !== ".." || head === "" || head.startsWith("~")) out.push(part);
+  }
+  const rest = out.join("/");
+  if (head.startsWith("~")) return rest ? `~/${rest}` : "~";
+  return head + rest || ".";
 }
 
 /** Tidy a typed destination: no leading "./" or trailing "/", empty means the root. */
@@ -230,6 +263,13 @@ export function crumbsFor(dir: string, rootLabel: string): Crumb[] {
   if (dir === "~" || dir.startsWith("~/")) {
     const parts = dir.slice(1).split("/").filter(Boolean);
     return [{ path: "~", label: "~" }, ...parts.map((label, i) => ({ path: "~/" + parts.slice(0, i + 1).join("/"), label }))];
+  }
+  if (/^[A-Za-z]:\//.test(dir)) {
+    const [drive = "", ...parts] = dir.split("/").filter(Boolean);
+    return [
+      { path: `${drive}/`, label: drive },
+      ...parts.map((label, i) => ({ path: `${drive}/${parts.slice(0, i + 1).join("/")}`, label })),
+    ];
   }
   const out: Crumb[] = [{ path: ".", label: rootLabel }];
   if (dir === "." || dir === "") return out;

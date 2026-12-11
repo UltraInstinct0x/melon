@@ -76,6 +76,12 @@ export const FILES_CSS = `
 .fx-bar .mln-icon-btn svg{width:16px;height:16px}
 .fx-bar .mln-icon-btn.is-open{background:var(--bg-active);color:var(--text)}
 .fx-nav{display:inline-flex;flex:none;gap:0}
+.fx-goto{display:flex;align-items:center;gap:8px;flex:1 1 0;min-width:0;height:30px;padding:0 8px;border-radius:8px;background:var(--bg-sunken);box-shadow:inset 0 0 0 1px var(--accent),0 0 0 3px var(--accent-soft)}
+.fx-goto.is-bad{box-shadow:inset 0 0 0 1px var(--danger)}
+.fx-goto input{flex:1;min-width:0;height:100%;padding:0;border:0;outline:none;background:transparent;color:var(--text);font:12.5px var(--font-ui)}
+.fx-goto input::placeholder{color:var(--text-faint)}
+.fx-goto__hint{flex:none;color:var(--text-faint);font-size:11.5px;white-space:nowrap}
+.fx-goto.is-bad .fx-goto__hint{color:var(--danger)}
 .fx-search{display:flex;align-items:center;gap:6px;flex:0 1 176px;min-width:96px;height:30px;padding:0 4px 0 8px;border-radius:8px;background:var(--bg-sunken);box-shadow:inset 0 0 0 .5px var(--border);color:var(--text-faint);transition:box-shadow var(--dur) var(--ease)}
 .fx-search:focus-within{box-shadow:inset 0 0 0 1px var(--accent),0 0 0 3px var(--accent-soft)}
 .fx-search input{flex:1;min-width:0;height:100%;padding:0;border:0;outline:none;background:transparent;color:var(--text);font:12.5px var(--font-ui)}
@@ -88,7 +94,7 @@ export const FILES_CSS = `
 .fx-bar .mln-segmented button:active{background:var(--bg-active)}
 @container fxroot (max-width:600px){
   .mln-bar.fx-bar{height:auto;flex:0 0 auto;flex-wrap:wrap;row-gap:0;padding-block:6px;column-gap:2px}
-  .fx-bar .fx-path{order:10;flex:1 0 100%;margin-top:4px}
+  .fx-bar .fx-path,.fx-bar .fx-goto{order:10;flex:1 0 100%;margin-top:4px}
   .fx-search{flex:1 1 60px;min-width:56px}
   .fx-bar .mln-icon-btn{width:28px}
   .fx-bar .mln-segmented button{width:26px}

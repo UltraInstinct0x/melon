@@ -183,6 +183,7 @@ export function PathBar({
   dropTarget,
   rootIcon = "folder",
   onMenu,
+  onEdit,
 }: {
   crumbs: Crumb[];
   onSelect: (crumb: Crumb, ev: ReactMouseEvent) => void;
@@ -194,6 +195,8 @@ export function PathBar({
   rootIcon?: string;
   /** Right-click on a crumb (Copy Path and the like). */
   onMenu?: (crumb: Crumb, ev: ReactMouseEvent) => void;
+  /** A click on the bar's empty space: type a path instead. */
+  onEdit?: () => void;
 }): ReactNode {
   const ref = useRef<HTMLElement>(null);
   const [avail, setAvail] = useState(Number.POSITIVE_INFINITY);
@@ -260,7 +263,13 @@ export function PathBar({
     );
 
   return (
-    <nav ref={ref} className="fx-path" aria-label="Path">
+    <nav
+      ref={ref}
+      className="fx-path"
+      aria-label="Path"
+      title={onEdit ? "Click to type a path (⇧⌘G)" : undefined}
+      onClick={onEdit && ((e) => e.target === ref.current && onEdit())}
+    >
       {fit.head.map(seg)}
       {fit.hidden.length > 0 && (
         <span className="fx-crumb-wrap">
