@@ -8,7 +8,7 @@ import { RpcError } from "@melon/rpc-protocol";
 import type { CoreContext } from "../ctx.js";
 import type { RemoteChange, SyncSnapshot } from "../cloud/host.js";
 import { CloudService, type CloudServiceOptions } from "../cloud/service.js";
-import { CloudFeedback } from "../cloud/feedback.js";
+import { CloudFeedback, lastCrashInfo } from "../cloud/feedback.js";
 import { CloudMessages } from "../cloud/messages.js";
 import { CloudTelemetry } from "../cloud/telemetry.js";
 import { readFeedConfig } from "../appupdate/updater.js";
@@ -92,6 +92,8 @@ export function cloudModule(ctx: CoreContext, opts: CloudModuleOptions = {}): Co
     "cloud.messages.event": (p: P) => messages.event(str(p.id, "id"), str(p.event, "event")),
     /** Report a Problem / Request a Feature / feedback (`source: "user"`), or a crash (`source: "auto"`): `{id}`. */
     "cloud.feedback": (p: P) => feedback.submit(p ?? {}),
+    /** `{time, dumpBytes?}` of the last crash the shell noted in the last day, `{}` when none: the report dialog's crash-dump switch. */
+    "cloud.lastCrash": () => lastCrashInfo() ?? {},
     /** `{available, enabled, autoSend}`: whether statistics are shared and crash reports sent automatically. */
     "cloud.telemetry.state": () => telemetry.state(),
     /** Change `enabled` (statistics) and/or `autoSend` (crash reports); answers the new state. */

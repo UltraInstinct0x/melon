@@ -9,8 +9,10 @@
  * - Automatic (a crash): `{kind: "error", source: "auto", title, errors, …}`, never signed in; at most once a day for
  *   the same failure in the same version, and five per run.
  */
-import { closeSync, openSync, readSync, statSync } from "node:fs";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { arch, cpus, release, totalmem } from "node:os";
+import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { RpcError } from "@melon/rpc-protocol";
 import type { CloudClient } from "./client.js";
 
@@ -54,6 +56,75 @@ function picture(url: string): P | null {
   if (!type || !data || (data.length * 3) / 4 > MAX_ATTACHMENT * 4) return null;
   const ext = type === "image/png" ? "png" : type === "image/webp" ? "webp" : "jpg";
   return { kind: "raster", name: `window.${ext}`, contentType: type, base64: data };
+}
+
+/** The compressed minidump may take this much of the report (the server takes 10 MB of attachments in all). */
+const MAX_DUMP = 6 << 20;
+
+/** What the shell noted of the last crash (`melon-last-crash.json` in MELON_CRASH_DIR): the notice's facts and Crashpad's dump. */
+export interface LastCrash {
+  id: string;
+  process: string;
+  message: string;
+  stack?: string;
+  /** Epoch milliseconds the crash was noted. */
+  time: number;
+  /** The minidump's file name in Crashpad's database (MELON_CRASH_DUMPS), when it wrote one. */
+  dump?: string;
+}
+
+/** The dump's file inside the database folder (a plain `<uuid>.dmp`, anywhere under it), or null. */
+function findDump(root: string | undefined, name: string, depth = 0): string | null {
+  if (!root || !/^[0-9A-Za-z-]{8,64}\.dmp$/.test(name) || depth > 3) return null;
+  try {
+    for (const e of readdirSync(root, { withFileTypes: true })) {
+      if (e.isFile() && e.name === name) return join(root, e.name);
+      if (e.isDirectory()) {
+        const hit = findDump(join(root, e.name), name, depth + 1);
+        if (hit) return hit;
+      }
+    }
+  } catch {
+    // an unreadable folder has no dump
+  }
+  return null;
+}
+
+/** The last crash the shell noted, if it is from the last day (as the Mac attaches the last day's `.ips`). */
+export function lastCrash(now = Date.now(), dir = process.env.MELON_CRASH_DIR): LastCrash | null {
+  if (!dir) return null;
+  try {
+    const c = JSON.parse(readFileSync(join(dir, "melon-last-crash.json"), "utf8")) as Partial<LastCrash>;
+    if (typeof c.time !== "number" || now - c.time > 86_400_000 || typeof c.message !== "string") return null;
+    return { id: String(c.id ?? ""), process: String(c.process ?? "Melon"), message: c.message, time: c.time, ...(typeof c.stack === "string" ? { stack: c.stack } : {}), ...(typeof c.dump === "string" ? { dump: c.dump } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+/** `{time, dumpBytes?}` for the last crash, for the report dialog's crash-dump switch (null when there is none). */
+export function lastCrashInfo(now = Date.now()): { time: number; dumpBytes?: number } | null {
+  const c = lastCrash(now);
+  if (!c) return null;
+  const file = c.dump ? findDump(process.env.MELON_CRASH_DUMPS, c.dump) : null;
+  try {
+    return { time: c.time, ...(file ? { dumpBytes: statSync(file).size } : {}) };
+  } catch {
+    return { time: c.time };
+  }
+}
+
+/** Crashpad's minidump of the last crash, gzipped, as an attachment (null when there is none or it is too big). */
+function dumpAttachment(c: LastCrash | null): P | null {
+  const file = c?.dump ? findDump(process.env.MELON_CRASH_DUMPS, c.dump) : null;
+  if (!file) return null;
+  try {
+    const zipped = gzipSync(readFileSync(file), { level: 9 });
+    if (zipped.length > MAX_DUMP) return null;
+    return { kind: "other", name: "crash.dmp.gz", contentType: "application/gzip", base64: zipped.toString("base64") };
+  } catch {
+    return null;
+  }
 }
 
 export interface FeedbackOptions {
@@ -141,6 +212,17 @@ export class CloudFeedback {
       const log = recentLog(this.o.logFile ? this.o.logFile() : process.env.MELON_LOG_FILE);
       if (log) attachments.push({ kind: "log", name: "Melon.log", contentType: "text/plain", base64: Buffer.from(log).toString("base64") });
       if (crashAttachment) attachments.push(crashAttachment);
+      // Else what the shell noted of its last crash (modules and offsets only, no memory), like the Mac's last `.ips`.
+      const last = lastCrash(this.now());
+      if (!crashAttachment && last) {
+        const note = JSON.stringify({ id: last.id, process: last.process, message: last.message, stack: last.stack ?? "", time: last.time });
+        if (note.length <= MAX_ATTACHMENT) attachments.push({ kind: "state", name: "crash.json", contentType: "application/json", base64: Buffer.from(note).toString("base64") });
+      }
+    }
+    // The minidump holds stack and memory excerpts, so it goes only when the person turned that on for this report.
+    if (p.includeCrashDump === true) {
+      const dump = dumpAttachment(lastCrash(this.now()));
+      if (dump) attachments.push(dump);
     }
     if (attachments.length) body.attachments = attachments;
     const o = await this.client.json<{ id?: string }>("POST", "/v1/feedback", { body, auth: this.o.signedIn() });

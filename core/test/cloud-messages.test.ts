@@ -5,14 +5,15 @@
  */
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign, type KeyObject } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { gunzipSync } from "node:zlib";
 import { EventBus } from "../src/bus.js";
 import { CloudClient } from "../src/cloud/client.js";
 import type { CloudConfig } from "../src/cloud/config.js";
-import { CloudFeedback, scrub } from "../src/cloud/feedback.js";
+import { CloudFeedback, lastCrashInfo, scrub } from "../src/cloud/feedback.js";
 import { CloudMessages, MAX_AGE_MS, pinnedKey, verifyEnvelope } from "../src/cloud/messages.js";
 import { loadConfig } from "../src/config.js";
 import { createContext } from "../src/ctx.js";
@@ -175,6 +176,46 @@ test("reports: the Mac's payloads, signed in when there is a session, scrubbed l
     await assert.rejects(() => off.submit({ kind: "bug", comment: "x" }), /isn't set up/);
     assert.equal(scrub("see /Users/bob/x and /home/eve/y"), "see ~/x and ~/y");
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("reports carry the last crash's note, and its minidump only when asked", async () => {
+  const dir = tmp();
+  const saved = { dir: process.env.MELON_CRASH_DIR, dumps: process.env.MELON_CRASH_DUMPS };
+  try {
+    const now = Date.now();
+    const dumps = join(dir, "Crashpad");
+    mkdirSync(join(dumps, "reports"), { recursive: true });
+    const name = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d.dmp";
+    writeFileSync(join(dumps, "reports", name), Buffer.alloc(50_000, 7));
+    writeFileSync(join(dir, "melon-last-crash.json"), JSON.stringify({ id: "win-1", process: "Melon", message: "Exception 0xC0000005 at chrome.dll+0x1", stack: "Exception 0xC0000005 at chrome.dll+0x1\n  at chrome.dll+0x2", time: now - 60_000, dump: name }));
+    process.env.MELON_CRASH_DIR = dir;
+    process.env.MELON_CRASH_DUMPS = dumps;
+    const info = lastCrashInfo(now);
+    assert.equal(info?.time, now - 60_000);
+    assert.equal(info?.dumpBytes, 50_000);
+
+    const net = fakeFetch(() => new Response(JSON.stringify({ id: "R-1" })));
+    const fb = new CloudFeedback(new CloudClient({ config: () => CFG, fetch: net.f }), { signedIn: () => false });
+    await fb.submit({ kind: "bug", comment: "x", includeLog: true });
+    const a1 = (net.seen[0]!.body as any).attachments as any[];
+    assert.deepEqual(a1.map((a) => [a.kind, a.name]), [["state", "crash.json"]], "the note goes with the log option, the dump does not");
+    assert.match(Buffer.from(a1[0].base64, "base64").toString(), /chrome\.dll\+0x2/);
+
+    await fb.submit({ kind: "bug", comment: "x", includeLog: false, includeCrashDump: true });
+    const a2 = (net.seen[1]!.body as any).attachments as any[];
+    assert.deepEqual(a2.map((a) => [a.kind, a.name, a.contentType]), [["other", "crash.dmp.gz", "application/gzip"]]);
+    assert.ok(gunzipSync(Buffer.from(a2[0].base64, "base64")).equals(Buffer.alloc(50_000, 7)));
+
+    // A note older than a day, or a dump name that is a path, gives nothing.
+    assert.equal(lastCrashInfo(now + 86_400_000), null);
+    writeFileSync(join(dir, "melon-last-crash.json"), JSON.stringify({ id: "x", message: "m", time: now, dump: "../../etc/passwd" }));
+    assert.deepEqual(lastCrashInfo(now), { time: now });
+    await fb.submit({ kind: "bug", comment: "x", includeLog: false, includeCrashDump: true });
+    assert.equal((net.seen[2]!.body as any).attachments, undefined);
+  } finally {
+    for (const [k, v] of [["MELON_CRASH_DIR", saved.dir], ["MELON_CRASH_DUMPS", saved.dumps]] as const) v === undefined ? delete process.env[k] : (process.env[k] = v);
     rmSync(dir, { recursive: true, force: true });
   }
 });

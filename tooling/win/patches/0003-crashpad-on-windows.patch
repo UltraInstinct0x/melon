@@ -1,0 +1,16 @@
+--- a/components/crash/core/app/crashpad.cc
++++ b/components/crash/core/app/crashpad.cc
+@@ -74,9 +74,10 @@
+                             bool embedded_handler,
+                             const std::vector<base::FilePath>& attachments) {
+ // Crashpad is needed on Linux because it's used as a WASM signal handler.
+-// This is not the case on other platforms, and so it can remain entirely
+-// disabled there.
+-#if !BUILDFLAG(IS_LINUX)
++// Melon also runs it on Windows, for the minidump behind "Report a Problem"
++// (written under <user data>\Crashpad, never uploaded: ungoogled's patch
++// empties the handler's upload URL). Elsewhere it stays entirely disabled.
++#if !BUILDFLAG(IS_LINUX) && !BUILDFLAG(IS_WIN)
+   return false;
+ #endif
+ 
