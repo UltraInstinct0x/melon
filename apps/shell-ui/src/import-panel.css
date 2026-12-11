@@ -322,3 +322,42 @@
     animation: none;
   }
 }
+
+.ip-help {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ip-accent) 9%, transparent);
+  font-size: 12px;
+}
+.ip-help b {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.ip-help small {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--ip-label);
+}
+.ip-help-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.ip-help-buttons button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ip-accent);
+  background: color-mix(in srgb, var(--ip-accent) 14%, transparent);
+}
+.ip-help-buttons button:hover {
+  background: color-mix(in srgb, var(--ip-accent) 22%, transparent);
+}

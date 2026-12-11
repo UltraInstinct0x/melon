@@ -29,6 +29,13 @@ const ORDER: ImportItem[] = ["favorites", "history", "passwords", "cookies", "ex
 /** Arc, found by the Core (its sidebar file): one entry that brings its Spaces. */
 const ARC_SOURCE: ImportSource = { index: -1, name: "Arc", profile: "", kind: "arc", items: ["spaces"] };
 
+/**
+ * A passwords file a browser exported (Chrome and Edge keep their own passwords from other programs on Windows, but write them to
+ * a file when asked; so do Firefox, Safari and the password managers). Windows and Linux only: the Mac reads those browsers itself.
+ */
+const FILE_SOURCE: ImportSource = { index: -2, name: "Passwords file", profile: "", kind: "passwords", items: ["passwords"] };
+const isMac = /Mac/.test(navigator.platform);
+
 /** Chrome, Edge, Brave and the other Chromium browsers: the Core reads their folders, the engine writes (Chrome's importer has no reader for them). */
 const CHROMIUM_BASE = 1000;
 interface ChromiumFound {
@@ -66,6 +73,12 @@ export interface ImportModel {
   status: string;
   note: string;
   canImport: boolean;
+  /** Passwords the browser keeps from other programs (Chrome's app-bound ones): what to do instead, once the import is over. */
+  exportHelp: { browser: string; name: string; count: number; why?: "store" } | null;
+  /** Opens the browser's passwords page, where Export is. */
+  openExport(): void;
+  /** Reads a passwords file the person exports and brings its logins over. */
+  chooseFile(): void;
   /** A kind's line with what the chosen browser holds ("3 Spaces, 24 tabs"), when it is known. */
   detail(k: ImportItem): string;
   pick(name: string): void;
@@ -100,8 +113,11 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
   }, [host]);
   // Chrome's importer reads the old (EdgeHTML) Edge under the same name: the new one replaces it.
   const listed = found && [...found.filter((f) => !chromium.sources.some((c) => c.name === f.name && f.kind === "edge")), ...chromium.sources];
-  const sources = listed && (arc ? [ARC_SOURCE, ...listed] : listed);
-  const chromiumJob = useRef<{ items: ImportItem[] } | null>(null);
+  const withArc = listed && (arc ? [ARC_SOURCE, ...listed] : listed);
+  const sources = withArc && (isMac ? withArc : [...withArc, FILE_SOURCE]);
+  /** The Firefox profile whose passwords were asked for: afterwards the Core says whether Chrome's importer could read them. */
+  const firefoxCheck = useRef<string | null>(null);
+  const chromiumJob = useRef<{ items: ImportItem[]; file?: boolean } | null>(null);
   const [name, setName] = useState<string>();
   const [chosen, setChosen] = useState<number | "all">("all");
   const [kinds, setKinds] = useState<Set<ImportItem>>(new Set());
@@ -109,7 +125,10 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
   const [steps, setSteps] = useState<Partial<Record<ImportItem, Step>>>({});
   const [status, setStatus] = useState("");
   // Why a run did not come over, when the engine said (Firefox open and holding its profile).
-  const [note, setNote] = useState("");
+  const [note, setNoteNow] = useState("");
+  /** Adds to what is said at the end ("" clears it): one run can have several things to say. */
+  const setNote = (text: string) => setNoteNow((was) => (text && was && !was.includes(text) ? `${was} ${text}` : text));
+  const [exportHelp, setExportHelp] = useState<{ browser: string; name: string; count: number; why?: "store" } | null>(null);
   const stepsRef = useRef(steps);
   stepsRef.current = steps;
   // The profiles still to import, one run at a time.
@@ -135,8 +154,47 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
   const bookmarks = (items: readonly unknown[]) =>
     window.dispatchEvent(new CustomEvent<BookmarkImport>("melon:import-bookmarks", { detail: { ...reading.current, items: items as BookmarkImport["items"] } }));
 
+  /** The person's passwords file: read here, parsed by the Core, written by the engine. `cancelled` says they closed the picker. */
+  const chooseFile = (label: string, cancelled: () => void) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = ".csv,text/csv,text/plain";
+    input.addEventListener("cancel", cancelled);
+    input.addEventListener("change", () => {
+      const file = input.files?.[0];
+      if (!file) return cancelled();
+      setSteps((s) => ({ ...s, passwords: "running" }));
+      setStatus("Working…");
+      file
+        .text()
+        .then((text) => callCore<{ logins: unknown[]; skipped: number }>(host, "spaces.importPasswordsCsv", { text }, 60000))
+        .then((r) => {
+          setNote("");
+          if (r.skipped) setNote(`${r.skipped} entries were left out (apps, logins without a password, sign-in prompts of a site).`);
+          chromiumJob.current = { items: ["passwords"], file: true };
+          host.send({ type: "import.write", profile, data: { name: label, passwords: r.logins as never } });
+        })
+        .catch((e: unknown) => {
+          chromiumJob.current = null;
+          setNote(e instanceof Error ? e.message : "That file could not be read.");
+          setSteps((s) => ({ ...s, passwords: "failed" }));
+          live.current.next();
+        });
+    });
+    input.click();
+  };
+
   const next = () => {
     const job = queue.current.shift();
+    // A passwords file: the picker opens now (this runs in the click that started the import).
+    if (job && job.index === FILE_SOURCE.index) {
+      setSteps((s) => ({ ...s, passwords: "waiting" }));
+      chooseFile("Passwords file", () => {
+        setPhase("choosing");
+        setSteps({});
+      });
+      return;
+    }
     // Arc's Spaces: App makes them (it owns the tabs), then says how it went.
     if (job && job.index === ARC_SOURCE.index && arc) {
       setSteps((s) => ({ ...s, spaces: "running" }));
@@ -169,9 +227,12 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
       setSteps((s) => ({ ...s, ...Object.fromEntries(job.items.map((k) => [k, "running"])) }));
       callCore<ChromiumRead>(host, "spaces.importChromiumRead", { browser: from.browser, profile: from.profile, kinds: job.items }, 120000)
         .then((r) => {
-          if (r.passwordsSkipped?.reason === "app-bound") setNote(`${r.passwordsSkipped.count} passwords are protected by ${from.name} itself and can't be read from outside it. Export them from ${from.name} (Password manager ▸ Export) and import the file instead.`);
+          if (r.passwordsSkipped?.reason === "app-bound") {
+            setNote(`${r.passwordsSkipped.count} password${r.passwordsSkipped.count === 1 ? " is" : "s are"} protected by ${from.name} itself and can't be read from outside it.`);
+            setExportHelp({ browser: from.browser, name: from.name, count: r.passwordsSkipped.count });
+          }
           else if (r.passwordsSkipped) setNote(`${r.passwordsSkipped.count} passwords couldn't be decrypted (${r.passwordsSkipped.reason}).`);
-          if (r.cookiesSkipped) setNote(r.cookiesSkipped.reason === "app-bound" ? `${r.cookiesSkipped.count} cookies are protected by ${from.name} itself: sign in to those sites again in Melon.` : `${r.cookiesSkipped.count} cookies couldn't be decrypted (${r.cookiesSkipped.reason}).`);
+          if (r.cookiesSkipped) setNote(r.cookiesSkipped.reason === "app-bound" ? `${r.cookiesSkipped.count} cookie${r.cookiesSkipped.count === 1 ? " is" : "s are"} protected by ${from.name} itself: sign in to those sites again in Melon.` : `${r.cookiesSkipped.count} cookies couldn't be decrypted (${r.cookiesSkipped.reason}).`);
           if (r.bookmarks?.length) bookmarks(r.bookmarks);
           for (const x of r.extensions ?? []) host.send({ type: "sync.extension.install", profile, id: x.id, quiet: true });
           host.send({ type: "import.write", profile, data: { name: from.name, history: r.history as never, passwords: r.passwords as never, cookies: r.cookies as never } });
@@ -200,6 +261,7 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
         });
       return;
     }
+    firefoxCheck.current = own?.kind === "firefox" && job.items.includes("passwords") ? own.profile : null;
     host.send({ type: "import.run", index: job.index, items: job.items, profile });
   };
   const live = useRef({ next });
@@ -236,6 +298,17 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
         const mine = chromiumJob.current;
         chromiumJob.current = null;
         if (mine && e.ok) setSteps((s) => ({ ...s, ...Object.fromEntries(mine.items.map((k) => [k, "done"])) }));
+        if (mine?.file && e.ok) setExportHelp(null);
+        const check = firefoxCheck.current;
+        firefoxCheck.current = null;
+        if (check !== null && e.ok)
+          void callCore<{ store: string; count: number }>(host, "spaces.importFirefoxLogins", { profile: check })
+            .then((r) => {
+              if (r.store !== "db" || !r.count) return;
+              setNote(`${r.count} password${r.count === 1 ? "" : "s"} can't be read from outside Firefox.`);
+              setExportHelp({ browser: "firefox", name: "Firefox", count: r.count, why: "store" });
+            })
+            .catch(() => undefined);
         if (!e.ok) setSteps((s) => Object.fromEntries(Object.entries(s).map(([k, v]) => [k, v === "done" ? v : "failed"])));
         live.current.next();
       }
@@ -255,6 +328,18 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
     status,
     note,
     canImport: phase === "choosing" && available.some((k) => kinds.has(k)),
+    exportHelp,
+    openExport() {
+      if (!exportHelp) return;
+      callCore<{ opened: boolean }>(host, "spaces.importOpenPasswords", { browser: exportHelp.browser })
+        .then((r) => !r.opened && setNote(`${exportHelp.name} could not be opened: open its Passwords page yourself and choose Export.`))
+        .catch(() => setNote(`${exportHelp.name} could not be opened.`));
+    },
+    chooseFile() {
+      setPhase("running");
+      setStatus("Choose the file…");
+      chooseFile(exportHelp?.name ?? "Passwords file", () => setPhase("done"));
+    },
     detail(k) {
       if (k === "spaces" && arc) {
         const n = arc.spaces.length;
@@ -291,17 +376,19 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
       total.current = queue.current.length;
       setSteps(Object.fromEntries(want.map((k) => [k, "waiting"])));
       setNote("");
+      setExportHelp(null);
       setPhase("running");
       next();
     },
     startOver() {
       setPhase("choosing");
       setSteps({});
+      setExportHelp(null);
     },
   };
 }
 
-const glyphOf = (b: Browser): IconName => (b.kind === "file" ? "doc.text" : b.kind === "arc" ? "square.stack.3d.up.fill" : "globe");
+const glyphOf = (b: Browser): IconName => (b.kind === "passwords" ? "key.fill" : b.kind === "file" ? "doc.text" : b.kind === "arc" ? "square.stack.3d.up.fill" : "globe");
 
 /** The panel itself. `look` is the dialog's dark palette, or the guide's light one (DialogPalette.brandLight). */
 export function ImportPanel({ model: m, look = "dark", onGlass }: { model: ImportModel; look?: "dark" | "light"; onGlass?: boolean }) {
@@ -337,7 +424,7 @@ export function ImportPanel({ model: m, look = "dark", onGlass }: { model: Impor
                 <Icon name={glyphOf(x)} size={28} weight="light" />
               </span>
               <b>{x.name}</b>
-              <small>{x.kind === "file" ? "A file" : x.kind === "arc" ? "Spaces" : `${x.profiles.length} profile${x.profiles.length === 1 ? "" : "s"}`}</small>
+              <small>{x.kind === "passwords" ? "A CSV file" : x.kind === "file" ? "A file" : x.kind === "arc" ? "Spaces" : `${x.profiles.length} profile${x.profiles.length === 1 ? "" : "s"}`}</small>
               {on && (
                 <span className="ip-badge">
                   <Icon name="checkmark.circle.fill" size={14} />
@@ -403,7 +490,7 @@ function Progress({ m, cls }: { m: ImportModel; cls: string }) {
           <Icon name={m.browser ? glyphOf(m.browser) : "globe"} size={22} weight="light" />
         </span>
         <span>
-          <b>{done ? `Brought over from ${m.browser?.name ?? ""}` : `Importing from ${m.browser?.name ?? ""}…`}</b>
+          <b>{m.browser?.kind === "passwords" ? (done ? "Passwords brought over" : "Importing passwords…") : done ? `Brought over from ${m.browser?.name ?? ""}` : `Importing from ${m.browser?.name ?? ""}…`}</b>
           <small>{done ? m.note || (Object.values(m.steps).includes("failed") ? "Some of it didn't come over." : "Everything below is in Melon now.") : m.status || "Working…"}</small>
         </span>
       </div>
@@ -432,6 +519,29 @@ function Progress({ m, cls }: { m: ImportModel; cls: string }) {
           );
         })}
       </div>
+      {done && m.exportHelp && (
+        <div className="ip-help">
+          <b>
+            {m.exportHelp.count} password{m.exportHelp.count === 1 ? "" : "s"} stay{m.exportHelp.count === 1 ? "s" : ""} with {m.exportHelp.name}
+          </b>
+          <small>
+            {m.exportHelp.why === "store"
+              ? "Firefox keeps them in a store only it can open. In Firefox's Passwords page choose the ⋯ menu ▸ Export logins, save the file, then choose it here."
+              : `Windows locks them to ${m.exportHelp.name} itself. On its Passwords page choose Export passwords, save the file, then choose it here.`}{" "}
+            Delete the file after: it holds your passwords as plain text.
+          </small>
+          <span className="ip-help-buttons">
+            <button onClick={m.openExport}>
+              <Icon name="key.fill" size={12} weight="semibold" />
+              Open {m.exportHelp.name}'s Passwords
+            </button>
+            <button onClick={m.chooseFile}>
+              <Icon name="doc.text" size={12} weight="semibold" />
+              Choose the exported file…
+            </button>
+          </span>
+        </div>
+      )}
       {done && (
         <button className="ip-again" onClick={m.startOver}>
           <Icon name="arrow.uturn.backward" size={12} weight="semibold" />
