@@ -160,7 +160,7 @@ void HostBrowser::CloseAll() {
 void HostBrowser::OnTabStripModelChanged(
     TabStripModel*,
     const TabStripModelChange& change,
-    const TabStripSelectionChange&) {
+    const TabStripSelectionChange& selection) {
   if (change.type() == TabStripModelChange::kInserted && !adding_) {
     for (const auto& inserted : change.GetInsert()->contents) {
       content::WebContents* contents = inserted.contents;
@@ -168,7 +168,8 @@ void HostBrowser::OnTabStripModelChanged(
       delegate_->OnTabAdopted(
           contents,
           opener ? content::WebContents::FromRenderFrameHost(opener) : nullptr,
-          /*foreground=*/true);
+          // A Ctrl or middle click asks for a background tab: the strip leaves its selection where it was.
+          /*foreground=*/selection.new_contents == contents);
     }
   } else if (change.type() == TabStripModelChange::kRemoved) {
     for (const auto& removed : change.GetRemove()->contents) {

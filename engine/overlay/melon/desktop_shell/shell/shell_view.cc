@@ -1250,6 +1250,11 @@ void ShellView::AddPage(const std::string& id, content::WebContents* contents) {
   view->SetPaintToLayer();
   view->layer()->SetFillsBoundsOpaquely(false);
   pages_[id] = std::make_unique<Page>(this, id, contents, view);
+  // A page is hidden until it is placed. Chromium ignores "hidden" for contents that were never "visible", which left a
+  // background tab, or one switched away from while Windows had the window covered or minimised, "visible" for good,
+  // so never frozen or unloaded.
+  contents->UpdateWebContentsVisibility(content::Visibility::VISIBLE);
+  contents->UpdateWebContentsVisibility(content::Visibility::HIDDEN);
   // With no margin around the pages (Settings > Appearance) they reach the window's resize edges.
   contents->GetNativeView()->SetEventTargeter(std::make_unique<FrameTargeter>(this, /*title_strip=*/false));
   if (side_panel_) {
