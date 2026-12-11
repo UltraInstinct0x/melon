@@ -447,13 +447,16 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
         await this.pause(Math.min(1500, t.backoffBaseMs * 2));
         continue;
       }
-      if (this.failures >= t.maxAttempts) {
+      // A computer found through the account may only be off, or not publishing yet: it is looked for again, less often,
+      // rather than left for the person to retry.
+      const patient = !!this.rec.account && !this.rec.sshHost;
+      if (this.failures >= t.maxAttempts && !patient) {
         return this.halt(
           new RpcError("unavailable", `Couldn't connect to ${this.rec.name}${this.lastError ? `: ${this.lastError}` : ""}`, { kind: "unreachable" }),
           false,
         );
       }
-      const delay = backoffDelay(this.failures++, t.backoffBaseMs, t.backoffMaxMs);
+      const delay = backoffDelay(this.failures++, t.backoffBaseMs, this.failures > t.maxAttempts ? t.backoffMaxMs * 4 : t.backoffMaxMs);
       this.nextRetryAt = Date.now() + delay;
       this.emit("step", this.step); // the sidebar shows when the next attempt is
       await this.pause(delay);
@@ -759,8 +762,10 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     this.routeStatus.set(route.id, status);
     try {
       const target = await this.targetFor(route, allowSshBootstrap);
+      // A tunnel goes out to Cloudflare and back (and its name may be new to the resolver): it is given longer.
+      const timeout = this.lc.timings.probeTimeoutMs * (route.kind === "tunnel" ? 2 : 1);
       if (this.rec.serverId)
-        await probeHello(target.baseUrl, this.rec.serverId, this.lc.timings.probeTimeoutMs).catch((e: RpcError) => {
+        await probeHello(target.baseUrl, this.rec.serverId, timeout).catch((e: RpcError) => {
           // Reached over OUR SSH to the same host, a different Melon Server means that host's identity changed (reset,
           // reinstall — or tampering). Report it as such; it is never re-pinned without the person's explicit trust.
           if (route.kind === "ssh" && e.details?.kind === "wrong-server" && typeof e.details.presented === "string")
@@ -810,20 +815,17 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       list = all.filter((r) => r.kind !== "ssh");
       if (!list.length) throw new RpcError("unavailable", `waiting for ${this.rec.name} to come back after its update`);
     }
-    if (!list.length) throw new RpcError("unavailable", "no enabled routes");
+    if (!list.length)
+      throw new RpcError(
+        "unavailable",
+        this.rec.account && !all.length ? `${this.rec.name} hasn't published an address yet. Check that Melon is open and online on that computer.` : "no enabled routes",
+      );
     this.sshFallback = false;
     // Probe the direct routes in parallel (short timeout); walk priority order, only bootstrapping SSH when it is
     // the best route still standing.
     const direct = list.filter((r) => r.kind !== "ssh");
     const results = new Map<string, LinkTarget | Error>();
-    await Promise.all(
-      direct.map((r) =>
-        this.probe(r, false).then(
-          (t) => results.set(r.id, t),
-          (e) => results.set(r.id, e as Error),
-        ),
-      ),
-    );
+    await this.probeAll(direct, results);
     let lastErr: Error | null = null;
     for (const r of list) {
       if (r.kind === "ssh") {
@@ -841,7 +843,44 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       if (res && !(res instanceof Error)) return { route: r, target: res };
       if (res instanceof Error) lastErr = res;
     }
+    // Only local addresses, none answering (a firewall, another network): the person needs to know there is no tunnel.
+    if (this.rec.account && !hasSsh && !list.some((r) => r.kind === "tunnel") && (lastErr as RpcError | null)?.code === "unavailable")
+      throw new RpcError(
+        "unavailable",
+        `Couldn't reach ${this.rec.name} on its local network address, and it has no internet tunnel. Settings ▸ Connections on that computer says why.`,
+      );
     throw lastErr ?? new RpcError("unavailable", "no route is reachable");
+  }
+
+  /**
+   * Probe `routes` (in priority order) at once, into `results`. Settled when every route ahead of one that answers has
+   * answered too, or a moment after the first answer: an address that swallows packets (a firewall, another network)
+   * must not hold up the tunnel for its whole timeout. Failback moves to a preferred route that answers later.
+   */
+  private probeAll(routes: RouteConfig[], results: Map<string, LinkTarget | Error>): Promise<void> {
+    return new Promise((resolve) => {
+      let grace: NodeJS.Timeout | undefined;
+      let open = routes.length;
+      const done = (): void => {
+        clearTimeout(grace);
+        resolve();
+      };
+      const check = (): void => {
+        open--;
+        const works = (r: RouteConfig): boolean => results.has(r.id) && !(results.get(r.id) instanceof Error);
+        const first = routes.findIndex(works);
+        if (!open || (first >= 0 && routes.slice(0, first).every((r) => results.has(r.id)))) return done();
+        if (first >= 0) grace ??= setTimeout(done, this.lc.timings.probeTimeoutMs / 4);
+      };
+      if (!routes.length) return resolve();
+      for (const r of routes)
+        void this.probe(r, false)
+          .then(
+            (t) => results.set(r.id, t),
+            (e) => results.set(r.id, e as Error),
+          )
+          .then(check);
+    });
   }
 
   /** Re-check better routes every `failbackMs`, backing off (to `failbackMaxMs`) while they keep failing. */

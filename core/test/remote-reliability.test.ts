@@ -373,3 +373,49 @@ test("a lease's direct addresses rank by network: LAN, tailnet, IPv6, a mapped p
   assert.deepEqual(lease.map((r) => r.via ?? r.kind), ["lan", "lan", "tailnet", "ipv6", "mapped", "tunnel"]);
   assert.deepEqual(lease.slice(0, 2).map((r) => r.url).sort(), ["ws://192.168.1.20:43118", "ws://192.168.1.21:43118"]);
 });
+
+// ── computers found through the account ──────────────────────────────────────────────────────────────────────────
+function accountLink(routes: EnvRecord["routes"], timings: Partial<typeof DEFAULT_TIMINGS> = {}): EnvironmentLink {
+  const home = join(work, `link-${Math.random().toString(36).slice(2)}`);
+  mkdirSync(home, { recursive: true });
+  const rec: EnvRecord = { environmentId: "env-2", name: "Box", serverId: "ms2_test", edPub: "AAAA", fingerprint: "", deviceId: "", routes, account: true, createdAt: Date.now() };
+  return new EnvironmentLink(rec, {
+    device: loadOrCreateDevice(home),
+    artifactDirs: [],
+    sshOptions: () => ({}),
+    timings: { ...DEFAULT_TIMINGS, probeTimeoutMs: 2000, backoffBaseMs: 10, backoffMaxMs: 20, ...timings },
+    net: null,
+    coreVersion: "0.0.0-dev",
+  });
+}
+const direct = (url: string) => ({ id: "d", kind: "direct" as const, priority: 0, enabled: true, url });
+
+test("a computer found through the account keeps being looked for, and says it has no tunnel", async () => {
+  const l = accountLink([direct("ws://127.0.0.1:9")], { maxAttempts: 2 });
+  l.start({ manual: true });
+  const t0 = Date.now();
+  while (l.diag.filter((d) => d.level === "warn").length < 6 && Date.now() - t0 < 5000) await new Promise((r) => setTimeout(r, 20));
+  assert.equal(l.halted, null);
+  assert.ok(l.diag.filter((d) => d.level === "warn").length >= 6, "still retrying past maxAttempts");
+  assert.match(l.diag.map((d) => d.message).join("\n"), /Couldn't reach Box on its local network address, and it has no internet tunnel/);
+  await l.stop();
+});
+
+test("a computer that has published nothing yet is said to be so", async () => {
+  await assert.rejects((accountLink([]) as unknown as { pickRoute(): Promise<unknown> }).pickRoute(), /Box hasn't published an address yet/);
+});
+
+test("a direct address that swallows packets does not hold up the tunnel", async () => {
+  const swallow = createServer(() => {}); // takes the connection and never answers
+  const hello = createServer((_req, res) => res.end(JSON.stringify({ melon: true, serverId: "ms2_test" })));
+  await Promise.all([swallow, hello].map((s) => new Promise<void>((r) => s.listen(0, "127.0.0.1", () => r()))));
+  const url = (s: Server) => `ws://127.0.0.1:${(s.address() as { port: number }).port}`;
+  const l = accountLink([direct(url(swallow)), { id: "t", kind: "tunnel", priority: 10, enabled: true, url: url(hello) }]);
+  const t0 = Date.now();
+  const picked = await (l as unknown as { pickRoute(): Promise<{ route: { id: string } }> }).pickRoute();
+  assert.equal(picked.route.id, "t");
+  assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0} ms`); // a quarter of the probe timeout, not all of it
+  swallow.closeAllConnections();
+  swallow.close();
+  hello.close();
+});
