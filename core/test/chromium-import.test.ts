@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openSqlite } from "../src/remote/db.js";
-import { decryptLinux, decryptWindows, findBrowsers, firefoxProfileDir, knownBrowsers, parseBookmarks, readChromium, readExtensions, readFirefoxCookies, type ChromiumBrowser } from "../src/modules/chromiumImport.js";
+import { decryptLinux, decryptWindows, findBrowsers, firefoxLoginsStore, firefoxProfileDir, knownBrowsers, parseBookmarks, parseCsv, parsePasswordsCsv, readChromium, readExtensions, readFirefoxCookies, type ChromiumBrowser } from "../src/modules/chromiumImport.js";
 
 const webkit = (ms: number) => String((ms + 11_644_473_600_000) * 1000);
 
@@ -141,6 +141,41 @@ test("extensions: the enabled Web Store ones, named from their own locale", () =
       { id: id("b"), name: "Blocker" },
       { id: id("a"), name: "Zed" },
     ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a passwords file: Chrome's, Firefox's and Apple's columns, quotes, a byte order mark, basic-auth logins and duplicates", () => {
+  const chrome = '\ufeffname,url,username,password,note\r\nExample,https://example.com/login#top,ann,"p,""w""\nd",\r\nBare,mail.example.org,bob,secret2,\r\nApp,android://abc@com.app/,cy,x,\r\nBlank,https://blank.example/,dee,,\r\nExample,https://example.com/login,ann,"p,""w""\nd",\r\n';
+  const r = parsePasswordsCsv(chrome);
+  assert.deepEqual(r.logins.map((l) => [l.origin, l.username, l.password, l.realm]), [
+    ["https://example.com/login", "ann", 'p,"w"\nd', "https://example.com/"],
+    ["https://mail.example.org/", "bob", "secret2", "https://mail.example.org/"],
+  ]);
+  assert.equal(r.skipped, 2);
+  const firefox = 'url,username,password,httpRealm,formActionOrigin,guid,timeCreated\nhttps://a.example,u,pw,,https://a.example,{1},1\nhttps://router.example,admin,pw2,Router,,{2},1\n';
+  const f = parsePasswordsCsv(firefox);
+  assert.deepEqual(f.logins.map((l) => [l.origin, l.action]), [["https://a.example/", "https://a.example"]]);
+  assert.equal(f.skipped, 1, "the basic-auth login is left out");
+  const apple = "Title,URL,Username,Password,Notes,OTPAuth\nSite,https://s.example/,me,pw3,,\n";
+  assert.equal(parsePasswordsCsv(apple).logins[0]!.password, "pw3");
+  assert.throws(() => parsePasswordsCsv("a,b\n1,2\n"), /passwords file/);
+  assert.deepEqual(parseCsv('a,"b\r\nc",d\n'), [["a", "b\r\nc", "d"]]);
+});
+
+test("a Firefox profile's logins: logins.json is Chrome's importer's, logins.db (application-services) is counted for the export route", () => {
+  const dir = mkdtempSync(join(tmpdir(), "melon-ffl-"));
+  try {
+    assert.deepEqual(firefoxLoginsStore(dir, dir), { store: "none", count: 0 });
+    const db = openSqlite(join(dir, "logins.db"));
+    db.exec("CREATE TABLE loginsL (id INTEGER PRIMARY KEY, origin TEXT); CREATE TABLE loginsM (id INTEGER PRIMARY KEY, origin TEXT)");
+    db.prepare("INSERT INTO loginsL (origin) VALUES ('https://a.example')").run();
+    db.prepare("INSERT INTO loginsL (origin) VALUES ('https://b.example')").run();
+    db.close();
+    assert.deepEqual(firefoxLoginsStore(dir, dir), { store: "db", count: 2 });
+    writeFileSync(join(dir, "logins.json"), "{}");
+    assert.equal(firefoxLoginsStore(dir, dir).store, "json");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

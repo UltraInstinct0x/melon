@@ -15,7 +15,7 @@
  * Firefox's cookies are read here as well (`cookies.sqlite`, not encrypted): Chrome's importer has no reader for them.
  */
 import { createDecipheriv, pbkdf2Sync } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -251,12 +251,13 @@ function windowsBytes(blob: Buffer, key: Buffer): Buffer | null {
 /** The key `Local State` wraps with DPAPI (the current user's), unwrapped through PowerShell. */
 function windowsKey(dir: string): Buffer | null {
   try {
-    const wrapped = (JSON.parse(readFileSync(join(dir, "Local State"), "utf8")) as { os_crypt?: { encrypted_key?: string } }).os_crypt?.encrypted_key;
+    const wrapped = (JSON.parse(readFileSync(join(dir, "Local State"), "utf8").replace(/^\uFEFF/, "")) as { os_crypt?: { encrypted_key?: string } }).os_crypt?.encrypted_key;
     if (!wrapped) return null;
     const blob = Buffer.from(wrapped, "base64");
     if (blob.subarray(0, 5).toString("latin1") !== "DPAPI") return null;
-    const script = "Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String($args[0]); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($b,$null,'CurrentUser'))";
-    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script, blob.subarray(5).toString("base64")], { encoding: "utf8", windowsHide: true });
+    // The blob goes in the environment: arguments after -Command are joined into the command text, never into $args.
+    const script = "Add-Type -AssemblyName System.Security; $b=[Convert]::FromBase64String($env:MELON_DPAPI_BLOB); [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Unprotect($b,$null,'CurrentUser'))";
+    const r = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", windowsHide: true, env: { ...process.env, MELON_DPAPI_BLOB: blob.subarray(5).toString("base64") } });
     return r.status === 0 && r.stdout.trim() ? Buffer.from(r.stdout.trim(), "base64") : null;
   } catch {
     return null;
@@ -306,6 +307,119 @@ export function readPasswords(b: ChromiumBrowser, profileDir: string, work: stri
     db.close();
   }
   return { logins, skipped: skipped ? { count: skipped, reason } : undefined };
+}
+
+/** Rows of a CSV file: quoted fields with commas, doubled quotes and line breaks inside, a byte order mark, CRLF. */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  const src = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i]!;
+    if (quoted) {
+      if (c === '"') {
+        if (src[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else quoted = false;
+      } else field += c;
+    } else if (c === '"' && field === "") quoted = true;
+    else if (c === ",") {
+      row.push(field);
+      field = "";
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && src[i + 1] === "\n") i++;
+      row.push(field);
+      field = "";
+      if (row.length > 1 || row[0] !== "") rows.push(row);
+      row = [];
+    } else field += c;
+  }
+  row.push(field);
+  if (row.length > 1 || row[0] !== "") rows.push(row);
+  return rows;
+}
+
+const CSV_COLUMNS = {
+  url: ["url", "login_uri", "website", "web site", "login url", "origin", "hostname", "site"],
+  username: ["username", "login_username", "user name", "user", "login", "email", "login name"],
+  password: ["password", "login_password", "pass"],
+  /** Firefox's export: a login for a basic-auth prompt has a realm, not a form. */
+  httpRealm: ["httprealm"],
+  action: ["formactionorigin"],
+};
+
+/**
+ * The passwords file a browser exports (Chrome, Edge and Brave: name,url,username,password,note; Firefox: url,username,password,
+ * httpRealm,formActionOrigin,...; Safari and Apple Passwords: Title,URL,Username,Password,Notes,OTPAuth; 1Password, Bitwarden,
+ * LastPass, Dashlane: their own column names), read by its header row. Chrome keeps passwords it protects with the machine
+ * (app-bound encryption) away from other programs, but exports them to such a file when the person asks it to.
+ */
+export function parsePasswordsCsv(text: string): { logins: ImportedLogin[]; skipped: number } {
+  const rows = parseCsv(text);
+  const header = (rows.shift() ?? []).map((h) => h.trim().toLowerCase());
+  const col = (names: string[]) => header.findIndex((h) => names.includes(h));
+  const [url, user, pass, realmAt, actionAt] = [col(CSV_COLUMNS.url), col(CSV_COLUMNS.username), col(CSV_COLUMNS.password), col(CSV_COLUMNS.httpRealm), col(CSV_COLUMNS.action)];
+  if (url < 0 || pass < 0) throw new Error("This doesn't look like a passwords file: it needs a URL and a Password column.");
+  const logins: ImportedLogin[] = [];
+  let skipped = 0;
+  const seen = new Set<string>();
+  for (const r of rows) {
+    const password = r[pass] ?? "";
+    let address = (r[url] ?? "").trim();
+    if (!password || !address || (realmAt >= 0 && (r[realmAt] ?? "").trim())) {
+      skipped++;
+      continue;
+    }
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(address)) address = `https://${address}`;
+    let origin: URL;
+    try {
+      origin = new URL(address);
+    } catch {
+      skipped++;
+      continue;
+    }
+    if (origin.protocol !== "https:" && origin.protocol !== "http:") {
+      skipped++;
+      continue;
+    }
+    origin.hash = "";
+    const username = (r[user] ?? "").trim();
+    const key = `${origin.origin}\0${username}\0${password}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const action = actionAt >= 0 ? (r[actionAt] ?? "").trim() : "";
+    logins.push({ origin: origin.href, action, usernameElement: "", username, passwordElement: "", password, realm: `${origin.origin}/` });
+  }
+  return { logins, skipped };
+}
+
+/** Where a Chromium browser keeps its passwords page: the address it opens and the program (Windows keeps programs in known places, not on a search path Melon itself may be on). */
+const PASSWORD_PAGES: Record<string, { page: string; win: string[]; linux: string[] }> = {
+  chrome: { page: "chrome://password-manager/settings", win: ["Google\\Chrome\\Application\\chrome.exe"], linux: ["google-chrome", "google-chrome-stable"] },
+  edge: { page: "edge://wallet/passwords", win: ["Microsoft\\Edge\\Application\\msedge.exe"], linux: ["microsoft-edge", "microsoft-edge-stable"] },
+  brave: { page: "brave://password-manager/settings", win: ["BraveSoftware\\Brave-Browser\\Application\\brave.exe"], linux: ["brave-browser", "brave"] },
+  vivaldi: { page: "vivaldi://settings/passwords", win: ["Vivaldi\\Application\\vivaldi.exe"], linux: ["vivaldi"] },
+  chromium: { page: "chrome://password-manager/settings", win: ["Chromium\\Application\\chrome.exe"], linux: ["chromium", "chromium-browser"] },
+  firefox: { page: "about:logins", win: ["Mozilla Firefox\\firefox.exe"], linux: ["firefox", "firefox-esr"] },
+};
+
+/** Opens that browser's passwords page, where "Export passwords" is. Resolves to false when the browser isn't found. */
+export function openPasswordsPage(id: string, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): boolean {
+  const known = PASSWORD_PAGES[id];
+  if (!known) return false;
+  let exe: string | undefined;
+  if (platform === "win32") {
+    const roots = [env.ProgramFiles, env["ProgramFiles(x86)"], env.LOCALAPPDATA].filter((x): x is string => !!x);
+    exe = roots.flatMap((r) => known.win.map((rel) => join(r, rel.replaceAll("\\", "/")))).find((f) => existsSync(f));
+  } else {
+    exe = known.linux.find((name) => spawnSync("which", [name], { encoding: "utf8" }).status === 0);
+  }
+  if (!exe) return false;
+  spawn(exe, [known.page], { detached: true, stdio: "ignore" }).unref();
+  return true;
 }
 
 const SAME_SITE: Record<number, ImportedCookie["sameSite"]> = { 0: "none", 1: "lax", 2: "strict" };
@@ -368,6 +482,26 @@ export function firefoxProfileDir(name: string, env: Env = { home: homedir(), pl
   }
   const held = found.filter((p) => existsSync(join(p.dir, "cookies.sqlite")));
   return (held.find((p) => p.name === name) ?? held.find((p) => p.isDefault) ?? held[0])?.dir ?? null;
+}
+
+/**
+ * Where a Firefox profile keeps its logins. Chrome's importer reads `logins.json` (up to the Firefox that moved them to the
+ * application-services store, `logins.db`, whose entries only Firefox can open): for that store the count is known and the logins
+ * can come over through Firefox's own export file.
+ */
+export function firefoxLoginsStore(profileDir: string, work: string): { store: "json" | "db" | "none"; count: number } {
+  if (existsSync(join(profileDir, "logins.json"))) return { store: "json", count: 0 };
+  const copy = readableCopy(join(profileDir, "logins.db"), work);
+  if (!copy) return { store: "none", count: 0 };
+  const db = openSqlite(copy);
+  try {
+    const n = (table: string) => Number((db.prepare(`SELECT count(*) AS n FROM ${table}`).get() as J).n ?? 0);
+    return { store: "db", count: Math.max(n("loginsL"), n("loginsM")) };
+  } catch {
+    return { store: "none", count: 0 };
+  } finally {
+    db.close();
+  }
 }
 
 export function readFirefoxCookies(profileDir: string, work: string): ImportedCookie[] {
@@ -482,6 +616,24 @@ export const chromiumImportModule: ModuleFactory = (_ctx: CoreContext): CoreModu
       if (!b) throw new Error("That browser isn't here.");
       return readChromium(b, p.profile, p.kinds);
     },
+    /** A passwords file the person exported from a browser (or a password manager): its logins, for the engine's profile writer. */
+    "spaces.importPasswordsCsv": async (p: { text: string }) => {
+      if (typeof p.text !== "string" || p.text.length > 50_000_000) throw new Error("That file is too big to be a passwords file.");
+      return parsePasswordsCsv(p.text);
+    },
+    /** Which store a Firefox profile keeps its logins in, and how many are in it (Chrome's importer reads only the older one). */
+    "spaces.importFirefoxLogins": async (p: { profile: string }) => {
+      const dir = firefoxProfileDir(p.profile);
+      if (!dir) return { store: "none", count: 0 };
+      const work = mkdtempSync(join(tmpdir(), "melon-import-"));
+      try {
+        return firefoxLoginsStore(dir, work);
+      } finally {
+        rmSync(work, { recursive: true, force: true });
+      }
+    },
+    /** Opens a Chromium browser's passwords page, to export them from. */
+    "spaces.importOpenPasswords": async (p: { browser: string }) => ({ opened: openPasswordsPage(p.browser) }),
     /** The cookies of one Firefox profile; Chrome's importer reads the rest of it. */
     "spaces.importFirefoxCookies": async (p: { profile: string }) => {
       const dir = firefoxProfileDir(p.profile);
