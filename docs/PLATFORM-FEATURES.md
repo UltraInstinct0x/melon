@@ -90,7 +90,7 @@ How to read the evidence:
 | Terminal, Editor, Files | ✅¹ | ✅ | ✅ | |
 | Git | ✅¹ | ✅ | ✅ | W: driven with Git installed in the VM (missing-Git message, Check again finds a new install, init, stage, commit, history), locally and in an SSH Space |
 | Agents (Claude, Codex): tabs, badges, approvals | ✅¹ | 🟡 | 🟡 | W/L: panes, and each platform's install and sign-in prompts, checked; no agent turn was run (it needs a sign-in) |
-| Notes, Tasks, Search, Activity, other tools | ✅¹ | 🟡 | 🟡 | W/L: Notes, Tasks, Find File, Editor and Files driven; Screenshot on L. The Search pane was not driven, and the Activity pane is not offered on any desktop app (the Mac uses its Task Manager) |
+| Notes, Tasks, Search, Activity, other tools | ✅¹ | 🟡 | 🟡 | W/L: Notes, Tasks, Editor, Files and Find File (what Search opens in a Space with a folder) driven; Screenshot on L only. The Search pane of a Space without a folder was not driven; the Activity pane is not offered on any desktop app (the Mac uses its Task Manager) |
 | Tool context menus | ✅¹ | 🟡 | 🟡 | W/L: the Files menu (and on L the terminal menu) opens with its items; picking one with the mouse was not driven |
 
 ## Remote, account and sync
