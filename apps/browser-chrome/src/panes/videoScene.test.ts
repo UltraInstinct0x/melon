@@ -3,6 +3,7 @@ import {
   buildScene,
   cameraBubble,
   clampCameraAt,
+  snapCameraAt,
   cameraTiming,
   canInstantSave,
   parseFps,
@@ -132,6 +133,31 @@ describe("scene", () => {
     expect(sameShape(buildScene(base()), buildScene(base({ width: 1280 })))).toBe(false);
     expect(sameShape(buildScene(base()), buildScene(base({ range: [1, 10] })))).toBe(false);
     expect(sameShape(buildScene(base()), buildScene(base({ canvases: { bg: "x:bg" } })))).toBe(false);
+  });
+});
+
+describe("dragging the camera", () => {
+  // A 1000×600 canvas with the recording inset in it; the bubble is 120 across.
+  const canvas = { x: 0, y: 0, w: 1000, h: 600 };
+  const box = { x: 100, y: 100, w: 800, h: 400 };
+  /** Drag to a centre on the canvas, and say where on the canvas the bubble's centre lands. */
+  const drag = (x: number, y: number) => {
+    const at = snapCameraAt(box, 0.3, { x: (x - box.x) / box.w, y: (y - box.y) / box.h }, canvas);
+    return [Math.round(box.x + at.x * box.w), Math.round(box.y + at.y * box.h)];
+  };
+
+  it("pulls lightly onto the middle, each way on its own", () => {
+    expect(drag(508, 150)).toEqual([500, 150]);
+    expect(drag(240, 291)).toEqual([240, 300]);
+    expect(drag(520, 320)).toEqual([520, 320]);
+  });
+
+  it("evens out the two edges near a corner, and nowhere else", () => {
+    expect(drag(80, 90)).toEqual([85, 85]);
+    expect(drag(920, 510)).toEqual([915, 515]);
+    expect(drag(80, 130)).toEqual([80, 130]); // too far off the diagonal
+    expect(drag(300, 308)).toEqual([300, 300]); // not in a corner: only the middle pulls
+    expect(drag(-50, -50)).toEqual([60, 60]);
   });
 });
 

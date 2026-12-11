@@ -57,6 +57,7 @@ import {
   cameraBubble,
   canInstantSave,
   clampCameraAt,
+  snapCameraAt,
   parseFps,
   parseTint,
   sceneFrames,
@@ -655,7 +656,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     if (d) {
       const f = toFrame(e);
       const at = { x: d.at.x + (f.x - d.start.x) / camBox.w, y: d.at.y + (f.y - d.start.y) / camBox.h };
-      setCamAt(clampCameraAt(camBox, camSize / 100, at, camBounds));
+      setCamAt(snapCameraAt(camBox, camSize / 100, at, camBounds));
       return;
     }
     if (!draft) {

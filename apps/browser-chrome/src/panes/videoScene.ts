@@ -123,6 +123,40 @@ export function clampCameraAt(
   return { x: box.w > 0 ? (b.x + b.d / 2 - box.x) / box.w : 0.5, y: box.h > 0 ? (b.y + b.d / 2 - box.y) / box.h : 0.5 };
 }
 
+/** How close (shares of the canvas's shorter side) a dragged bubble gets before it is pulled into place. */
+const CENTRE_PULL = 0.02;
+const DIAGONAL_PULL = 0.025;
+/** A bubble this near both edges of a corner can be pulled onto that corner's diagonal. */
+const CORNER_ZONE = 0.2;
+
+/** `clampCameraAt` for a bubble being dragged, with a light magnetism: onto the canvas's middle (each way on its
+ *  own), and near a corner onto its diagonal, the same distance from both edges. */
+export function snapCameraAt(
+  box: Rect,
+  size: number,
+  at: { x: number; y: number },
+  bounds: Rect = box,
+): { x: number; y: number } {
+  const b = cameraBubble(box, "circle", size, at, bounds);
+  const short = Math.min(bounds.w, bounds.h);
+  // The room left on the bubble's two sides, each way.
+  const left = b.x - bounds.x;
+  const top = b.y - bounds.y;
+  const right = bounds.w - b.d - left;
+  const bottom = bounds.h - b.d - top;
+  let { x, y } = b;
+  const mx = Math.min(left, right);
+  const my = Math.min(top, bottom);
+  if (Math.max(mx, my) < short * CORNER_ZONE && Math.abs(mx - my) < short * DIAGONAL_PULL) {
+    const m = (mx + my) / 2;
+    x = left <= right ? bounds.x + m : bounds.x + bounds.w - b.d - m;
+    y = top <= bottom ? bounds.y + m : bounds.y + bounds.h - b.d - m;
+  }
+  if (Math.abs(left - right) / 2 < short * CENTRE_PULL) x = bounds.x + (bounds.w - b.d) / 2;
+  if (Math.abs(top - bottom) / 2 < short * CENTRE_PULL) y = bounds.y + (bounds.h - b.d) / 2;
+  return { x: box.w > 0 ? (x + b.d / 2 - box.x) / box.w : 0.5, y: box.h > 0 ? (y + b.d / 2 - box.y) / box.h : 0.5 };
+}
+
 /** Where the camera clip sits on the scene's timeline: it began `offset` s into the recording, the scene starts at
  *  `range[0]` of the recording. Null when it doesn't overlap the range at all. */
 export function cameraTiming(
