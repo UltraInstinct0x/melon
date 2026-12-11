@@ -19,6 +19,8 @@ import { EventEmitter } from "node:events";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { createHash, randomInt } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lookup } from "node:dns/promises";
+import { connect } from "node:net";
 import { arch, platform } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -150,6 +152,36 @@ export interface TunnelStatus {
   error?: string;
 }
 
+/** Does a TCP connection to Cloudflare's tunnel edge open at this address? */
+const edgeAnswers = (host: string): Promise<boolean> =>
+  new Promise((res) => {
+    const s = connect({ host, port: 7844 });
+    const done = (ok: boolean) => {
+      s.destroy();
+      res(ok);
+    };
+    s.setTimeout(4000, () => done(false));
+    s.once("connect", () => done(true));
+    s.once("error", () => done(false));
+  });
+
+/**
+ * cloudflared dials its edge over IPv4 unless told otherwise, so on a network where only IPv6 reaches the internet it
+ * asks for a tunnel, gets a name and then never connects. Say IPv6 when IPv4 doesn't get through and IPv6 does.
+ */
+export async function edgeIpArgs(
+  addresses: () => Promise<{ address: string; family: number }[]> = () => lookup("region1.v2.argotunnel.com", { all: true }),
+  answers: (host: string) => Promise<boolean> = edgeAnswers,
+): Promise<string[]> {
+  const found = await addresses().catch(() => []);
+  const reaches = (family: number) => {
+    const a = found.find((x) => x.family === family);
+    return a ? answers(a.address) : Promise.resolve(false);
+  };
+  const [v4, v6] = await Promise.all([reaches(4), reaches(6)]);
+  return !v4 && v6 ? ["--edge-ip-version", "6"] : [];
+}
+
 /**
  * Events: `url` (string — a new public base URL, `https://…`), `status` (TunnelStatus).
  */
@@ -173,6 +205,8 @@ export class QuickTunnel extends EventEmitter {
       /** Health-check interval (default 60 s; 0 = off). */
       healthMs?: number;
       binary?: () => Promise<string>;
+      /** Extra arguments that get cloudflared to its edge from this network. */
+      edge?: () => Promise<string[]>;
     },
   ) {
     super();
@@ -265,9 +299,12 @@ export class QuickTunnel extends EventEmitter {
     const cfg = join(cfgDir, "cloudflared-quick.yml");
     if (!existsSync(cfg)) writeFileSync(cfg, "{}\n", { mode: 0o600 });
     reapOrphanTunnels(cfg);
+    const edge = await (this.o.edge ?? edgeIpArgs)();
+    // Stopped, or another start got here first, while the edge was being tried.
+    if (this.stopped || this.child) return;
     const port = this.o.port();
     this.set({ state: this.attempt ? "restarting" : "starting", restarts: this.status.restarts });
-    const child = spawn(bin, ["tunnel", "--no-autoupdate", "--config", cfg, "--url", `http://127.0.0.1:${port}`], {
+    const child = spawn(bin, ["tunnel", "--no-autoupdate", "--config", cfg, ...edge, "--url", `http://127.0.0.1:${port}`], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     this.child = child;

@@ -15,7 +15,7 @@ import { createContext } from "../src/ctx.js";
 import { buildModules, Router } from "../src/router.js";
 import { SpaceStore } from "../src/store/spaceStore.js";
 import { RemoteRuntime } from "../src/remote/runtime.js";
-import { QuickTunnel } from "../src/remote/tunnel.js";
+import { QuickTunnel, edgeIpArgs } from "../src/remote/tunnel.js";
 import { loadEndpointState } from "../src/remote/endpoint.js";
 import { EnvironmentClient } from "../src/remote/connection.js";
 import { loadOrCreateDevice } from "../src/remote/device.js";
@@ -50,10 +50,22 @@ const until = async (cond: () => boolean, ms: number, what: string) => {
   }
 };
 
+test("quick tunnel: reaches its edge over IPv6 when IPv4 doesn't get through", async () => {
+  const both = async () => [
+    { address: "192.0.2.1", family: 4 },
+    { address: "2001:db8::1", family: 6 },
+  ];
+  assert.deepEqual(await edgeIpArgs(both, async (host) => host.includes(":")), ["--edge-ip-version", "6"]);
+  assert.deepEqual(await edgeIpArgs(both, async () => true), []);
+  // Offline, or its port blocked altogether: cloudflared keeps its own defaults.
+  assert.deepEqual(await edgeIpArgs(both, async () => false), []);
+  assert.deepEqual(await edgeIpArgs(async () => Promise.reject(new Error("ENOTFOUND")), async () => true), []);
+});
+
 test("quick tunnel: parses the URL, restarts after a crash with backoff, reports each new host name", async () => {
   const dir = await mkdtemp(join(tmpdir(), "melon-cfd-"));
   const bin = await fakeCloudflared(dir, 0.4 * 1000);
-  const t = new QuickTunnel({ home: dir, port: () => 4242, binary: async () => bin, maxBackoffMs: 300, healthMs: 0 });
+  const t = new QuickTunnel({ home: dir, port: () => 4242, binary: async () => bin, edge: async () => [], maxBackoffMs: 300, healthMs: 0 });
   const urls: string[] = [];
   t.on("url", (u: string) => urls.push(u));
   t.start();

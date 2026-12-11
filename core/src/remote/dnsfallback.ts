@@ -15,7 +15,8 @@ const fresh = (servers: string[]): Resolver => {
   r.setServers(servers);
   return r;
 };
-const publicResolver = (): Resolver => fresh(["1.1.1.1", "1.0.0.1"]);
+// Both families, taking turns: on a network with only IPv6 the IPv4 servers never answer.
+const publicResolver = (): Resolver => fresh(["1.1.1.1", "2606:4700:4700::1111", "1.0.0.1", "2606:4700:4700::1001"]);
 
 /** trycloudflare.com's own name servers (addresses looked up once, refreshed hourly). */
 let authIps: { ips: string[]; at: number } | null = null;
@@ -24,7 +25,11 @@ async function authoritativeResolver(): Promise<Resolver | null> {
     const base = new Resolver({ timeout: 4000, tries: 2 });
     try {
       const ns = await new Promise<string[]>((res, rej) => base.resolveNs("trycloudflare.com", (e, v) => (e ? rej(e) : res(v))));
-      const ips = (await Promise.all(ns.slice(0, 3).map((n) => new Promise<string[]>((res) => base.resolve4(n, (e, v) => res(e ? [] : v)))))).flat();
+      const names = ns.slice(0, 3);
+      const of = (family: 4 | 6) =>
+        Promise.all(names.map((n) => new Promise<string[]>((res) => base[family === 4 ? "resolve4" : "resolve6"](n, (e, v) => res(e ? [] : v))))).then((a) => a.flat());
+      const [v4, v6] = await Promise.all([of(4), of(6)]);
+      const ips = Array.from({ length: Math.max(v4.length, v6.length) }, (_, i) => [v4[i], v6[i]]).flat().filter((ip): ip is string => !!ip);
       if (ips.length) authIps = { ips, at: Date.now() };
     } catch {
       /* keep what we had */
@@ -33,13 +38,14 @@ async function authoritativeResolver(): Promise<Resolver | null> {
   return authIps ? fresh(authIps.ips) : null;
 }
 
-const resolveWith = (r: Resolver, host: string): Promise<{ address: string; family: 4 | 6 }[]> =>
-  new Promise((res) =>
-    r.resolve4(host, (e4, v4) => {
-      if (!e4 && v4.length) return res(v4.map((a) => ({ address: a, family: 4 as const })));
-      r.resolve6(host, (e6, v6) => res(!e6 && v6.length ? v6.map((a) => ({ address: a, family: 6 as const })) : []));
-    }),
-  );
+/** IPv4 addresses first, then IPv6: the caller's connection takes whichever this network can reach. */
+const resolveWith = async (r: Resolver, host: string): Promise<{ address: string; family: 4 | 6 }[]> => {
+  const of = (family: 4 | 6) =>
+    new Promise<{ address: string; family: 4 | 6 }[]>((res) =>
+      r[family === 4 ? "resolve4" : "resolve6"](host, (e, v) => res(e ? [] : v.map((address) => ({ address, family })))),
+    );
+  return (await Promise.all([of(4), of(6)])).flat();
+};
 
 type Cb = (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void;
 
