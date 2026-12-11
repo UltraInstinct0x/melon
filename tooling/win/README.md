@@ -104,4 +104,7 @@ beside the program (`tooling/cloud-json.sh`), and `update.json` (the self-update
 the environment only, and the version must be `<chromium>-<MAJOR.MINOR.PATCH>` (`tooling/melon-version.sh`). Without
 `MELON_OFFICIAL=1` it is a self-build: titanium icon, no `cloud.json`, cloud features off. `package.sh` makes
 a zip with `install.ps1` (`MELON_PACKAGE_OUT` chooses the folder) and refuses an official build that was staged without `cloud.json`.
-The zip is not code-signed. `stage.sh <label> <name>` keeps a second copy next to a self-build, so both can be deployed side by side (`deploy.sh <folder> <name>`).
+`installer.sh` then turns that zip into `Melon-Setup-<arch>.exe` (`melon.iss`, Inno Setup 6, built on the test machine;
+`winget install JRSoftware.InnoSetup` there once): a per-user install into `%LOCALAPPDATA%\Programs\Melon` with a Start
+menu shortcut and an uninstall entry. Uninstalling removes the program and keeps profiles and data.
+Neither the zip nor the installer is code-signed. `stage.sh <label> <name>` keeps a second copy next to a self-build, so both can be deployed side by side (`deploy.sh <folder> <name>`).
