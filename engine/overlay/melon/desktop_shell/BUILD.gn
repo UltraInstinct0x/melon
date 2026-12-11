@@ -189,6 +189,7 @@ source_set("melon_desktop") {
     ]
     deps += [
       "//chrome/browser/webshare:impl",
+      "//components/crash/core/app",
       "//third_party/libyuv",
     ]
   } else {

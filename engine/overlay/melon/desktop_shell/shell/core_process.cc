@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "base/base_paths.h"
@@ -26,6 +27,8 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/thread_pool.h"
 #include "build/build_config.h"
+#include "chrome/common/chrome_paths.h"
+#include "melon/desktop_shell/platform/crash_watch.h"
 #include "melon/desktop_shell/platform/secret.h"
 #include "melon/desktop_shell/shell/content_blocker.h"
 #include "melon/embedder/melon_url_loader_factory.h"
@@ -231,6 +234,18 @@ base::Process Launch(const std::string& pipe) {
   const base::FilePath log = CoreLogFile();
   // Report a Problem attaches its last lines (core/src/cloud/feedback.ts).
   set("MELON_LOG_FILE", log.value());
+  // Where the shell notes the last crash, and Crashpad's database (Windows and Linux), for the same report's crash note and,
+  // when the person turns it on, the minidump (core/src/cloud/feedback.ts).
+  {
+    base::FilePath user_data;
+    if (base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) {
+      set("MELON_CRASH_DIR", user_data.value());
+    }
+    const base::FilePath database = CrashDumpDatabase();
+    if (!database.empty()) {
+      set("MELON_CRASH_DUMPS", database.value());
+    }
+  }
 #if BUILDFLAG(IS_WIN)
   SECURITY_ATTRIBUTES inherit = {sizeof(inherit), nullptr, TRUE};
   base::win::ScopedHandle out(::CreateFileW(

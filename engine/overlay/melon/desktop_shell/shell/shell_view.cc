@@ -43,6 +43,7 @@
 #include "chrome/browser/ui/passwords/manage_passwords_ui_controller.h"
 #include "components/password_manager/core/browser/password_form.h"
 #include "components/password_manager/core/common/password_manager_ui.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/path_service.h"
@@ -236,6 +237,31 @@ gfx::Rect RectFrom(const base::DictValue& d) {
 std::optional<base::DictValue>& PreviousCrash() {
   static base::NoDestructor<std::optional<base::DictValue>> crash;
   return *crash;
+}
+
+// The minidump Crashpad wrote for a crash the last run noted at `noted`: the newest one made from two minutes before to ten
+// after it (the handler writes it a moment after the note). Empty when there is none (the handler may not have run).
+std::string CrashDumpFor(base::Time noted) {
+  const base::FilePath database = CrashDumpDatabase();
+  if (database.empty()) {
+    LOG(WARNING) << "[Melon] no crash dump folder";
+    return std::string();
+  }
+  std::string best;
+  base::Time best_time;
+  base::FileEnumerator files(database, /*recursive=*/true, base::FileEnumerator::FILES);
+  for (base::FilePath path = files.Next(); !path.empty(); path = files.Next()) {
+    if (!path.MatchesExtension(FILE_PATH_LITERAL(".dmp"))) {
+      continue;
+    }
+    const base::Time modified = files.GetInfo().GetLastModifiedTime();
+    if (modified >= noted - base::Minutes(2) && modified <= noted + base::Minutes(10) && modified >= best_time) {
+      best = path.BaseName().AsUTF8Unsafe();
+      best_time = modified;
+    }
+  }
+  LOG(INFO) << "[Melon] crash dump for the last crash (noted " << noted << ") in " << database << ": " << (best.empty() ? "none" : best);
+  return best;
 }
 
 // Melon's notifications: balloons from one notification-area icon, which works without the Start-menu shortcut and
@@ -4267,6 +4293,7 @@ void ShowShellWindow(Profile* profile,
   OpenWindow(profile, WindowRole::kPrimary, GURL(), nullptr);
 }
 
+    const std::string dump = CrashDumpFor(info.last_modified);
 void OpenShellWindow(Profile* profile, WindowRole role, const GURL& open, ShellView* near) {
   // With the first window gone, the next ordinary one keeps the session.
   if (role == WindowRole::kSecondary &&
@@ -4274,6 +4301,16 @@ void OpenShellWindow(Profile* profile, WindowRole role, const GURL& open, ShellV
     role = WindowRole::kPrimary;
   }
   const gfx::Rect bounds = near && near->GetWidget() ? near->GetWidget()->GetRestoredBounds() : gfx::Rect();
+    // Kept for the Core, which attaches it to the next Report a Problem (the dump only when the person turns that on).
+    base::DictValue last = PreviousCrash()->Clone();
+    last.Set("time", static_cast<double>(info.last_modified.InMillisecondsSinceUnixEpoch()));
+    if (!dump.empty()) {
+      last.Set("dump", dump);
+    }
+    std::string json;
+    if (base::JSONWriter::Write(last, &json)) {
+      base::WriteFile(dir.AppendASCII("melon-last-crash.json"), json);
+    }
   OpenWindow(profile, role, open, near && near->GetWidget() ? &bounds : nullptr);
 }
 

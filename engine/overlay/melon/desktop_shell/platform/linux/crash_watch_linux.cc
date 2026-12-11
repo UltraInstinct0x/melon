@@ -13,6 +13,8 @@
 #include <unistd.h>
 
 #include "base/files/file_path.h"
+#include "base/path_service.h"
+#include "chrome/common/chrome_paths.h"
 
 namespace melon {
 namespace {
@@ -139,6 +141,11 @@ void WatchForCrashes(const base::FilePath& file) {
     sigemptyset(&action.sa_mask);
     sigaction(sig, &action, &g_previous[sig]);
   }
+}
+
+base::FilePath CrashDumpDatabase() {
+  base::FilePath path;
+  return base::PathService::Get(chrome::DIR_CRASH_DUMPS, &path) ? path : base::FilePath();
 }
 
 }  // namespace melon

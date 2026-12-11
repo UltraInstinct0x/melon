@@ -7,7 +7,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <optional>
+
 #include "base/files/file_path.h"
+#include "components/crash/core/app/crashpad.h"
 
 namespace melon {
 namespace {
@@ -87,6 +90,11 @@ LONG WINAPI NoteCrash(EXCEPTION_POINTERS* info) {
 void WatchForCrashes(const base::FilePath& file) {
   wcsncpy_s(g_file, file.value().c_str(), _TRUNCATE);
   g_previous = SetUnhandledExceptionFilter(&NoteCrash);
+}
+
+base::FilePath CrashDumpDatabase() {
+  const std::optional<base::FilePath> database = crash_reporter::GetCrashpadDatabasePath();
+  return database ? *database : base::FilePath();
 }
 
 }  // namespace melon
