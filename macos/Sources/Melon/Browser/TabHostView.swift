@@ -558,6 +558,8 @@ final class DividerView: NSView {
     var axis: SplitAxis = .horizontal
     var onDrag: ((CGFloat) -> Void)?
     var onDragEnded: (() -> Void)?
+    /// What VoiceOver calls it, when it isn't between two panes.
+    var label: String?
 
     private var cursor: NSCursor { axis == .horizontal ? .resizeLeftRight : .resizeUpDown }
 
@@ -586,8 +588,8 @@ final class DividerView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func isAccessibilityElement() -> Bool { !isHidden }
     override func accessibilityRole() -> NSAccessibility.Role? { .splitter }
-    override func accessibilityLabel() -> String? { axis == .horizontal ? "Resize panes side by side" : "Resize panes top and bottom" }
-    override func accessibilityHelp() -> String? { "Use the arrow keys to resize the neighbouring panes" }
+    override func accessibilityLabel() -> String? { label ?? (axis == .horizontal ? "Resize panes side by side" : "Resize panes top and bottom") }
+    override func accessibilityHelp() -> String? { label == nil ? "Use the arrow keys to resize the neighbouring panes" : "Use the arrow keys to resize" }
     override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? {
         let (grow, shrink) = axis == .horizontal ? ("Move divider right", "Move divider left") : ("Move divider down", "Move divider up")
         return [NSAccessibilityCustomAction(name: grow) { [weak self] in self?.nudge(24); return true },

@@ -1905,10 +1905,27 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             open(20)
         }
         // Dev: --melon-test-peek hides the sidebar and reveals it floating, as a hover at the left edge does (screenshots).
+        // MELON_TEST_PEEK_DRAG=<points> then drags its edge by that much and pins it again, logging the widths.
         if CommandLine.arguments.contains("--melon-test-peek") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5.0) { [weak self] in
                 self?.hideSidebarToFloat()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in self?.revealFloatingSidebar() }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                    self?.revealFloatingSidebar()
+                    guard let drag = ProcessInfo.processInfo.environment["MELON_TEST_PEEK_DRAG"].flatMap(Double.init) else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                        guard let self, let float = self.floatOverlay else { return }
+                        let handle = float.subviews.compactMap { $0 as? DividerView }.first
+                        NSLog("[Melon] peek test: floating %.0f", float.frame.width)
+                        handle?.onDrag?(CGFloat(drag))
+                        NSLog("[Melon] peek test: dragged to %.0f", float.frame.width)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+                            self?.showSidebarPinned()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                                NSLog("[Melon] peek test: pinned %.0f", self?.sidebarItem.viewController.view.frame.width ?? -1)
+                            }
+                        }
+                    }
+                }
             }
         }
         // Dev: --melon-test-fullscreen enters full screen, logs the title bar's windows and frames, then leaves it.
@@ -2313,6 +2330,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     private var sidebarHidden = false
     private var floatOverlay: NSView?
+    /// The width the floating sidebar is shown at: the docked sidebar's, as it was when hidden or as dragged since.
+    private var floatWidth: CGFloat = 240
     private var edgeReveal: NSView?
     private var showSidebarBtn: NSHostingView<ShowSidebarButton>?
     /// Whether this window is (or is going) full screen, for the sidebar's toggle placement.
@@ -2351,6 +2370,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Hide the sidebar; it becomes floating — reveal it by moving the cursor to the left edge.
     private func hideSidebarToFloat() {
         guard !sidebarHidden, let cv = window?.contentView else { return }
+        let docked = sidebarItem.viewController.view.frame.width
+        if docked >= sidebarItem.minimumThickness, docked <= sidebarItem.maximumThickness { floatWidth = docked }
         sidebarHidden = true
         ChromeInset.shared.leading = showSidebarButtonX + 28 + 2 - Theme.cardInset - 8; NotificationCenter.default.post(name: .melonChromeLayoutChanged, object: nil)   // clear the traffic lights + the Show Sidebar button
         sidebarItem.animator().isCollapsed = true
@@ -2376,7 +2397,14 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         hideFloatingSidebar()
         edgeReveal?.removeFromSuperview(); edgeReveal = nil
         showSidebarBtn?.removeFromSuperview(); showSidebarBtn = nil
-        sidebarItem.animator().isCollapsed = false
+        // The split view opens the column as it was; a width dragged while floating is applied once it is open.
+        let width = floatWidth
+        NSAnimationContext.runAnimationGroup({ _ in sidebarItem.animator().isCollapsed = false }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.sidebarHidden, abs(self.sidebarItem.viewController.view.frame.width - width) > 0.5 else { return }
+                self.splitVC.splitView.setPosition(width, ofDividerAt: 0)
+            }
+        })
     }
 
     private func revealFloatingSidebar() {
@@ -2384,7 +2412,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // The revealed floating sidebar shows its OWN toggle (which pins it), so hide the persistent
         // "Show Sidebar" button while it's open — otherwise two identical buttons appear.
         showSidebarBtn?.isHidden = true
-        let width: CGFloat = 248
+        let width = floatWidth
         let container = FloatHoverView(frame: NSRect(x: -width, y: 0, width: width, height: cv.bounds.height))
         container.autoresizingMask = [.height]
         container.wantsLayer = true
@@ -2415,6 +2443,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let host = NSHostingView(rootView: makeSidebarRoot())
         host.frame = clip.bounds; host.autoresizingMask = [.width, .height]
         clip.addSubview(host)
+        addFloatResizeHandle(to: container, above: clip)
         container.onExit = { [weak self] in self?.hideFloatingSidebar() }
         cv.addSubview(container, positioned: .above, relativeTo: edgeReveal)
         floatOverlay = container
@@ -2423,6 +2452,36 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             container.animator().setFrameOrigin(NSPoint(x: 0, y: 0))
         }
     }
+    /// The floating sidebar's right edge drags its width, within the docked sidebar's limits; the width is the one the
+    /// sidebar has when pinned again.
+    private func addFloatResizeHandle(to container: FloatHoverView, above clip: NSView) {
+        let handle = DividerView(frame: NSRect(x: container.bounds.width - 6, y: 0, width: 6, height: container.bounds.height))
+        handle.autoresizingMask = [.minXMargin, .height]
+        handle.axis = .horizontal
+        handle.label = "Resize sidebar"
+        // The pointer's own position, which may run past the limits: the edge follows it again once it is back.
+        var wanted: CGFloat?
+        handle.onDrag = { [weak self, weak container] dx in
+            guard let self, let container else { return }
+            container.resizing = true
+            let raw = (wanted ?? container.frame.width) + dx
+            wanted = raw
+            self.floatWidth = min(max(raw, self.sidebarItem.minimumThickness), self.sidebarItem.maximumThickness)
+            container.setFrameSize(NSSize(width: self.floatWidth, height: container.frame.height))
+        }
+        handle.onDragEnded = { [weak self, weak container] in
+            wanted = nil
+            guard let self, let container else { return }
+            container.resizing = false
+            if !self.isPrivate { AppDefaults.store.set(Double(self.floatWidth), forKey: Self.sidebarWidthKey) }
+            // Let go beside the sidebar: the pointer is no longer on it.
+            guard let window = container.window else { return }
+            let at = container.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            if !container.bounds.contains(at) { self.hideFloatingSidebar() }
+        }
+        container.addSubview(handle, positioned: .above, relativeTo: clip)
+    }
+
     private func hideFloatingSidebar() {
         // Restore the persistent "Show Sidebar" button (hidden while the float was revealed).
         showSidebarBtn?.isHidden = false
@@ -3608,13 +3667,15 @@ final class EdgeHoverView: NSView {
 /// The floating sidebar overlay — leaving it slides it back out.
 final class FloatHoverView: NSView {
     var onExit: (() -> Void)?
+    /// Its edge is being dragged: the pointer may run past it without sliding it out.
+    var resizing = false
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
         addTrackingArea(NSTrackingArea(rect: bounds,
             options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
     }
-    override func mouseExited(with event: NSEvent) { onExit?() }
+    override func mouseExited(with event: NSEvent) { if !resizing { onExit?() } }
 }
 
 /// Per-window chrome facts the SwiftUI chrome lays out by.
