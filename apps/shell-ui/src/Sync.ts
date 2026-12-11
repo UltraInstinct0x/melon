@@ -36,11 +36,17 @@ export function useCloudSession(host: Host, spaces: readonly Space[]) {
   const me = status?.deviceId ?? undefined;
   const handed = useRef<string | null>(null);
   const busy = useRef(false);
+  /** A change came while a hand-off was on its way: do it again after, or it waits for the minute's poll. */
+  const again = useRef(false);
+  const rerun = useRef<() => Promise<void>>(async () => {});
   const latest = useRef(spaces);
   latest.current = spaces;
 
   const update = async () => {
-    if (busy.current) return;
+    if (busy.current) {
+      again.current = true;
+      return;
+    }
     busy.current = true;
     try {
       if (!signedIn) {
@@ -94,8 +100,14 @@ export function useCloudSession(host: Host, spaces: readonly Space[]) {
       // retried on the next change or poll
     } finally {
       busy.current = false;
+      if (again.current) {
+        again.current = false;
+        void rerun.current();
+      }
     }
   };
+
+  rerun.current = update;
 
   // The token is renewed by the Core; polling the material also picks up a refresh, a new keyring and Space changes.
   const key = JSON.stringify([signedIn, me, status?.vault?.holdsKey ?? null, spaces.map((s) => [s.id, s.sync?.enabled, s.sync?.ownerDeviceId, s.folder?.environmentId, s.folder?.ssh, !!s.folder?.path])]);

@@ -397,7 +397,7 @@ test("a computer found through the account keeps being looked for, and says it h
   while (l.diag.filter((d) => d.level === "warn").length < 6 && Date.now() - t0 < 5000) await new Promise((r) => setTimeout(r, 20));
   assert.equal(l.halted, null);
   assert.ok(l.diag.filter((d) => d.level === "warn").length >= 6, "still retrying past maxAttempts");
-  assert.match(l.diag.map((d) => d.message).join("\n"), /Couldn't reach Box on its local network address, and it has no internet tunnel/);
+  assert.match(l.diag.map((d) => d.message).join("\n"), /Couldn't reach Box on its local network address, and it hasn't published an internet tunnel/);
   await l.stop();
 });
 

@@ -847,7 +847,7 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     if (this.rec.account && !hasSsh && !list.some((r) => r.kind === "tunnel") && (lastErr as RpcError | null)?.code === "unavailable")
       throw new RpcError(
         "unavailable",
-        `Couldn't reach ${this.rec.name} on its local network address, and it has no internet tunnel. Settings ▸ Connections on that computer says why.`,
+        `Couldn't reach ${this.rec.name} on its local network address, and it hasn't published an internet tunnel yet. If this stays, Settings ▸ Connections on that computer says why.`,
       );
     throw lastErr ?? new RpcError("unavailable", "no route is reachable");
   }

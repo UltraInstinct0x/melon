@@ -440,6 +440,11 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     setQuery("");
   };
 
+  // The remote Space came (back) online, or was just shared with this device: open the folder it couldn't.
+  useCoreEvent("remote.status", (p) => {
+    if (rootError && p?.spaces?.some((x) => x.spaceId === spaceId && x.state === "connected")) void fetchDir(dir);
+  });
+
   // Live refresh (local Spaces have a watcher). Bursts during builds coalesce into one reload per folder.
   const changedDirs = useRef(new Set<string>());
   const changedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
