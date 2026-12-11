@@ -278,6 +278,12 @@ export interface RpcMethods {
     result: { runId: AgentRunId };
   };
   "agents.detectModels": { params: { platform: string; spaceId?: SpaceId }; result: ModelInfo[] };
+  /** Sign-in and install steps Melon runs itself (Grok Build's browser sign-in, Antigravity's download). "signIn"
+   *  returns the page to open and finishes in the background: poll `agents.authStatus`. */
+  "agents.providerAction": {
+    params: { platform: string; action: "signIn" | "signOut" | "cancel" | "install"; spaceId?: SpaceId };
+    result: { url?: string };
+  };
   "agents.start": {
     /** `parentThreadId`: the thread that launched it over MCP (recorded only for MCP callers). */
     params: { spaceId: SpaceId; model: string; request: AgentRequest; parentThreadId?: ThreadId };

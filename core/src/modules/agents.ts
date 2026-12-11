@@ -59,6 +59,7 @@ import type { CoreContext } from "../ctx.js";
 import { computeSnapshot } from "./activity.js";
 import type { CoreModule } from "./module.js";
 import { agentEnvSecrets, allSecrets } from "../secrets-store.js";
+import { openNativeProviderRuntime, providerAction, setUpNativeProviders } from "../agents/providerRuntimes.js";
 import { sshBin } from "../remote/ssh.js";
 import { sshAuthArgs, sshEnv } from "../remote/sshAuth.js";
 import { logDebug, logWarn } from "../log.js";
@@ -254,6 +255,8 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
     return e;
   };
 
+  setUpNativeProviders(ctx.config.home);
+
   // The runtime of a thread: today's adapters, wrapped (WP2/WP3 replace them with native ProviderRuntimes).
   const factory: RuntimeFactory = async (spec) => {
     const t = spec.thread;
@@ -264,6 +267,20 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
     if (mock && !process.env.MELON_ENABLE_MOCK_AGENT) throw new RpcError("unavailable", "The mock agent isn't enabled.");
     const model = resolveModel(t.model ?? "");
     const harness = mock ? "mock" : t.provider;
+    // Grok Build and Antigravity: native runtimes only, on the machine that owns the Space.
+    if (t.provider === "cursor" || t.provider === "antigravity") {
+      if (ssh) throw new RpcError("unavailable", `${t.provider === "cursor" ? "Grok Build" : "Antigravity"} can't run on a plain-SSH host. Pick a Claude or GPT model for this Space.`);
+      const first = startRequests.get(t.threadId);
+      startRequests.delete(t.threadId);
+      let keyTypes = service.legacy.keyTypes.get(t.threadId);
+      if (!keyTypes) service.legacy.keyTypes.set(t.threadId, (keyTypes = new Map()));
+      return openNativeProviderRuntime(t, spec, {
+        ...(model.modelArg ? { modelArg: model.modelArg } : {}),
+        env: { ...agentEnvSecrets(ctx.config.home), ...((first?.extra?.env as Record<string, string> | undefined) ?? {}) },
+        keyTypes,
+        onLegacy: (e) => onRaw(t.threadId, e),
+      });
+    }
     const adapter = adapterFor(harness, ssh ? { host: ssh, path: t.cwd } : null);
     if (ssh) {
       service.sshThreads.add(t.threadId);
@@ -718,6 +735,11 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         if (space?.folder?.ssh) return { installed: true, signedIn: null };
         return quickAuth(platform);
       },
+      "agents.providerAction": async ({ platform, action, spaceId }) => {
+        const space = spaceId ? await ctx.store.getSpace(spaceId) : null;
+        if (space?.folder?.ssh) throw new RpcError("unavailable", "This can't be done on a plain-SSH host.");
+        return providerAction(platform, action);
+      },
       "agents.platforms": async ({ force, spaceId, refreshUsage }) => {
         const space = spaceId ? await ctx.store.getSpace(spaceId) : null;
         const host = space?.folder?.ssh;
@@ -907,7 +929,7 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         const spec = resolveModel(model);
         // Only when the model's platform is certain (a listed model, or a Claude/OpenAI id): a detected id with an
         // unfamiliar name falls back to "claude" in resolveModel and must not be refused on a Cursor/OpenCode session.
-        const certain = spec.label !== spec.id || /^(claude|anthropic|gpt|o\d|chatgpt|codex)/i.test(model);
+        const certain = spec.label !== spec.id || /^(claude|anthropic|gpt|o\d|chatgpt|codex|cursor|antigravity)/i.test(model);
         if (certain && spec.harness !== t.provider && t.provider !== "mock")
           throw new RpcError("invalid_params", "This session can only switch between its own platform's models. Start a new session to use another one.");
         // A session that isn't live right now (restored after a restart) takes the model when it resumes.
@@ -1107,7 +1129,7 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         let runtimeModel: string | undefined;
         if (typeof params.model === "string") {
           const spec = resolveModel(params.model);
-          const certain = spec.label !== spec.id || /^(claude|anthropic|gpt|o\d|chatgpt|codex)/i.test(params.model);
+          const certain = spec.label !== spec.id || /^(claude|anthropic|gpt|o\d|chatgpt|codex|cursor|antigravity)/i.test(params.model);
           if (certain && spec.harness !== t.provider && t.provider !== "mock")
             throw new RpcError("invalid_params", "This session can only switch between its own platform's models. Start a new session to use another one.");
           runtimeModel = spec.modelArg;
