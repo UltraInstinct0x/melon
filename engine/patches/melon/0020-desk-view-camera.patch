@@ -1,0 +1,49 @@
+# List the Desk View camera to pages (macOS 13+), after the others. Chromium asks AVFoundation for built-in,
+# external and Continuity cameras only. (Melon-local change.)
+diff --git a/media/base/mac/video_capture_device_avfoundation_helpers.mm b/media/base/mac/video_capture_device_avfoundation_helpers.mm
+index 613f7c2394..6bf410b271 100644
+--- a/media/base/mac/video_capture_device_avfoundation_helpers.mm
++++ b/media/base/mac/video_capture_device_avfoundation_helpers.mm
+@@ -39,12 +39,42 @@
+   }
+ #endif  // BUILDFLAG(IS_MAC)
+ 
++#if BUILDFLAG(IS_MAC)
++  // Melon: the Desk View camera (a MacBook's Center Stage camera or an iPhone,
++  // looking down at the desk) is a camera of its own to macOS, so pages get it
++  // too.
++  if (@available(macOS 13.0, *)) {
++    captureDeviceTypes = [captureDeviceTypes
++        arrayByAddingObject:AVCaptureDeviceTypeDeskViewCamera];
++  }
++#endif
++
+   @try {
+     AVCaptureDeviceDiscoverySession* deviceDiscoverySession =
+         [AVCaptureDeviceDiscoverySession
+             discoverySessionWithDeviceTypes:captureDeviceTypes
+                                   mediaType:AVMediaTypeVideo
+                                    position:AVCaptureDevicePositionUnspecified];
++#if BUILDFLAG(IS_MAC)
++    // Melon: macOS's order can put Desk View ahead of the iPhone's own camera,
++    // and the first camera is the one a page gets by default: Desk View goes
++    // last.
++    if (@available(macOS 13.0, *)) {
++      return [deviceDiscoverySession.devices
++          sortedArrayWithOptions:NSSortStable
++                 usingComparator:^NSComparisonResult(AVCaptureDevice* a,
++                                                     AVCaptureDevice* b) {
++                   BOOL deskA = [a.deviceType
++                       isEqualToString:AVCaptureDeviceTypeDeskViewCamera];
++                   BOOL deskB = [b.deviceType
++                       isEqualToString:AVCaptureDeviceTypeDeskViewCamera];
++                   if (deskA == deskB) {
++                     return NSOrderedSame;
++                   }
++                   return deskA ? NSOrderedDescending : NSOrderedAscending;
++                 }];
++    }
++#endif
+     return deviceDiscoverySession.devices;
+   } @catch (NSException* exception) {
+     SCOPED_CRASH_KEY_STRING1024("AVCaptureDeviceCrash", "Exception_name",

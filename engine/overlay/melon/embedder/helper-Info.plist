@@ -31,5 +31,10 @@
 	<string>1</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
+	<!-- As Chrome's helpers: iPhone cameras listed as Continuity Camera, and no gesture "reactions" in web video. -->
+	<key>NSCameraUseContinuityCameraDeviceType</key>
+	<true/>
+	<key>NSCameraReactionEffectGesturesEnabledDefault</key>
+	<false/>
 </dict>
 </plist>

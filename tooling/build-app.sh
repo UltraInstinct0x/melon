@@ -210,6 +210,7 @@ ${CLOUD_PLIST}  <!-- Declare Melon as a WEB BROWSER (handles http/https) so macO
   </array>
   <!-- TCC usage strings: macOS BLOCKS camera/mic/screen capture without these, so getUserMedia and the
        recorder silently fail. Required even for a self-signed dev build. -->
+  <key>NSCameraUseContinuityCameraDeviceType</key><true/>
   <key>NSCameraUsageDescription</key><string>Melon needs camera access for video calls and sites you use it on.</string>
   <key>NSMicrophoneUsageDescription</key><string>Melon needs microphone access for calls, recording, and sites you use it on.</string>
   <key>NSContactsUsageDescription</key><string>Melon fills forms with your contact card when you choose AutoFill ▸ Contact.</string>

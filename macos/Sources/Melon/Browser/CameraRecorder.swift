@@ -30,10 +30,12 @@ final class CameraRecorder: NSObject {
     }
     static let noMic = "none"
 
-    /// The cameras macOS offers (built-in, external, Continuity Camera).
+    /// The cameras macOS offers (built-in, external, Continuity Camera, Desk View).
     static func cameras() -> [AVCaptureDevice] {
         var types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera]
         if #available(macOS 14.0, *) { types += [.external, .continuityCamera] } else { types.append(.externalUnknown) }
+        // Last, so it is never picked by default.
+        if #available(macOS 13.0, *) { types.append(.deskViewCamera) }
         return AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .unspecified).devices
     }
     /// The microphones macOS offers.
