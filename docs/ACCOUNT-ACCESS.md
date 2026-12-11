@@ -149,6 +149,15 @@ enrolled that way doesn't hold SSH credentials.
   all my devices" on by default for that location (the other devices reach the Space only this way). Every other Mac and the phone open it
   through that server's lease with the account proof, never a grant. When the Space moves away from a Mac, that Mac's
   server takes it out of its account access and revokes its grants.
+* **Not shared**: a device that wasn't given access doesn't dial the computer at all. It says the Space runs there, isn't
+  shared with this device, and where to turn the switch on; the Space connects as soon as the switch arrives by sync.
+  Only the computer that has the folder can switch it on.
+* **What another device may ask of a desktop app's server** (`remote/appHost.ts`): nothing that makes it serve or run in
+  a folder this computer didn't choose. Creating or importing Spaces, changing a Space's folder or server, reaching
+  paths outside the shared Space's folder (files, git, terminal start folder, worktrees, agent attachments), and
+  administering this computer are refused. Synced records are held to the same rule by each client. Exempt: a headless
+  Melon Server (the person's own server, whose folders are chosen from the client) and devices enrolled over SSH. A
+  terminal or agent in a shared Space is a real shell on that computer: sharing a Space grants that.
 * **No folder** (location `none`): no server runs the Space (each device runs its tools itself), so it is in no server's
   account access — a Mac's Core takes every Space without a folder path out of its own server's, also after a restart —
   and "Available on all my devices" isn't offered for it.

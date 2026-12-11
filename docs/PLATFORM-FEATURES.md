@@ -100,7 +100,7 @@ How to read the evidence:
 | Remote SSH Space (host check, password, runtime install, folder browser) | ✅¹ | ✅ | ✅ | L as the client: host check, runtime install, folder browser, terminal, git, a 100 MB upload, reconnect after a dropped and a frozen connection, terminal restored after a restart. Password sign-in was not re-driven on L |
 | Adding a server over SSH in Connections | ✅¹ | ✅ | ✅ | W: through a forwarded port |
 | Melon Server: pairing, approval, authorized devices, revoke | ✅¹ | ✅ | ✅ | |
-| Routes: Quick Tunnel | ✅¹ | ✅ | ✅ | L: hosting works; the earlier failure was the test VM not reaching GitHub and Cloudflare (port 7844) at the time |
+| Routes: Quick Tunnel | ✅¹ | ✅ | ✅ | The apps ship `cloudflared`, so hosting no longer needs GitHub (the Windows VM can't reach it). 2026-12-10: Windows→Linux, Linux→Windows and Mac→Linux through the tunnel with direct unreachable, on a local cloud. Installed apps need new builds |
 | Routes: direct / LAN | ✅¹ | 🟡 | ✅ | W: listens and shows its addresses, but Windows Firewall blocks it until allowed at its prompt (Connections says so); a connection after allowing was not tested. L: the Mac reached a Linux server directly over the VM network. The two VMs are on separate virtual networks, so not VM to VM, and not on a physical LAN |
 | Server and remote runtime updates | ✅¹ | ✅ | ✅ | Over SSH between test builds, without downgrading. A server downloading a published release itself could not be tested (nothing was released) |
 | Account sign-in by emailed code | ✅¹ | ✅ | ✅ | |
@@ -111,7 +111,8 @@ How to read the evidence:
 | Sync: passwords | ✅¹ | ✅ | ✅ | Default-profile passwords reach every device since the latest fix; that case was not re-driven live |
 | Sync: extensions | ✅¹ | ◐ | ✅ | W: one unexplained removal of a synced extension record, not reproduced |
 | Sync: bookmarks, cookies, settings | — | — | — | Not synced on any platform (Favorites are tabs) |
-| Space shared across devices (location, hosting computer, copies) | ✅¹ | 🟡 | 🟡 | W/L: sharing and approval cards are newer than the last two-machine run |
+| Space shared across devices (location, hosting computer, copies) | ✅¹ | ✅ | ✅ | 2026-12-10, test copies of all three: a Space that isn't shared says "Not shared" and isn't dialed; turning sharing on or off takes effect without a restart. Only the computer with the folder can switch it on. W/L: approval cards not re-driven |
+| Another device can't make a desktop app serve a folder its computer didn't choose | 🟡 | ✅ | ✅ | Paths outside a shared Space refused live between the two VMs; create, update, import, admin calls and forged sync records in tests (Core, shell sync, Swift). M: tests only. A terminal or agent in a shared Space is a real shell |
 
 ## App and distribution
 

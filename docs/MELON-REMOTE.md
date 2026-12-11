@@ -81,8 +81,15 @@ different route resumes the same server-owned terminals and agents (event replay
 **Quick Tunnel management** (`tunnel.ts`): the server supervises `cloudflared tunnel --url http://127.0.0.1:<port>` with an
 empty config (a user's own `~/.cloudflared/config.yml` can't change it), parses the URL, health-checks it through the
 tunnel every minute, and restarts with bounded exponential backoff + jitter. A new host name bumps a persisted **endpoint generation** and re-signs the lease. `cloudflared` comes from
-`MELON_CLOUDFLARED`, a previously verified copy, `PATH`, or the pinned release (2026.10.5) downloaded from Cloudflare's
-GitHub releases and checked against GitHub's SHA-256 digests (plus Cloudflare's Developer ID signature on macOS).
+`MELON_CLOUDFLARED`, the copy a desktop app ships (`bin/cloudflared` in its packaged Core, put there by
+`tooling/fetch-cloudflared.mjs`: a computer that can't reach github.com still publishes its tunnel), a previously verified
+copy, `PATH`, or the pinned release (2026.10.5) downloaded from Cloudflare's GitHub releases and checked against GitHub's
+SHA-256 digests (plus Cloudflare's Developer ID signature on macOS).
+
+**Route order.** Direct routes and the tunnel are probed at once; a route is used as soon as every route preferred to it
+has answered, or a quarter of the probe timeout after the first answer, so an address that swallows packets (a firewall,
+another network) doesn't hold up the tunnel (failback moves to a preferred route that answers later). A computer found
+through account access is retried for as long as it takes, less often after the first attempts.
 
 Quick Tunnels are a development service: random names, no uptime guarantee, ~200 concurrent requests, no SSE. Melon uses
 one WebSocket per client, treats the tunnel as replaceable, and keeps LAN/SSH as fallbacks. **DNS caveat** (found in
