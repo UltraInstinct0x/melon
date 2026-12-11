@@ -17,6 +17,8 @@ export interface ToolbarExtras {
   canSplit(edge: PaneEdge): boolean;
   /** The split in front, when the address is in the sidebar: the field shows a mini map of it, the focused pane lit. */
   split?: { tree: PaneNode; focused?: string };
+  /** The address is in the sidebar (SidebarAddressField): its glyph is always there (lock, globe or the tool's icon). */
+  inSidebar?: boolean;
 }
 export const ToolbarContext = createContext<ToolbarExtras>({ asking: false, splitEdge: () => {}, canSplit: () => true });
 
@@ -205,6 +207,8 @@ export function Toolbar(props: Props) {
             <span title="Not secure" aria-label="Not secure">
               <Icon name="exclamationmark.triangle.fill" size={10} />
             </span>
+          ) : extras.inSidebar ? (
+            <Icon name={tool ? tool.icon : /^https:/i.test(url) ? "lock.fill" : "globe"} size={10.5} weight="medium" />
           ) : null}
         </span>
         <span className="middle">
@@ -248,19 +252,22 @@ export function Toolbar(props: Props) {
           <span className="ring" />
         </button>
       )}
-      <button
-        aria-label="Split View"
-        title="Split View"
-        disabled={!activeId}
-        onClick={(e) =>
-          props.menu(
-            at(e),
-            edges.map(({ edge, label }) => ({ label, disabled: !extras.canSplit(edge), run: () => extras.splitEdge(edge) })),
-          )
-        }
-      >
-        <Icon name="rectangle.split.2x1" size={13} />
-      </button>
+      {/* In a split the sidebar's field shows its mini map instead, and splits are made from the pane labels. */}
+      {!extras.split && (
+        <button
+          aria-label="Split View"
+          title="Split View"
+          disabled={!activeId}
+          onClick={(e) =>
+            props.menu(
+              at(e),
+              edges.map(({ edge, label }) => ({ label, disabled: !extras.canSplit(edge), run: () => extras.splitEdge(edge) })),
+            )
+          }
+        >
+          <Icon name="rectangle.split.2x1" size={13} />
+        </button>
+      )}
       {pinned.length > 0 && (
         <div className="extensions">
           {pinned.map((x) => (

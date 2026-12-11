@@ -920,6 +920,7 @@ const PAGE_RADIUS = settings.pageCorners;
           splitEdge: (edge) => activeId && splitEdge(activeId, edge),
           canSplit: (edge) => !!activeId && canSplitPane(tabs, activeId, edge),
           split: split && shown && settings.addressBar === "sidebar" ? { tree: shown, focused: activeId } : undefined,
+          inSidebar: settings.addressBar === "sidebar",
         }}
       >
         <Sidebar

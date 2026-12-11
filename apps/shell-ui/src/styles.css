@@ -1970,7 +1970,15 @@ main:has(.start, .history-page) {
   position: relative;
 }
 .side-toolbar > button[aria-label="Split View"] {
-  display: none;
+  position: absolute;
+  /* Beside the controls button, inside the field (SidebarAddressField's trailing pair). */
+  top: calc(35px + var(--strip, 0px));
+  right: 39px;
+  /* Flex `order` also orders painting: without this the field, ordered after it, covers the button. */
+  z-index: 1;
+}
+.side-toolbar .address:has(~ button[aria-label="Split View"]) {
+  padding-right: 62px;
 }
 /* Downloads sits in the top strip before back, as SidebarNavCluster, not on a row of its own. */
 .side-toolbar > .downloads-button {
@@ -1983,11 +1991,51 @@ main:has(.start, .history-page) {
 .side-toolbar .address {
   padding-right: 34px;
 }
+/* Window buttons on the left (GNOME's layout): they fill the strip with the menu and sidebar buttons, so back / forward /
+   reload start a row below it instead of sitting under them. */
+.shell.wb-left .side-toolbar {
+  --strip: 34px;
+  padding-top: var(--strip);
+}
+.shell.wb-left .side-toolbar > .downloads-button,
+.shell.wb-left .side-toolbar .controls {
+  margin-left: 0;
+}
 .side-toolbar > .page-controls {
   position: absolute;
   /* Row one (28) and the gap (4), then centered in the 34-tall field. */
-  top: 37px;
+  top: calc(35px + var(--strip, 0px));
   right: 11px;
+  z-index: 1;
+}
+/* SidebarAddressField: left-aligned (the leading glyph, then the address), 34 tall; Copy Link takes the glyph's place on hover. */
+.side-toolbar .address {
+  min-height: 0;
+  justify-content: flex-start;
+  gap: 7px;
+}
+.side-toolbar .address > .slot {
+  width: 15px;
+}
+.side-toolbar .address > .slot:not(:has(+ .middle)) {
+  display: none;
+}
+.side-toolbar .address .middle {
+  position: static;
+  justify-content: flex-start;
+  gap: 0;
+}
+.side-toolbar .address .gap {
+  display: none;
+}
+.side-toolbar .address .copy {
+  position: absolute;
+  left: 7px;
+  top: 50%;
+  translate: 0 -50%;
+}
+.side-toolbar .address:hover > .slot:has(+ .middle) > * {
+  opacity: 0;
 }
 
 
