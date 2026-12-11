@@ -243,8 +243,6 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
 
   // MARK: Sync
 
-  const runsOnRemoteServer = location.kind === "server";
-  const accountOn = accountOverride ?? runsOnRemoteServer;
 
   function syncToSave(): SpaceSync | undefined {
     const access = accountOverride !== undefined ? { accountAccess: accountOverride } : {};
@@ -326,6 +324,10 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
     const name = device?.name ?? location.name ?? saved?.serverName;
     return name ? { name, online: online.find((x) => x.serverId === serverId)?.online } : undefined;
   })();
+  // "Available on all my devices": on by default for a remote server, off for a folder (this computer's or another's).
+  const accountOn = accountOverride ?? (location.kind === "server" && !onDevice);
+  // Only the computer whose folder it is can share it: from here the switch can be turned off, not on.
+  const sharedByHostOnly = !!onDevice && space?.sync?.accountAccess !== true;
   const locationDetail =
     location.kind === "none"
       ? syncsToOtherDevices
@@ -580,9 +582,13 @@ export const SpaceEditor = forwardRef<HTMLFormElement, Props>(function SpaceEdit
                   </span>
                   <span className="se-sync-titles">
                     <span className="se-sync-title">Available on all my devices</span>
-                    <small>Any device signed in to your Melon account can open its terminals, agents and files.</small>
+                    <small>
+                      {sharedByHostOnly
+                        ? `Only ${onDevice!.name} can share its folder: turn this on there, in this Space's settings.`
+                        : "Any device signed in to your Melon account can open its terminals, agents and files."}
+                    </small>
                   </span>
-                  <Switch on={accountOn} set={setAccountOverride} label="Available on all my devices" />
+                  <Switch on={accountOn} set={setAccountOverride} disabled={sharedByHostOnly} label="Available on all my devices" />
                 </div>
               </div>
             )}
@@ -713,9 +719,9 @@ function Section({ title, reset, children }: { title: string; reset?: () => void
   );
 }
 
-function Switch({ on, set, label }: { on: boolean; set(on: boolean): void; label: string }) {
+function Switch({ on, set, label, disabled }: { on: boolean; set(on: boolean): void; label: string; disabled?: boolean }) {
   return (
-    <button type="button" role="switch" aria-checked={on} aria-label={label} className={on ? "se-switch on" : "se-switch"} onClick={() => set(!on)}>
+    <button type="button" role="switch" aria-checked={on} aria-label={label} disabled={disabled} className={on ? "se-switch on" : "se-switch"} onClick={() => set(!on)}>
       <i />
     </button>
   );
