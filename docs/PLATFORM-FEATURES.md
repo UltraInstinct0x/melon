@@ -89,9 +89,9 @@ How to read the evidence:
 |---|---|---|---|---|
 | Terminal, Editor, Files | ✅¹ | ✅ | ✅ | |
 | Git | ✅¹ | ✅ | ✅ | W: driven with Git installed in the VM (missing-Git message, Check again finds a new install, init, stage, commit, history), locally and in an SSH Space |
-| Agents (Claude, Codex): tabs, badges, approvals | ✅¹ | 🟡 | 🟡 | W/L: panes, and each platform's install and sign-in prompts, checked; no agent turn was run (it needs a sign-in) |
-| Notes, Tasks, Search, Activity, other tools | ✅¹ | 🟡 | 🟡 | W/L: Notes, Tasks, Editor, Files and Find File (what Search opens in a Space with a folder) driven; Screenshot on L only. The Search pane of a Space without a folder was not driven; the Activity pane is not offered on any desktop app (the Mac uses its Task Manager) |
-| Tool context menus | ✅¹ | 🟡 | 🟡 | W/L: the Files menu (and on L the terminal menu) opens with its items; picking one with the mouse was not driven |
+| Agents (Claude, Codex): tabs, badges, approvals | ✅¹ | 🟡 | ✅ | Run with fake `claude` and codex executables (`tooling/fake-agents`), as no sign-in exists: a full turn with thinking, streamed text, tool cards, Allow and Deny, a per-turn diff, steering, interrupt, an image attached, and a Claude session imported, on both. L also: the tab and Space badges, desktop notifications, and the image picked in GTK's file chooser with the real mouse. W: driven through DevTools; the badges and notifications were not looked at, and a sent image showed as missing until the folder's `C:\` path was understood. A real account's sign-in and a Codex session listing were not run |
+| Notes, Tasks, Search, Activity, other tools | ✅¹ | ✅ | ✅ | W/L: Notes, Tasks, Editor, Files, Git, terminal, History, Screenshot (to its editor) and Find File driven; the Search pane of a Space without a folder shows its transcripts-only hint and searches. The Activity pane is not offered on any desktop app (the Mac uses its Task Manager) |
+| Tool context menus | ✅¹ | ✅ | ✅ | W/L: the Files, terminal (Clear), Git (Stage), Notes (New Folder) and Tasks (Mark as done) menus, and the address bar's ⋯ menu (Show History), picked with the real mouse. L also the Editor's path menu; the code editor's own right-click menu is Monaco's, not native |
 
 ## Remote, account and sync
 
