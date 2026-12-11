@@ -1937,6 +1937,8 @@ main:has(.start, .history-page) {
   margin-bottom: 6px;
 }
 .side-toolbar .address {
+  /* The load fill is absolute: it must measure from the field, not the whole header. */
+  position: relative;
   order: 2;
   flex: 1 1 100%;
   height: 34px;
@@ -1970,8 +1972,13 @@ main:has(.start, .history-page) {
 .side-toolbar > button[aria-label="Split View"] {
   display: none;
 }
+/* Downloads sits in the top strip before back, as SidebarNavCluster, not on a row of its own. */
 .side-toolbar > .downloads-button {
-  order: 3;
+  order: -1;
+  margin-left: 32px;
+}
+.side-toolbar:has(> .downloads-button) .controls {
+  margin-left: 0;
 }
 .side-toolbar .address {
   padding-right: 34px;
