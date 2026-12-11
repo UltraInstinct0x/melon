@@ -3901,7 +3901,7 @@ struct RemoteStatusPill: View {
 
     private func showMenu() {
         let menu = NSMenu()
-        menu.addItem(ClosureMenuItem(conn?.state == .connected ? "Reconnect Now" : conn?.stopped == true ? "Try Again" : conn?.state == .connecting || conn?.state == .reconnecting ? "Retry Now" : "Connect", connect))
+        menu.addItem(ClosureMenuItem(conn?.state == .connected ? "Reconnect Now" : conn?.failure == "not-shared" ? "Check Again" : conn?.stopped == true ? "Try Again" : conn?.state == .connecting || conn?.state == .reconnecting ? "Retry Now" : "Connect", connect))
         if conn?.state != .disconnected { menu.addItem(ClosureMenuItem(busyState ? "Stop Connecting" : "Disconnect", disconnect)) }
         if let d = conn?.detail, conn?.state != .connected, !d.isEmpty {
             menu.addItem(.separator())
@@ -3928,6 +3928,8 @@ struct RemoteStatusPill: View {
         case .reconnecting: return step(c) ?? "Reconnecting…"
         case .disconnected: return "Disconnected"
         case .offline:
+            // Nothing failed: its computer hasn't made it available here.
+            if c.failure == "not-shared" { return "Not shared" }
             if c.stopped == true { return "Couldn't connect" }
             if let at = c.retryAt {
                 let s = Int((at / 1000 - now.timeIntervalSince1970).rounded(.up))
@@ -4031,7 +4033,7 @@ struct ConnectionTipCard: View {
         case .connected: return "Connected"
         case .connecting: return "Connecting…"
         case .reconnecting: return "Reconnecting…"
-        case .offline: return c.stopped == true ? "Couldn't connect" : "Offline"
+        case .offline: return c.failure == "not-shared" ? "Not shared" : c.stopped == true ? "Couldn't connect" : "Offline"
         case .disconnected: return "Disconnected"
         }
     }
@@ -4065,7 +4067,7 @@ struct ConnectionTipCard: View {
                         Text(d).font(.system(size: 11.5)).foregroundStyle(.primary.opacity(0.85)).fixedSize(horizontal: false, vertical: true)
                     }
                     if c.stopped == true {
-                        row("exclamationmark.triangle", "Melon stopped retrying. Fix the problem, then choose Connect.")
+                        if c.failure != "not-shared" { row("exclamationmark.triangle", "Melon stopped retrying. Fix the problem, then choose Connect.") }
                     } else if c.state == .reconnecting || c.state == .offline || c.state == .connecting {
                         row("arrow.triangle.2.circlepath", c.retryAt.map { at in
                             let s = Int((at / 1000 - Date().timeIntervalSince1970).rounded(.up))

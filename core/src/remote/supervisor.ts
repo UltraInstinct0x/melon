@@ -40,7 +40,7 @@ import { deviceWords } from "../cloud/vault.js";
 import { displayFingerprint, serverIdOf } from "../secure/session.js";
 import { localService } from "./service.js";
 import { sshBin, type SshOptions } from "./ssh.js";
-import { failureKind, isPermanentFailure } from "./failures.js";
+import { failureKind, isPermanentFailure, permanent } from "./failures.js";
 import { allowSshPrompt, sshAuthArgs, sshEnv } from "./sshAuth.js";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
@@ -147,7 +147,9 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   /** Which Spaces use which server, from the Spaces on this device. */
   private async refreshUse(): Promise<void> {
     const next = new Map<string, { spaceId: string; name: string; icon?: string; accent?: string }[]>();
-    for (const sp of await this.ctx.store.listSpaces()) {
+    const spaces = await this.ctx.store.listSpaces();
+    this.refused = new Set(spaces.filter((sp) => this.refusal(sp)).map((sp) => sp.id as string));
+    for (const sp of spaces) {
       const f = sp.folder;
       if (!f?.ssh && !f?.environmentId) continue;
       const envId = this.envIdOf(f.environmentId) ?? [...this.recs.values()].find((r) => f.ssh && r.sshHost === f.ssh)?.environmentId;
@@ -166,8 +168,56 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private wanted(envId: string): boolean {
     const r = this.recs.get(envId);
     if (!r) return false;
+    if (this.shutOut(envId)) return false;
     return (this.usedBy.get(envId)?.length ?? 0) > 0 || this.wantedNow.has(envId) || Date.now() - (r.createdAt ?? 0) < 86_400_000 ||
       (r.pendingRevocations?.length ?? 0) > 0;
+  }
+
+  /** The Spaces here that this device may not open on their server (`refusal`). */
+  private refused = new Set<string>();
+
+  /** Every Space here that uses this server is one this device may not open: nothing to connect for. */
+  private shutOut(envId: string): boolean {
+    const using = this.usedBy.get(envId) ?? [];
+    return using.length > 0 && using.every((u) => this.refused.has(u.spaceId)) && !this.wantedNow.has(envId) && !this.recs.get(envId)?.pendingRevocations?.length;
+  }
+
+  /**
+   * Why this device doesn't connect to a Space's server at all, or null when it may. A computer's Space that its owner
+   * hasn't made available on all devices is only said to be there (a server this device paired with directly is its own
+   * way in); a record naming this computer's own server would have this computer serve itself a folder of the record's.
+   */
+  private refusal(sp: Space): RpcError | null {
+    const f = sp.folder;
+    if (!f?.environmentId || f.ssh) return null;
+    if (this.localServer && f.environmentId === this.localServer.serverId)
+      return permanent("own-server", "This Space's record names this computer's own server. Choose its folder here, in the Space's settings.");
+    if (sp.sync?.origin !== "remote") return null;
+    const location = (sp as { location?: { kind?: string; serverName?: string } }).location;
+    if (location?.kind === "ssh" || (sp.sync.accountAccess ?? location?.kind !== "device")) return null;
+    const rec = this.recs.get(this.envIdOf(f.environmentId) ?? "");
+    if (rec && !rec.account) return null;
+    const host = location?.serverName ?? rec?.name ?? "another computer";
+    return permanent("not-shared", `This Space runs on ${host} and isn't shared with this computer. To open it here, turn on “Available on all my devices” in its Space settings on ${host}.`);
+  }
+
+  /** After a Space changed here: dial a server that started sharing it (one that stopped is left after the account
+   *  access pass, which may still have to narrow it: `applyAccountAccessAll`). */
+  private async followSharing(): Promise<void> {
+    const before = this.refused;
+    await this.refreshUse();
+    let changed = false;
+    for (const sp of await this.ctx.store.listSpaces()) {
+      const was = before.has(sp.id);
+      if (was === this.refused.has(sp.id)) continue;
+      changed = true;
+      if (was && !this.manual.has(sp.id)) {
+        void this.envForSpace(sp)
+          .then((id) => id && this.link(id).start({ manual: true }))
+          .catch((e) => logDebug("supervisor", `connecting ${sp.name} now it is shared`, e));
+      }
+    }
+    if (changed) void this.publishStatus();
   }
 
   /** Remote Spaces the user disconnected: no probing, no auto-connect until they connect again. */
@@ -368,6 +418,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     for (const [id, l] of this.links) if (l.state === "connected" && l.client) await this.applyAccountAccess(id, l.client).catch((e) => logDebug("supervisor", `account access on ${this.recs.get(id)?.name}`, e));
     // A Space shared, moved or switched to "all my devices" may change whether (and how) a server is linked.
     for (const [id, l] of this.links) if (l.state === "connected") void this.syncServerDiscovery(id);
+    await this.refreshUse();
+    for (const [id, l] of this.links) if (this.shutOut(id)) await l.stop();
   }
 
   /** Which of a server's Spaces should be in account access (`on`) and which must not (`off`), as this device sees it. */
@@ -653,7 +705,9 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     this.load();
     // "Available on all my devices" changed (here, or synced in from another device): apply it to the servers.
     this.unsubBus = ctx.bus.subscribe((event) => {
-      if (event === "space.updated" || event === "space.removed") this.scheduleAccountAccess();
+      if (event !== "space.updated" && event !== "space.removed") return;
+      this.scheduleAccountAccess();
+      void this.followSharing().catch((e) => logDebug("supervisor", "following sharing", e));
     });
   }
 
@@ -782,14 +836,17 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       if (!f?.ssh && !f?.environmentId) continue;
       const envId = this.envIdOf(f.environmentId) ?? [...this.recs.values()].find((r) => f.ssh && r.sshHost === f.ssh)?.environmentId;
       let st: SpaceConnection;
+      const refused = this.refusal(sp);
       if (this.manual.has(sp.id)) st = { spaceId: sp.id, host: f.ssh, environmentId: envId, via: envId ? "environment" : "ssh", state: "disconnected", since: 0 };
+      else if (refused)
+        st = { spaceId: sp.id, environmentId: f.environmentId, via: "environment", state: "offline", since: 0, detail: refused.message, stopped: true, failure: failureKind(refused) };
       else if (!envId && f.environmentId && !f.ssh) {
         // A Space whose server this device hasn't found yet (another device's folder, or a server reached only through
         // account access): never "connecting" forever, and never run here instead. Say what it waits for.
-        const why = !this.accountKeyFor(f.environmentId)
-          ? "Not available on this device: turn on “Available on all my devices” for this Space"
-          : !this.cloud
-            ? "Waiting for this Space's server (sign in to Melon to find it)"
+        const why = !this.cloud
+          ? "Waiting for this Space's server (sign in to Melon to find it)"
+          : !this.accountKeyFor(f.environmentId)
+            ? "Waiting for this Space's server, which hasn't offered it to this computer yet. Check that “Available on all my devices” is on in its Space settings there."
             : "Waiting for this Space's server to come online";
         st = { spaceId: sp.id, environmentId: f.environmentId, via: "environment", state: "offline", since: 0, detail: why };
         if (this.accountKeyFor(f.environmentId) && this.cloud) void this.ensureAccountEnv(f.environmentId).then((id) => id && this.link(id).start()).catch(() => {});
@@ -1539,6 +1596,8 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private async envForSpace(space: Space): Promise<string | null> {
     const f = space.folder;
     if (!f) return null;
+    const refused = this.refusal(space);
+    if (refused) throw refused;
     if (f.environmentId) {
       const known = this.envIdOf(f.environmentId);
       if (known) return known;

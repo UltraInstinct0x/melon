@@ -40,7 +40,7 @@ export function RemotePill(props: {
   const text = state === "connected" && host ? host : connectionLabel(c, now);
   const menu = (e: { clientX: number; clientY: number }) => {
     setTip(false);
-    const first = state === "connected" ? "Reconnect Now" : c?.stopped ? "Try Again" : busy ? "Retry Now" : "Connect";
+    const first = state === "connected" ? "Reconnect Now" : c?.failure === "not-shared" ? "Check Again" : c?.stopped ? "Try Again" : busy ? "Retry Now" : "Connect";
     const entries: MenuEntry[] = [{ label: first, run: props.connect }];
     if (state !== "disconnected") entries.push({ label: busy ? "Stop Connecting" : "Disconnect", run: props.disconnect });
     if (c?.detail && state !== "connected") entries.push(null, { label: c.detail, disabled: true });
@@ -115,7 +115,9 @@ export function ConnectionTip({ conn, anchor, now, leaving }: { conn?: SpaceConn
         : conn.state === "reconnecting"
           ? "Reconnecting…"
           : conn.state === "offline"
-            ? conn.stopped
+            ? conn.failure === "not-shared"
+              ? "Not shared"
+              : conn.stopped
               ? "Couldn't connect"
               : "Offline"
             : "Disconnected";
@@ -154,7 +156,7 @@ export function ConnectionTip({ conn, anchor, now, leaving }: { conn?: SpaceConn
         ) : (
           <>
             {detail && <p className="ct-detail">{detail}</p>}
-            {conn.stopped ? (
+            {conn.failure === "not-shared" ? null : conn.stopped ? (
               <Row glyph="exclamationmark.triangle" text="Melon stopped retrying. Fix the problem, then choose Connect." />
             ) : conn.state === "reconnecting" || conn.state === "offline" || conn.state === "connecting" ? (
               <Row glyph="arrow.triangle.2.circlepath" text={retry} />

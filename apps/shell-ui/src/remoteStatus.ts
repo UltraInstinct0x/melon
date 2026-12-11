@@ -120,6 +120,8 @@ export function connectionLabel(c: SpaceConnection | null | undefined, now = Dat
     case "disconnected":
       return "Disconnected";
     default: {
+      // Nothing failed: its computer hasn't made it available here.
+      if (c.failure === "not-shared") return "Not shared";
       if (c.stopped) return "Couldn't connect";
       const s = c.retryAt ? Math.ceil((c.retryAt - now) / 1000) : 0;
       return s > 0 ? `Offline · retry in ${s}s` : "Offline";
