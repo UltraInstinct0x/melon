@@ -27,7 +27,7 @@ How to read the evidence:
 | Tab memory (sleep, Memory Saver, freezing, discard) | ✅¹ | ✅ | ✅ | W/L: Memory Saver on by default; discard and reload in place checked; a hidden or background tab counts as hidden. A pinned tab's return to its page checked on L. Freezing is switched on but was not watched happen |
 | Sidebar: layout, drag and drop, hide, float at the left edge | ✅¹ | ✅ | ✅ | The floating sidebar's edge resizes it too. W: resizing it not driven |
 | Sidebar: multi-select | ✅¹ | ✅ | ✅ | |
-| Address bar in the sidebar | ✅¹ | ◐ | ◐ | W/L: split panes have small labels and a lone page runs up to a thin strip kept for the window buttons (they are on the right, over the page; left-hand buttons on L not tried) |
+| Address bar in the sidebar | ✅¹ | ✅ | ✅ | Driven on W and L (dark and light, narrow 210px, floating sidebar, split panes, left-hand window buttons on L pushed one row down): downloads button in the top strip, load fill contained in the field, left-aligned host with its glyph, Split View button. A lone page still runs up to a thin strip kept for the window buttons (on the right, over the page; the Mac has its traffic lights over the sidebar). Pinned extension buttons not tried with a real extension (the test extension would not load on L) |
 | Splits (2-D grid, header drag, resize, persistence) | ✅¹ | ✅ | ✅ | W: header drag and split-row drag were not re-driven in the latest passes |
 | Command bar, search engines, tab-to-search | ✅¹ | ✅ | ✅ | |
 | Multiple windows, private windows | ✅¹ | ✅ | ✅ | |
@@ -59,7 +59,7 @@ How to read the evidence:
 | Screen recording (tab, window, display) and Video Studio | ✅¹ | ✅ | ✅ | |
 | Recording with system audio | ✅¹ | ✅ | ✅ | L: a tab recording takes that tab's sound alone |
 | Camera bubble and microphone | ✅¹ | 🟡 | 🟡 | W/L: fake devices only (prompt, live tracks); no camera in the VMs |
-| Downloads: silent save, popover, row menu, taskbar progress | ✅¹ | ◐ | ◐ | W/L: thumbnails, drag-out, row menu with Open With and Move to Trash; no Quick Look. L: no Share (the desktop has no share portal). W: thumbnails checked; Share, Open With and drag-out not driven |
+| Downloads: silent save, popover, row menu, taskbar progress | ✅¹ | ◐ | ◐ | W/L driven: thumbnails, pause, resume, cancel, Show in Folder, Open, Open With, Move to Trash (W: Recycle Bin; L: FreeDesktop trash, was a no-op), taskbar progress (W: bar seen; L: Unity launcher signals only, the dock shows them for `melon.desktop` only); no Quick Look. L: no Share (the desktop has no share portal). W: Share opens Windows' share sheet; Open With opens in front of the window. Drag-out of a row onto another program was not confirmed on either (real mouse drag could not be driven reliably while other workers used the desktop) |
 | Passwords: save banner and manager (Chrome's engine) | ✅¹ | ✅ | ✅ | |
 | Autofill: addresses and cards, suggestion list | ✅¹ | ✅ | ✅ | W/L: an address saved from a form and offered in the dropdown; cards not driven |
 | macOS AutoFill (Passwords, Contacts) into web forms | 🟡 | — | — | M: picking an entry and the page filling is not verified |
