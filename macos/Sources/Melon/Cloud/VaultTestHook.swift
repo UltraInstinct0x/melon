@@ -161,8 +161,19 @@ enum VaultTestHook {
             // `space <id> <folder> [background]` (background: "glass", "flat"…)
             let a = parts.count == 2 ? parts[1].split(separator: " ", maxSplits: 2).map(String.init) : []
             if a.count >= 2 { SyncExtras.shared.model?.createSpace(id: a[0], name: "Test", folder: a[1], background: a.count == 3 ? a[2] : nil) }
-        case "syncspace":     // `syncspace <id>`: what the Space editor's Sync switch does
-            if parts.count == 2 { CloudSync.shared.enableSync(parts[1]) }
+        case "syncspace":     // `syncspace <id> [access]`: what the Space editor's Sync switch does (`access`: Available on all my devices)
+            let a = parts.count == 2 ? parts[1].split(separator: " ").map(String.init) : []
+            if let id = a.first { CloudSync.shared.enableSync(id, accountAccess: a.count > 1 ? a[1] == "access" : nil) }
+        case "settings":      // `settings <pane>`: open Settings on a pane (general, account, remoteAccess…)
+            let pane = parts.count == 2 ? SettingsDialog.Pane(rawValue: parts[1]) : nil
+            (MainWindowController.frontmost ?? NSApp.windows.compactMap { $0.windowController as? MainWindowController }.first)?.showSettings(pane: pane)
+        case "devices":       // `devices <path>`: the account's device directory, to a file
+            if parts.count == 2 {
+                Task { @MainActor in
+                    let l = await CloudSync.shared.accountDevices().map { ["id": $0.id, "name": $0.name, "serverId": $0.serverId, "platform": $0.platform ?? "", "online": "\($0.online.map(String.init(describing:)) ?? "?")"] }
+                    if let d = SafeJSON.data(l, options: [.prettyPrinted, .sortedKeys]) { try? d.write(to: URL(fileURLWithPath: parts[1])) }
+                }
+            }
         case "record":        // `record tab|window|display`: record the active tab; `stoprecord` stops and opens the editor
             if let b = SyncExtras.shared.browser, let id = b.activeTabId {
                 let scope: ScreenRecorder.Scope = parts.count == 2 && parts[1] == "window" ? .window : parts.count == 2 && parts[1] == "display" ? .display : .tab
