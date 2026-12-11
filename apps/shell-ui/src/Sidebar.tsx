@@ -985,6 +985,7 @@ export function Sidebar(props: Props) {
   return (
     <nav
       ref={nav}
+      aria-label="Tabs and Spaces"
       className={`sidebar${props.hidden ? " hidden" : ""}${props.floating ? " floating" : ""}${dragging ? " dragging" : ""}`}
       // Floating, it is the UI's down to the window's top, so its blank strip there moves the window itself.
       onMouseDown={props.floating ? dragWindow : undefined}

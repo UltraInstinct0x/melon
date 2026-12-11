@@ -188,7 +188,7 @@ export function Toolbar(props: Props) {
         className="address"
         role="button"
         tabIndex={0}
-        aria-label="Address bar"
+        aria-label={parts ? `Address bar, ${parts.site}${parts.path}` : "Address bar"}
         onClick={props.editAddress}
         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && props.editAddress()}
       >

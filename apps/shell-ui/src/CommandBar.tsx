@@ -233,6 +233,11 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
         )}
         <input
           autoFocus
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={rows.length > 0}
+          aria-controls={rows.length > 0 ? "bar-rows" : undefined}
+          aria-activedescendant={rows.length > 0 ? `bar-row-${index}` : undefined}
           value={text}
           aria-label={engine ? `Search ${engine.name}` : props.initial ? "Edit address" : "Search or enter address"}
           placeholder={engine ? "Search…" : "Search or enter address…"}
@@ -256,7 +261,7 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
         )}
       </div>
       {rows.length > 0 && (
-        <ul className="bar-rows" role="listbox">
+        <ul id="bar-rows" className="bar-rows" role="listbox" aria-label="Results">
           {rows.map((row, i) => {
             const role = row.key.startsWith("tab-") ? "tab" : row.key === "go" || row.key === "ask" ? row.key : "command";
             const prev = rows[i - 1];
@@ -275,6 +280,7 @@ export const CommandBar = forwardRef<HTMLDivElement, Props>(function CommandBar(
                   </li>
                 )}
                 <li
+                  id={`bar-row-${i}`}
                   role="option"
                   aria-selected={selected}
                   className={`bar-row${selected ? " selected" : ""}${role === "ask" ? " ask" : ""}`}

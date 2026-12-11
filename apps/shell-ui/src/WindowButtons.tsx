@@ -38,15 +38,15 @@ export function WindowButtons({
       <div className={`window-buttons gnome ${side ?? "right"}`}>
         {mine.map((b) =>
           b === "minimize" ? (
-            <button key={b} aria-label="Minimize" onClick={() => send("window.minimize")}>
+            <button key={b} tabIndex={-1} aria-label="Minimize" onClick={() => send("window.minimize")}>
               <Icon name="window.minimize" />
             </button>
           ) : b === "maximize" ? (
-            <button key={b} aria-label={maximized ? "Restore" : "Maximize"} onClick={() => send("window.toggleMaximize")}>
+            <button key={b} tabIndex={-1} aria-label={maximized ? "Restore" : "Maximize"} onClick={() => send("window.toggleMaximize")}>
               <Icon name={maximized ? "window.restore" : "window.maximize"} />
             </button>
           ) : (
-            <button key={b} aria-label="Close" className="close" onClick={() => send("window.close")}>
+            <button key={b} tabIndex={-1} aria-label="Close" className="close" onClick={() => send("window.close")}>
               <Icon name="window.close" />
             </button>
           ),
@@ -57,13 +57,13 @@ export function WindowButtons({
   if (side === "left") return null;
   return (
     <div className="window-buttons">
-      <button aria-label="Minimize" onClick={() => send("window.minimize")}>
+      <button tabIndex={-1} aria-label="Minimize" onClick={() => send("window.minimize")}>
         <Icon name="window.minimize" />
       </button>
-      <button aria-label={maximized ? "Restore" : "Maximize"} onClick={() => send("window.toggleMaximize")}>
+      <button tabIndex={-1} aria-label={maximized ? "Restore" : "Maximize"} onClick={() => send("window.toggleMaximize")}>
         <Icon name={maximized ? "window.restore" : "window.maximize"} />
       </button>
-      <button aria-label="Close" className="close" onClick={() => send("window.close")}>
+      <button tabIndex={-1} aria-label="Close" className="close" onClick={() => send("window.close")}>
         <Icon name="window.close" />
       </button>
     </div>

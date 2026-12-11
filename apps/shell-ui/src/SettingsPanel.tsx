@@ -223,7 +223,7 @@ function GeneralPane({ settings, change, host }: Props) {
               change({ homepage: DEFAULTS.homepage });
             }}
           >
-            <Field value={homepage} set={setHomepage} commit={commitHomepage} width={220} />
+            <Field value={homepage} set={setHomepage} commit={commitHomepage} width={220} label="Homepage" />
           </Row>
         </Card>
       </Section>

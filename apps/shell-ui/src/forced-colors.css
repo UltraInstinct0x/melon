@@ -1,0 +1,77 @@
+/*
+ * Windows High Contrast (and any "forced colors" mode): the browser swaps every colour the shell UI sets for the person's own
+ * palette, and drops shadows. What the shell shows with colour or a shadow alone is redrawn here with borders and outlines in
+ * system colours (which are kept), so state and focus stay visible. Nothing here applies otherwise. macOS's Increase Contrast
+ * is prefers-contrast (spaceBackground.ts).
+ */
+@media (forced-colors: active) {
+  :focus-visible,
+  .sd .sd-field:focus-within,
+  .acct-field:focus-within,
+  .bar-input:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  /* The window's cards, popovers and fields get an edge, as their fill and shadow are gone. */
+  [role="dialog"],
+  [role="alertdialog"],
+  [role="menu"],
+  .prompt-card,
+  .panel-glass,
+  .card-glass,
+  .address,
+  .sd .sd-field,
+  .acct-field input,
+  .dg-field input,
+  .dg-field textarea,
+  .bar-input {
+    border: 1px solid CanvasText;
+  }
+
+  /* The chosen tab, Space and settings pane. */
+  .sb-pill {
+    border: 2px solid Highlight;
+    background: Canvas;
+    box-shadow: none;
+  }
+  .row.tab.active,
+  .sw-tile.on,
+  .sd .sd-navitem.on,
+  .bar-row.selected,
+  [aria-selected="true"],
+  [aria-current="page"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .row.picked {
+    outline: 2px dashed Highlight;
+    outline-offset: -2px;
+  }
+
+  /* Switches: the track and the knob are backgrounds, which are replaced, so draw them from borders. */
+  [role="switch"] {
+    border: 2px solid ButtonText;
+    background: Canvas;
+    forced-color-adjust: none;
+  }
+  [role="switch"] i,
+  [role="switch"]::after {
+    background: ButtonText;
+    box-shadow: none;
+  }
+  [role="switch"][aria-checked="true"] {
+    background: Highlight;
+    border-color: Highlight;
+  }
+  [role="switch"][aria-checked="true"] i,
+  [role="switch"][aria-checked="true"]::after {
+    background: HighlightText;
+  }
+
+  /* Glass and grain are decoration. */
+  .scrim,
+  .sheet-dim {
+    background: transparent;
+  }
+}

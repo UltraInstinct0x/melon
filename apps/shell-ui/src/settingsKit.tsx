@@ -271,6 +271,7 @@ export function Field({
   value,
   set,
   placeholder,
+  label,
   icon,
   mono,
   width,
@@ -281,6 +282,8 @@ export function Field({
   value: string;
   set(value: string): void;
   placeholder?: string;
+  /** The spoken name (the placeholder when not given). */
+  label?: string;
   icon?: LineName;
   mono?: boolean;
   width?: number;
@@ -296,6 +299,7 @@ export function Field({
         type={type}
         value={value}
         placeholder={placeholder}
+        aria-label={label ?? placeholder}
         autoFocus={autoFocus}
         onChange={(e) => set(e.target.value)}
         onBlur={commit}
