@@ -6,7 +6,7 @@
 import type { AgentRunId, SpaceId } from "./ids.js";
 
 /** A harness that runs a model (its SDK/CLI). One harness can serve several models. */
-export type AdapterId = "claude" | "codex" | "cursor" | "opencode" | "mock" | (string & {});
+export type AdapterId = "claude" | "codex" | "cursor" | "antigravity" | "opencode" | "mock" | (string & {});
 
 /**
  * A selectable model. The UI presents models; the Core routes each to the right
@@ -62,8 +62,11 @@ export interface PlatformInfo {
   powershell?: boolean;
   /** Shell command that updates the CLI in place (offered when it is too old). */
   updateHint?: string;
-  /** How the harness authenticates: an interactive login command, an API key, or nothing. */
-  auth?: "oauth" | "apikey" | "none";
+  /** How the harness authenticates: an interactive login command, an API key, a sign-in page Melon opens
+   *  (`agents.providerAction` "signIn"), or nothing. */
+  auth?: "oauth" | "apikey" | "none" | "browser";
+  /** Melon can download the runtime itself (`agents.providerAction` "install"). */
+  managedInstall?: boolean;
   /** Command that performs the interactive login (auth === "oauth"). */
   authHint?: string;
   /** Env var the harness reads when auth === "apikey" (e.g. OPENAI_API_KEY). */

@@ -5,19 +5,17 @@
 import type { AdapterId, AgentAdapter } from "@melon/types";
 import { ClaudeAdapter } from "./claude.js";
 import { CodexAdapter } from "./codex.js";
-import { CursorAdapter } from "./cursor.js";
 import { MockAdapter } from "./mock.js";
 import { OpenCodeAdapter } from "./opencode.js";
 
-/** Build the adapter for a harness ("claude" | "codex" | "cursor" | "opencode" | "mock"). */
+/** Build the adapter for a harness ("claude" | "codex" | "opencode" | "mock"). Grok Build and Antigravity only have
+ *  native runtimes (grok/, antigravity/). */
 export function createAdapter(harness: AdapterId): AgentAdapter {
   switch (harness) {
     case "claude":
       return new ClaudeAdapter();
     case "codex":
       return new CodexAdapter();
-    case "cursor":
-      return new CursorAdapter();
     case "opencode":
       return new OpenCodeAdapter();
     case "mock":

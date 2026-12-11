@@ -1,7 +1,7 @@
 /**
  * @melon/agent-adapters — provider-agnostic harnesses normalized to one AgentEvent stream
  *. Models are selected in the UI; the Core routes each to its harness:
- *   Claude → @anthropic-ai/claude-agent-sdk · GPT → @openai/codex-sdk · Cursor → cursor-agent · OpenCode → CLI.
+ *   Claude → @anthropic-ai/claude-agent-sdk · GPT → @openai/codex-sdk · Grok Build → @cursor/sdk · Antigravity → `agy acp` · OpenCode → CLI.
  * Plus a deterministic mock for dev/CI/golden tests.
  */
 export { BaseCliAdapter, type CommandSpec } from "./base.js";
@@ -16,14 +16,18 @@ export { RemoteClaudeAdapter } from "./remote-claude.js";
 export { RemoteCodexAdapter, sshCodexLauncher } from "./remote-codex.js";
 export { remoteCd, remoteExitReason, sshLaunch, type SshAuth } from "./remote-ssh.js";
 export { CodexAdapter, mapCodexItem, codexPolicyFor, readCodexLimits } from "./codex.js";
-export { CursorAdapter } from "./cursor.js";
+export { GrokRuntime, grokAgentOptions, grokPolicy, type GrokRuntimeOptions } from "./grok/runtime.js";
+export { setGrokCredentialStore, setGrokSdkModule, startGrokSignIn, cancelGrokSignIn, grokSignOut, grokApiKey, type GrokCredentialStore } from "./grok/account.js";
+export { AntigravityRuntime, type AntigravityRuntimeOptions } from "./antigravity/runtime.js";
+export { setAntigravityHome, antigravityGeminiHome, antigravityHome, installManagedAntigravity } from "./antigravity/account.js";
+export { findAntigravity } from "./antigravity/install.js";
 export { OpenCodeAdapter } from "./opencode.js";
 export { MockAdapter } from "./mock.js";
 export { imageMime } from "./util.js";
 export { createAdapter } from "./registry.js";
 export { MODELS, resolveModel, availableModels, harnessBinary, availablePlatforms, detectModels, CLAUDE_INSTALL_POSIX, type ModelSpec } from "./models.js";
 export { AsyncQueue, which, lineSplitter, spawnLines, type SpawnedProc } from "./util.js";
-export { quickAuth, type QuickAuth, probeProvider, probeClaude, probeCodex, probeCursor, probeOpenCode, findClaudeBinary, findCodexBinary, findCursorBinary, findOpenCodeBinary, parseVersion } from "./detect.js";
+export { quickAuth, type QuickAuth, probeProvider, probeClaude, probeCodex, probeOpenCode, findClaudeBinary, findCodexBinary, findOpenCodeBinary, parseVersion } from "./detect.js";
 export { CodexRpcClient, CodexRpcError, isCodexActiveWriterError } from "./codexRpc.js";
 export { CodexRuntime, CodexThreadBusyError, localCodexLauncher, type CodexLauncher, type CodexRuntimeOptions, type CodexDispatchTurn } from "./codex/runtime.js";
 export { CodexMapper, patchChanges, diffCounts } from "./codex/map.js";

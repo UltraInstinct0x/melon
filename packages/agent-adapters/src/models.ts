@@ -1,14 +1,14 @@
 /**
  * Model registry + harness routing. The UI presents *models*; the Core routes each
  * to the right *harness* behind the scenes: Claude models → Claude Code (Agent SDK), GPT models →
- * Codex, Cursor models → cursor-agent, plus a mock for offline/CI. One agent UI, the correct SDK
+ * Codex, Grok Build → the Cursor SDK, Antigravity → Google's `agy acp`, plus a mock for offline/CI. One agent UI, the correct SDK
  * underneath the selected model.
  *
  * Model ids/args are best-effort and easy to edit — adjust as providers add/rename models.
  */
 import type { AdapterId, ModelInfo, PlatformInfo } from "@melon/types";
 import { which } from "./util.js";
-import { findClaudeBinary, findCodexBinary, findCursorBinary, findOpenCodeBinary, probeProvider } from "./detect.js";
+import { findClaudeBinary, findCodexBinary, findOpenCodeBinary, probeProvider } from "./detect.js";
 
 export interface ModelSpec {
   id: string;
@@ -29,10 +29,10 @@ export const MODELS: ModelSpec[] = [
   { id: "gpt-5", label: "GPT-5", harness: "codex", modelArg: "gpt-5" },
   { id: "o4-mini", label: "o4-mini", harness: "codex", modelArg: "o4-mini" },
 
-  // Cursor → cursor-agent (itself routes to many providers).
-  { id: "cursor-auto", label: "Cursor · Auto", harness: "cursor", modelArg: "auto" },
-  { id: "cursor-sonnet", label: "Cursor · Claude Sonnet", harness: "cursor", modelArg: "sonnet" },
-  { id: "cursor-gpt5", label: "Cursor · GPT-5", harness: "cursor", modelArg: "gpt-5" },
+  // Grok Build (formerly Cursor) → @cursor/sdk; the account's catalog replaces this once signed in.
+  { id: "cursor:auto", label: "Auto", harness: "cursor", modelArg: "auto" },
+  // Antigravity → Google's `agy acp`; the account's models replace this once signed in.
+  { id: "antigravity:default", label: "Default", harness: "antigravity", modelArg: "default" },
 
   // OpenCode → provider-agnostic CLI (bring-your-own-key). Optional.
   { id: "opencode", label: "OpenCode (BYO key)", harness: "opencode", modelArg: "" },
@@ -42,10 +42,11 @@ export const MODELS: ModelSpec[] = [
 const PLATFORM_LABELS: Record<string, string> = {
   claude: "Claude",
   codex: "Codex",
-  cursor: "Cursor",
+  cursor: "Grok Build",
+  antigravity: "Antigravity",
   opencode: "OpenCode",
 };
-const PLATFORM_ORDER = ["claude", "codex", "cursor", "opencode"];
+const PLATFORM_ORDER = ["claude", "codex", "cursor", "antigravity", "opencode"];
 
 /** Also what a plain-SSH host gets, whatever this computer runs. */
 export const CLAUDE_INSTALL_POSIX = "curl -fsSL https://claude.ai/install.sh | bash";
@@ -54,10 +55,12 @@ export const CLAUDE_INSTALL_POSIX = "curl -fsSL https://claude.ai/install.sh | b
 const PLATFORM_ONBOARD: Record<
   string,
   {
-    installHint: string;
+    installHint?: string;
     /** Updates the CLI in place (shown when it is too old for Melon). */
     updateHint?: string;
-    auth: "oauth" | "apikey" | "none";
+    auth: "oauth" | "apikey" | "none" | "browser";
+    /** Melon downloads the runtime itself (no command to run). */
+    managedInstall?: boolean;
     authHint?: string;
     apiKeyEnv?: string;
     docsUrl: string;
@@ -84,13 +87,19 @@ const PLATFORM_ONBOARD: Record<
     docsUrl: "https://github.com/openai/codex",
     contextWindow: 272_000,
   },
+  // The SDK ships with Melon. Sign-in happens in a browser tab and is Melon's own, apart from the Grok Build app.
   cursor: {
-    installHint: process.platform === "win32" ? "irm 'https://cursor.com/install?win32=true' | iex" : "curl https://cursor.com/install -fsS | bash",
-    updateHint: "cursor-agent update",
-    auth: "oauth",
-    authHint: "cursor-agent login",
-    docsUrl: "https://docs.cursor.com/cli",
+    auth: "browser",
+    apiKeyEnv: "CURSOR_API_KEY", // overrides the sign-in
+    docsUrl: "https://cursor.com/docs/sdk/typescript",
     contextWindow: 200_000,
+  },
+  antigravity: {
+    managedInstall: true,
+    updateHint: "agy update",
+    auth: "oauth", // the Sign in command comes from the probe (`agy acp --login` on Melon's profile)
+    docsUrl: "https://antigravity.google/docs",
+    contextWindow: 1_000_000,
   },
   opencode: {
     installHint: "npm install -g opencode-ai",
@@ -107,7 +116,8 @@ const PLATFORM_ONBOARD: Record<
 const HARNESS_BIN: Record<string, string | null> = {
   claude: "claude", // Agent SDK drives the claude binary
   codex: "codex", // codex-sdk spawns the codex CLI
-  cursor: "cursor-agent",
+  cursor: null, // bundled SDK
+  antigravity: "agy",
   opencode: "opencode",
   mock: null,
 };
@@ -117,6 +127,7 @@ function inferHarness(id: string): AdapterId {
   if (/^(claude|anthropic)/i.test(id)) return "claude";
   if (/^(gpt|o\d|chatgpt|codex|text-|davinci)/i.test(id)) return "codex";
   if (/^cursor/i.test(id)) return "cursor";
+  if (/^antigravity/i.test(id)) return "antigravity";
   return "claude";
 }
 
@@ -126,7 +137,9 @@ export function resolveModel(id: string): ModelSpec {
   // A dynamically-detected model (detectModels, below) isn't in the curated list — infer its harness from
   // the id and pass the id straight through as the model arg (the CLIs accept full model ids).
   const harness = inferHarness(id);
-  return { id, label: id, harness, modelArg: id };
+  // Ids of the retired cursor-agent list ("cursor-sonnet") run as Auto; catalog ids drop their platform prefix.
+  const modelArg = /^cursor-/i.test(id) ? "auto" : id.replace(/^(cursor|antigravity):/, "");
+  return { id, label: id, harness, modelArg };
 }
 
 /** Curated fallback models for one platform (when live detection isn't possible). */
@@ -201,7 +214,7 @@ export async function detectModels(
       ids.sort();
       return ids.map((id) => ({ id, label: id, harness: "codex" as AdapterId, available: true }));
     }
-    // Cursor / OpenCode have no simple keyed model endpoint — use the curated list.
+    // The others have no simple keyed model endpoint — use the curated list.
     return staticModelsFor(platform);
   } catch {
     return staticModelsFor(platform);
@@ -218,6 +231,7 @@ async function platformEntry(id: string, force: boolean): Promise<PlatformInfo> 
     installHint: ob?.installHint,
     powershell: process.platform === "win32" || undefined,
     updateHint: ob?.updateHint,
+    managedInstall: ob?.managedInstall,
     auth: ob?.auth,
     authHint: ob?.authHint,
     apiKeyEnv: ob?.apiKeyEnv,
@@ -229,7 +243,7 @@ async function platformEntry(id: string, force: boolean): Promise<PlatformInfo> 
     const live = probe.models.filter((m) => !m.hidden);
     const usable = probe.health.status === "ready" || probe.health.status === "warning";
     const models = (live.length ? live : curated).map((m) => ({ ...m, available: usable }));
-    return { ...base, models, available: usable && probe.health.installed, health: probe.health };
+    return { ...base, ...(probe.signInCommand ? { authHint: probe.signInCommand } : {}), models, available: usable && probe.health.installed, health: probe.health };
   }
   const bin = HARNESS_BIN[id];
   const ok = bin == null ? true : (await which(bin)) !== null;
@@ -253,7 +267,6 @@ export async function availableModels(): Promise<ModelInfo[]> {
 export async function harnessBinary(harness: string): Promise<string | null> {
   if (harness === "claude") return findClaudeBinary();
   if (harness === "codex") return findCodexBinary();
-  if (harness === "cursor") return findCursorBinary();
   if (harness === "opencode") return findOpenCodeBinary();
   const bin = HARNESS_BIN[harness];
   return bin ? which(bin) : null;

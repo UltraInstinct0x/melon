@@ -41,6 +41,8 @@ async function executable(p: string): Promise<boolean> {
   }
 }
 
+import { probeAntigravity } from "./antigravity/account.js";
+import { grokApiKey, probeGrok } from "./grok/account.js";
 /** `@openai/codex` ships a native binary per platform next to the SDK; the last-resort copy. */
 async function vendoredCodex(): Promise<string | null> {
   try {
@@ -158,6 +160,8 @@ export function parseVersion(text: string): string | undefined {
 export interface ProbeResult {
   health: ProviderHealth;
   models: ModelInfo[];
+  /** A sign-in command only known at run time (Antigravity's script). */
+  signInCommand?: string;
 }
 
 const now = () => Date.now();
@@ -356,11 +360,10 @@ export async function probeCodex(env: NodeJS.ProcessEnv = process.env): Promise<
   }
 }
 
-// ---- Cursor + OpenCode ----------------------------------------------------------------------------------
-// Simpler CLIs: find the binary, ask its version, and read its own sign-in report. Unknown output never blocks use
-// (both can also run from API keys in the environment), so only an explicit "not logged in" warns.
+// ---- OpenCode -------------------------------------------------------------------------------------------
+// A simple CLI: find the binary, ask its version, and read its own sign-in report. Unknown output never blocks use
+// (it can also run from API keys in the environment), so only an explicit "not logged in" warns.
 
-const CURSOR_FALLBACKS = [join(HOME, ".local/bin/cursor-agent"), join(HOME, ".cursor/bin/cursor-agent"), "/opt/homebrew/bin/cursor-agent", "/usr/local/bin/cursor-agent"];
 const OPENCODE_FALLBACKS = [join(HOME, ".opencode/bin/opencode"), join(HOME, ".local/bin/opencode"), "/opt/homebrew/bin/opencode", "/usr/local/bin/opencode"];
 
 async function findBinary(name: string, fallbacks: string[], env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
@@ -370,7 +373,6 @@ async function findBinary(name: string, fallbacks: string[], env: NodeJS.Process
   return null;
 }
 
-export const findCursorBinary = (env?: NodeJS.ProcessEnv): Promise<string | null> => findBinary("cursor-agent", CURSOR_FALLBACKS, env);
 export const findOpenCodeBinary = (env?: NodeJS.ProcessEnv): Promise<string | null> => findBinary("opencode", OPENCODE_FALLBACKS, env);
 
 async function probeSimpleCli(opts: {
@@ -406,21 +408,6 @@ async function probeSimpleCli(opts: {
       checkedAt,
     },
   };
-}
-
-export async function probeCursor(env: NodeJS.ProcessEnv = process.env): Promise<ProbeResult> {
-  return probeSimpleCli({
-    label: "Cursor (`cursor-agent`)",
-    binary: await findCursorBinary(env),
-    env,
-    authArgs: ["status"],
-    readAuth: (out, e) => {
-      if (e.CURSOR_API_KEY) return true;
-      if (/not (logged|signed) in|unauthenticated|login required/i.test(out)) return false;
-      return /logged in|signed in/i.test(out) ? true : undefined;
-    },
-    notSignedInMessage: "Cursor isn't signed in. Run `cursor-agent login`.",
-  });
 }
 
 export async function probeOpenCode(env: NodeJS.ProcessEnv = process.env): Promise<ProbeResult> {
@@ -471,7 +458,9 @@ export async function quickAuth(platform: string, env: NodeJS.ProcessEnv = proce
     const r = await run(bin, ["login", "status"], 5000, env);
     return { installed: true, signedIn: r.code === 0 };
   }
-  const bin = platform === "cursor" ? await findCursorBinary(env) : platform === "opencode" ? await findOpenCodeBinary(env) : null;
+  if (platform === "cursor") return { installed: true, signedIn: Boolean(grokApiKey(env)) };
+  if (platform === "antigravity") return { installed: Boolean((await probeProvider(platform, { env }))?.health.installed), signedIn: null };
+  const bin = platform === "opencode" ? await findOpenCodeBinary(env) : null;
   return { installed: Boolean(bin), signedIn: null };
 }
 
@@ -485,7 +474,7 @@ export function probeProvider(platform: string, opts: { force?: boolean; env?: N
   const key = platform;
   const hit = cache.get(key);
   if (!opts.force && hit && now() - hit.at < TTL_MS) return hit.value;
-  const fn = { claude: probeClaude, codex: probeCodex, cursor: probeCursor, opencode: probeOpenCode }[platform];
+  const fn = { claude: probeClaude, codex: probeCodex, cursor: probeGrok, antigravity: probeAntigravity, opencode: probeOpenCode }[platform];
   if (!fn) return Promise.resolve(null);
   const value = fn(opts.env ?? process.env);
   cache.set(key, { at: now(), value });
