@@ -4,7 +4,7 @@
  */
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useClient } from "@melon/client";
-import type { AgentFailure, AgentQuestion, PlatformInfo } from "@melon/types";
+import type { AgentFailure, AgentQuestion, PlatformInfo, SpaceId } from "@melon/types";
 import { describeTool, type PlanStep } from "../agentModel.js";
 import { toolURL } from "../../toolUrl.js";
 import { AssistantText } from "./markdown.js";
@@ -271,12 +271,17 @@ export function FailureCard({ text, failure }: { text: string; failure: AgentFai
   const { platform: pl, spaceId, recheck } = useContext(FixContext);
   const client = useClient();
   const [busy, setBusy] = useState(false);
+  const own = useProviderAction(spaceId, recheck);
   const runInTerminal = (command: string) => {
     window.open(toolURL("terminal", spaceId ? { spaceId, command } : { command }), "_blank");
     recheck?.();
   };
   let fix: { label: string; run: () => void; title?: string } | null = null;
-  if (failure.action === "signin" && pl?.authHint)
+  if (failure.action === "signin" && pl?.auth === "browser")
+    fix = { label: "Sign In", run: () => own.run(pl.id, "signIn") };
+  else if (failure.action === "install" && pl?.managedInstall)
+    fix = { label: "Install", run: () => own.run(pl.id, "install") };
+  else if (failure.action === "signin" && pl?.authHint)
     fix = { label: "Sign In", title: `Runs ${pl.authHint}`, run: () => runInTerminal(pl.authHint!) };
   else if (failure.action === "install" && pl?.installHint)
     fix = {
@@ -303,10 +308,11 @@ export function FailureCard({ text, failure }: { text: string; failure: AgentFai
       <div className="ag-fail__body">
         <div className="ag-fail__text">{text}</div>
         {detail && <div className="ag-fail__detail">{detail}</div>}
+        {own.error && <div className="ag-fail__detail">{own.error}</div>}
       </div>
       {fix && (
-        <button className="mln-btn mln-btn--primary ag-fail__btn" title={fix.title} disabled={busy} onClick={fix.run}>
-          {busy ? "Connecting…" : fix.label}
+        <button className="mln-btn mln-btn--primary ag-fail__btn" title={fix.title} disabled={busy || Boolean(own.busy)} onClick={fix.run}>
+          {busy ? "Connecting…" : own.busy === "install" ? "Installing…" : fix.label}
         </button>
       )}
     </div>
@@ -314,7 +320,27 @@ export function FailureCard({ text, failure }: { text: string; failure: AgentFai
 }
 
 /** The account a provider's sign-in uses (its subscription). */
-export const SUBSCRIPTION: Record<string, string> = { claude: "Claude", codex: "ChatGPT", cursor: "Cursor" };
+export const SUBSCRIPTION: Record<string, string> = { claude: "Claude", codex: "ChatGPT", cursor: "Grok Build", antigravity: "Google" };
+
+/** The sign-in and install steps Melon runs itself: a sign-in page in a new tab, or a download. */
+export function useProviderAction(spaceId: string | undefined, onDone?: () => void) {
+  const client = useClient();
+  const [busy, setBusy] = useState<"signIn" | "install" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const run = (platform: string, action: "signIn" | "install") => {
+    setBusy(action);
+    setError(null);
+    client
+      .call("agents.providerAction", { platform, action, ...(spaceId ? { spaceId: spaceId as SpaceId } : {}) })
+      .then(({ url }) => {
+        if (url) window.open(url, "_blank");
+        onDone?.();
+      })
+      .catch((e: unknown) => setError(String((e as Error)?.message ?? e)))
+      .finally(() => setBusy(null));
+  };
+  return { run, busy, error };
+}
 
 /** Install a provider's CLI, then sign in, in one terminal (npm's absence is explained instead of failing silently). */
 export function installAndSignIn(pl: PlatformInfo): string {

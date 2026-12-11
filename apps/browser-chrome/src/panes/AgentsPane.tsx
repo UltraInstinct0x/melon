@@ -40,7 +40,7 @@ import {
   type Usage,
 } from "./agentModel.js";
 import { ProseCtx, resolveAgainst } from "./agents/markdown.js";
-import { FixContext, SUBSCRIPTION, installAndSignIn } from "./agents/cards.js";
+import { FixContext, SUBSCRIPTION, installAndSignIn, useProviderAction } from "./agents/cards.js";
 import { Lightbox, PAPERCLIP_SVG, SEND_SVG, STOP_SVG, Spinner, StepGlyph, dirOf } from "./agents/ui.js";
 import { Composer, type ComposerHandle, type SlashCommand } from "./agents/composer/Composer.js";
 import {
@@ -313,7 +313,7 @@ function FitPop(props: { className?: string; align?: "start" | "end"; prefer?: "
 }
 
 /** A provider's product name as people know it. */
-const PLATFORM_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", cursor: "Cursor", opencode: "OpenCode" };
+const PLATFORM_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", cursor: "Grok Build", antigravity: "Antigravity", opencode: "OpenCode" };
 const platformName = (id: string): string => PLATFORM_NAMES[id] ?? id;
 
 
@@ -2973,6 +2973,7 @@ function SetupCard(props: {
   onKeyChanged: () => void;
 }): ReactNode {
   const pl = props.platform;
+  const own = useProviderAction(props.spaceId, props.onRecheck);
   const runInTerminal = (command: string) => {
     window.open(toolURL("terminal", props.spaceId ? { spaceId: props.spaceId, command } : { command }), "_blank");
   };
@@ -2984,7 +2985,13 @@ function SetupCard(props: {
           <div className="ag-setup__text">
             <div className="ag-setup__title">{pl.label} isn't installed</div>
             {pl.installHint && <code className="ag-setup__cmd">{pl.installHint}</code>}
+            {!pl.installHint && (own.error ?? pl.health?.message) && <div className="ag-setup__hint">{own.error ?? pl.health?.message}</div>}
           </div>
+          {pl.managedInstall && (
+            <button className="mln-btn mln-btn--primary" title="Downloads Google's runtime" disabled={own.busy === "install"} onClick={() => own.run(pl.id, "install")}>
+              {own.busy === "install" ? "Installing…" : "Install"}
+            </button>
+          )}
           {pl.installHint && (
             <button
               className="mln-btn mln-btn--primary"
@@ -3004,15 +3011,26 @@ function SetupCard(props: {
           <div className="ag-setup__text">
             <div className="ag-setup__title">{pl.label} needs a sign-in</div>
             <div className="ag-setup__hint">
-              {pl.auth === "oauth"
-                ? `Sign in with your ${SUBSCRIPTION[pl.id] ?? pl.label} account (a subscription works), or paste an API key below.`
-                : "Paste an API key below, or sign in from the terminal."}
+              {own.error ??
+                (pl.auth === "browser"
+                  ? `Sign in with your ${SUBSCRIPTION[pl.id] ?? pl.label} account (a paid plan is needed), or paste an API key below.`
+                  : pl.auth === "oauth" && !pl.apiKeyEnv
+                    ? (pl.health?.message ?? `Sign in with your ${SUBSCRIPTION[pl.id] ?? pl.label} account.`)
+                    : pl.auth === "oauth"
+                      ? `Sign in with your ${SUBSCRIPTION[pl.id] ?? pl.label} account (a subscription works), or paste an API key below.`
+                      : "Paste an API key below, or sign in from the terminal.")}
             </div>
           </div>
-          {pl.authHint && (
-            <button className="mln-btn mln-btn--primary" onClick={() => runInTerminal(pl.authHint!)}>
+          {pl.auth === "browser" ? (
+            <button className="mln-btn mln-btn--primary" disabled={own.busy === "signIn"} onClick={() => own.run(pl.id, "signIn")}>
               Sign In
             </button>
+          ) : (
+            pl.authHint && (
+              <button className="mln-btn mln-btn--primary" onClick={() => runInTerminal(pl.authHint!)}>
+                Sign In
+              </button>
+            )
           )}
           {pl.docsUrl && (
             <a className="ag-link" href={pl.docsUrl} target="_blank" rel="noreferrer">
