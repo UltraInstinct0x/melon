@@ -98,17 +98,28 @@ export function fileTarget(href: string): { path: string; line?: number } | null
 /** `path` made absolute against the conversation's folder (the agent's cwd), `..` and `.` folded; absolute paths and
  *  `~` stay. Relative links in agent prose are relative to where the agent works, not to the Space's folder. */
 export function resolveAgainst(path: string, cwd: string | null | undefined): string {
-  if (!cwd || path.startsWith("/") || path.startsWith("~")) return path;
+  // A Windows folder (`C:\Users\me\proj`, as the Core reports it there): the drive stays the first segment and the
+  // result uses forward slashes, which every Windows API and the Core's file calls accept.
+  const drive = /^([A-Za-z]:)[\\/]/.exec(cwd ?? "")?.[1];
+  const winAbs = /^[A-Za-z]:[\\/]|^\\\\/.test(path);
+  if (!cwd || path.startsWith("/") || path.startsWith("~") || winAbs) return winAbs ? path.replaceAll("\\", "/") : path;
   // A folder under the home directory (`~/proj`, as a remote server reports it) stays home-relative: it used to come
   // out as `/~/proj/…`, a path that doesn't exist, so the link opened nothing.
   const home = cwd === "~" || cwd.startsWith("~/");
   const out: string[] = [];
-  for (const part of `${home ? cwd.slice(1) : cwd}/${path}`.split("/")) {
+  const base = drive ? cwd.slice(drive.length) : home ? cwd.slice(1) : cwd;
+  for (const part of `${base}/${path}`.split(drive ? /[\\/]/ : "/")) {
     if (!part || part === ".") continue;
     if (part === "..") out.pop();
     else out.push(part);
   }
-  return `${home ? "~/" : "/"}${out.join("/")}`;
+  return drive ? `${drive}/${out.join("/")}` : `${home ? "~/" : "/"}${out.join("/")}`;
+}
+
+/** `full` relative to the folder `cwd` when it is inside it (both as `resolveAgainst` writes them), else `full` itself. */
+export function relativeTo(full: string, cwd: string | null | undefined): string {
+  const root = (cwd ?? "").replaceAll("\\", "/").replace(/\/+$/, "");
+  return root && full.startsWith(root + "/") ? full.slice(root.length + 1) : full;
 }
 
 // Mermaid's own prebuilt browser bundle (loaded on first diagram): its ESM build split by our bundler loses the diagram

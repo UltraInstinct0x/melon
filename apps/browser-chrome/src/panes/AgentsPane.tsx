@@ -39,7 +39,7 @@ import {
   type SessionScope,
   type Usage,
 } from "./agentModel.js";
-import { ProseCtx, resolveAgainst } from "./agents/markdown.js";
+import { ProseCtx, relativeTo, resolveAgainst } from "./agents/markdown.js";
 import { FixContext, SUBSCRIPTION, installAndSignIn, useProviderAction } from "./agents/cards.js";
 import { Lightbox, PAPERCLIP_SVG, SEND_SVG, STOP_SVG, Spinner, StepGlyph, dirOf } from "./agents/ui.js";
 import { Composer, type ComposerHandle, type SlashCommand } from "./agents/composer/Composer.js";
@@ -1727,7 +1727,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
         // A relative image (`![](docs/shot.png)`) is relative to where the agent works, as its links are: the Space's
         // folder only when the agent runs there (not in a worktree or a subfolder).
         const full = resolveAgainst(path, linkCwd);
-        const rel = current?.cwd && full.startsWith(current.cwd + "/") && linkCwd === current.cwd ? full.slice(current.cwd.length + 1) : full;
+        const rel = current?.cwd && linkCwd === current.cwd ? relativeTo(full, current.cwd) : full;
         let hit = imageCache.current.get(rel);
         if (!hit) {
           const ext = (/\.([a-z0-9]+)$/i.exec(rel)?.[1] ?? "png").toLowerCase();
