@@ -39,9 +39,11 @@ final class ScreenRecorder: NSObject, ObservableObject {
     private(set) var hasSystemAudio = false
 
     private var stream: SCStream?
-    /// A tab or window recording takes the sound of Melon, not of the other applications (pages play from helper processes,
-    /// which a window's own stream doesn't carry): a second stream of the display, writing audio alone.
+    /// The sound comes from a second stream of the display, writing audio alone, never from the picture's own stream: a
+    /// window's stream doesn't carry the sound of pages (they play from helper processes), and a full-screen stream that
+    /// leaves a window of Melon's out of the picture (the stop HUD) leaves all of Melon's sound out with it.
     private var audioStream: SCStream?
+    /// A tab or window recording takes the sound of Melon, not of the other applications; a full-screen one takes all of it.
     private var appAudio = false
     private var output: StreamOutput?
     private var sink: RecordingSink?
@@ -238,13 +240,10 @@ final class ScreenRecorder: NSObject, ObservableObject {
     private func run(filter: SCContentFilter, config: SCStreamConfiguration, sink: RecordingSink, url: URL) async throws {
         let out = StreamOutput(sink: sink)
         let wantsAudio = config.capturesAudio
-        // A tab / window: its own stream carries no sound (see `audioStream`).
-        if appAudio { config.capturesAudio = false }
+        // The picture's stream carries no sound (see `audioStream`).
+        config.capturesAudio = false
         let stream = SCStream(filter: filter, configuration: config, delegate: out)
         try stream.addStreamOutput(out, type: .screen, sampleHandlerQueue: sampleQueue)
-        if config.capturesAudio {
-            try stream.addStreamOutput(out, type: .audio, sampleHandlerQueue: audioQueue)
-        }
         hasSystemAudio = wantsAudio
 
         self.sink = sink
@@ -255,7 +254,7 @@ final class ScreenRecorder: NSObject, ObservableObject {
         do {
             // The sound's stream takes a second or two to come up: first, so it is there when the picture starts (what it
             // hears before the first frame is dropped).
-            if wantsAudio && appAudio { await startAppAudio(out) }
+            if wantsAudio { await startAudio(out) }
             try await stream.startCapture()
         } catch {
             if let a = audioStream { try? await a.stopCapture(); audioStream = nil }
@@ -270,13 +269,14 @@ final class ScreenRecorder: NSObject, ObservableObject {
         RecordingHUD.shared.show()
     }
 
-    /// The audio-only stream for a tab or window: the display's sound without the other applications' (Melon's pages play from
-    /// helper processes that ScreenCaptureKit does not list as applications, so "Melon only" can't be asked for; everything
-    /// listed that is not Melon is left out instead). Without it (no permission…) the recording goes on without sound.
-    private func startAppAudio(_ out: StreamOutput) async {
+    /// The audio-only stream. For a tab or window: the display's sound without the other applications' (Melon's pages play
+    /// from helper processes that ScreenCaptureKit does not list as applications, so "Melon only" can't be asked for;
+    /// everything listed that is not Melon is left out instead). For the full screen: all of it. Without it (no
+    /// permission…) the recording goes on without sound.
+    private func startAudio(_ out: StreamOutput) async {
         do {
             let all = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            let others = all.applications.filter { !$0.bundleIdentifier.hasPrefix("surf.melon.browser") }
+            let others = appAudio ? all.applications.filter { !$0.bundleIdentifier.hasPrefix("surf.melon.browser") } : []
             guard let display = all.displays.first else { hasSystemAudio = false; return }
             let config = SCStreamConfiguration()
             config.capturesAudio = true
