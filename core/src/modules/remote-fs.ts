@@ -162,6 +162,31 @@ export function parseRemoteStat(out: string): {
   };
 }
 
+/** The command behind `remoteResolve`: prints the kind, the root, and where `path` leads (folder, then file name). */
+export function remoteResolveCommand(root: string, path: string): string {
+  return (
+    `cd ${rootArg(root)} && r=$(pwd) && t=${rootArg(path || ".")} && ` +
+    `if [ -d "$t" ]; then cd -- "$t" && printf 'dir\\n%s\\n%s\\n' "$r" "$(pwd)"; ` +
+    `elif [ -e "$t" ]; then cd -- "$(dirname -- "$t")" && printf 'file\\n%s\\n%s\\n%s\\n' "$r" "$(pwd)" "$(basename -- "$t")"; fi`
+  );
+}
+
+/** Name what `remoteResolveCommand` printed the way listings do: from the Space's folder, absolute outside it. */
+export function parseRemoteResolve(out: string): { path: string; kind: "file" | "dir" } | null {
+  const [kind, root, folder, file] = out.split("\n").map((l) => l.replace(/\r$/, ""));
+  if ((kind !== "dir" && kind !== "file") || !root || !folder) return null;
+  const abs = kind === "dir" ? folder : posix.join(folder, file!);
+  const below = root === "/" ? "/" : `${root}/`;
+  return { kind, path: abs === root ? "." : abs.startsWith(below) && root !== "/" ? abs.slice(below.length) : abs };
+}
+
+export const remoteResolve = async (
+  host: string,
+  root: string,
+  path: string,
+): Promise<{ path: string; kind: "file" | "dir" } | null> =>
+  parseRemoteResolve(await sshExec(host, remoteResolveCommand(root, path), undefined, { idempotent: true }));
+
 /// Read a (possibly binary) file as base64 — used to preview images/PDFs/media without corrupting bytes.
 export const remoteReadBase64 = (host: string, root: string, path: string): Promise<string> =>
   sshExec(host, `cd ${rootArg(root)} && base64 < ${q(path)}`, undefined, { idempotent: true }).then((s) =>

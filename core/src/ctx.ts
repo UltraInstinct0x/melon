@@ -111,7 +111,9 @@ export function createContext(config: Config, bus: EventBus, store: SpaceStore):
     spacePath(space: Space, abs: string): string {
       const root = resolve(ctx.spaceRoot(space));
       if (abs === root) return ".";
-      return isInside(root, abs) ? wirePath(relative(root, abs)) : abs;
+      if (isInside(root, abs)) return wirePath(relative(root, abs));
+      // Outside it, a Windows drive path is written with `/` too, so the tools can walk up and down it.
+      return /^[A-Za-z]:\\/.test(abs) ? abs.replace(/\\/g, "/") : abs;
     },
   };
   return ctx;

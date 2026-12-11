@@ -13,6 +13,8 @@ import { join } from "node:path";
 import { rgPath } from "./rg.js";
 import { wirePath } from "../platform.js";
 import { remoteFiles } from "./remote-fs.js";
+import { stat } from "node:fs/promises";
+import { FileSearches, localWalker, remoteWalker } from "./file-search.js";
 import type { SearchHit, Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
@@ -162,9 +164,37 @@ export const searchModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     return hits;
   }
 
+  const searches = new FileSearches();
+
   return {
     name: "search",
     handlers: {
+      "search.find": async ({ spaceId, dir, query: text, id, limit, cancel }) => {
+        const space = await ctx.requireSpace(spaceId);
+        const key = `${space.id}:${id}`;
+        if (cancel) {
+          searches.cancel(key);
+          return { hits: [], total: 0, scanned: 0, done: true, truncated: false };
+        }
+        const from = dir || ".";
+        const host = space.folder?.ssh;
+        let top = "";
+        if (!host) {
+          top = ctx.resolveInSpace(space, from);
+          if (!(await stat(top).catch(() => null))?.isDirectory()) throw new Error(`No such folder: ${from} (ENOENT)`);
+        }
+        const state = await searches.poll(
+          key,
+          host ? `${host}:${space.folder?.path ?? "~"}:${from}` : top,
+          () => (host ? remoteWalker(host, space.folder?.path ?? "~", from) : localWalker(top)),
+          text,
+          Math.min(Math.max(limit ?? 200, 1), 1000),
+        );
+        // Paths are named like the listings' (fs.tree): from the Space's folder, or absolute outside it.
+        const name = (rel: string): string =>
+          host ? (from === "." ? rel : `${from.replace(/\/+$/, "")}/${rel}`) : ctx.spacePath(space, join(top, rel));
+        return { ...state, hits: state.hits.map((h) => ({ ...h, path: name(h.path) })) };
+      },
       "search.query": async ({ spaceId, query: q, kinds, regex, caseSensitive }) =>
         query(await ctx.requireSpace(spaceId), q, kinds, { regex: !!regex, caseSensitive: !!caseSensitive }),
       "search.files": async ({ spaceId, query: q, limit }) => {

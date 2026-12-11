@@ -154,8 +154,10 @@ enrolled that way doesn't hold SSH credentials.
   Only the computer that has the folder can switch it on.
 * **What another device may ask of a desktop app's server** (`remote/appHost.ts`): nothing that makes it serve or run in
   a folder this computer didn't choose. Creating or importing Spaces, changing a Space's folder or server, reaching
-  paths outside the shared Space's folder (files, git, terminal start folder, worktrees, agent attachments), and
-  administering this computer are refused. Synced records are held to the same rule by each client. Exempt: a headless
+  paths outside the shared Space's folder (git, terminal start folder, worktrees, agent attachments), and
+  administering this computer are refused. Files are the exception: a device that may open a terminal in the Space
+  browses, opens and edits files outside its folder too, as Files on that computer does; a device without one stays
+  inside the folder. Synced records are held to the same rule by each client. Exempt: a headless
   Melon Server (the person's own server, whose folders are chosen from the client) and devices enrolled over SSH. A
   terminal or agent in a shared Space is a real shell on that computer: sharing a Space grants that.
 * **No folder** (location `none`): no server runs the Space (each device runs its tools itself), so it is in no server's

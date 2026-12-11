@@ -139,6 +139,8 @@ export interface RpcMethods {
   };
   "fs.reveal": { params: { spaceId: SpaceId; path: string }; result: { ok: boolean; remote?: boolean } };
   /** Metadata for one path, local or remote. A missing path resolves `exists: false` rather than rejecting. */
+  /** Where a typed path leads (relative to the Space's folder, absolute or `~`), as listings name it; null: nowhere. */
+  "fs.resolve": { params: { spaceId: SpaceId; path: string }; result: { path: string; kind: "file" | "dir" } | null };
   "fs.stat": {
     params: { spaceId: SpaceId; path: string };
     result: { exists: boolean; kind?: "file" | "dir"; size?: number; mtime?: number; writable?: boolean };
@@ -419,6 +421,22 @@ export interface RpcMethods {
   };
   /** Fuzzy file finder (VS Code quick-open style): ripgrep --files + fuzzy match. */
   "search.files": { params: { spaceId: SpaceId; query: string; limit?: number }; result: string[] };
+  /**
+   * The file explorer's search: names of files and folders below `dir`, while the walk is still running. `id` is the
+   * caller's own name for one search: ask again with it until `done` (a new `query` re-ranks what was found), and send
+   * `cancel` when it is no longer wanted.
+   */
+  "search.find": {
+    params: { spaceId: SpaceId; dir: string; query: string; id: string; limit?: number; cancel?: boolean };
+    result: {
+      hits: { path: string; kind: "file" | "dir" }[];
+      total: number;
+      scanned: number;
+      done: boolean;
+      truncated: boolean;
+      error?: string;
+    };
+  };
   "search.reindex": { params: { spaceId: SpaceId }; result: void };
 
   // ── notes ────────────────────────────────────────────────────────────────────

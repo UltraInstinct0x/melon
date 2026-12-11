@@ -131,8 +131,8 @@ test("no remote device can let another in, or change how this computer is reache
   }
 });
 
-test("files, terminals and git stay in the Space's folder", async () => {
-  for (const c of [await paired("reader"), await accountDevice()]) {
+test("without a terminal, files stay in the Space's folder; git and attachments do for everyone", async () => {
+  for (const c of [await paired("reader", ["spaces", "fs", "git", "agents", "search"] as Scope[])]) {
     const spaceId = shared.id;
     try {
       assert.equal((await c.call<{ content: string }>("fs.read", { spaceId, path: "in.txt" })).content, "inside\n");
@@ -145,8 +145,7 @@ test("files, terminals and git stay in the Space's folder", async () => {
       await refused(c.call("fs.copy", { spaceId, from: "in.txt", to: join(outside, "copied") }), "fs.copy out");
       await refused(c.call("fs.archiveStart", { spaceId, paths: ["in.txt", out] }), "fs.archiveStart");
       await refused(c.call("git.status", { spaceId, repo: outside }), "another repository");
-      await refused(c.call("pty.create", { spaceId, cwd: outside, cols: 80, rows: 24 }), "a terminal elsewhere");
-      await refused(c.call("pty.create", { spaceId, cwd: "~", cols: 80, rows: 24 }), "a terminal in home");
+      await refused(c.call("search.find", { spaceId, dir: outside, query: "secret", id: "s" }), "searching elsewhere");
       await refused(c.call("agents.start", { spaceId, model: "mock", request: { prompt: "hi", contextFiles: [out] } }), "context files");
       await refused(c.call("agents.dispatch", { threadId: "t", spaceId, text: "hi", attachments: [{ kind: "file", path: out }] }), "attachments");
       await refused(c.call("agents.searchSessions", { spaceId, scope: "all" }), "every session on this computer");
@@ -163,6 +162,22 @@ test("files, terminals and git stay in the Space's folder", async () => {
     await refused(c.call("fs.read", { spaceId: other.id, path: "secret.txt" }), "the private Space");
   } finally {
     c.close();
+  }
+});
+
+test("a device with a terminal browses files like this computer does, and nothing else leaves the folder", async () => {
+  for (const c of [await paired("full"), await accountDevice()]) {
+    const spaceId = shared.id;
+    try {
+      assert.equal((await c.call<{ content: string }>("fs.read", { spaceId, path: join(outside, "secret.txt") })).content, "outside\n");
+      const listed = await c.call<{ name: string }[]>("fs.tree", { spaceId, dir: outside });
+      assert.deepEqual(listed.map((e) => e.name), ["secret.txt"]);
+      await refused(c.call("git.status", { spaceId, repo: outside }), "another repository");
+      await refused(c.call("pty.create", { spaceId, cwd: outside, cols: 80, rows: 24 }), "a terminal elsewhere");
+      await refused(c.call("agents.start", { spaceId, model: "mock", request: { prompt: "hi", contextFiles: [join(outside, "secret.txt")] } }), "context files");
+    } finally {
+      c.close();
+    }
   }
 });
 

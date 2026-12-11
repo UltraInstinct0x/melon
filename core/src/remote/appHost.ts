@@ -1,8 +1,11 @@
 /**
  * Melon's own app serving its Spaces to other devices (`ctx.desktopApp`): only the person at this computer chooses which
  * of its folders a Space runs in and shares. No device on the other end of a connection may give a Space a folder, share
- * one, let further devices in, or reach files through Melon outside the folder of the Space it works in — whatever scopes
- * it was given when it was paired.
+ * one or let further devices in — whatever scopes it was given when it was paired.
+ *
+ * Files: a device that may open a terminal in the Space browses and opens files outside its folder too, like Files on this
+ * computer does (its shell reaches them anyway). Every other device stays inside the folder, and so do git, new
+ * terminals' start folders and agent attachments for all of them.
  *
  * Not covered: a Melon Server set up over SSH (`ctx.desktopApp` unset), which is the person's own server and whose
  * folders are chosen from their computers by design; and a device that proved SSH access to this machine (`basis`
@@ -28,7 +31,10 @@ export interface AppHostDevice {
 /** Whether the rules above apply to calls from this device. */
 export const heldToThisComputer = (ctx: CoreContext, device: AppHostDevice): boolean => !!ctx.desktopApp && device.basis !== "ssh";
 
-export async function authorizeAppHostCall(ctx: CoreContext, method: string, params: unknown): Promise<void> {
+/** The file explorer's calls: what `FILES_ANYWHERE` devices are not held to the Space's folder for. */
+const FILE_CALL = /^(fs\.|search\.find$)/;
+
+export async function authorizeAppHostCall(ctx: CoreContext, method: string, params: unknown, scopes: readonly Scope[]): Promise<void> {
   const p = (params && typeof params === "object" ? params : {}) as Record<string, unknown>;
   const refuse = (): never => {
     throw new RpcError("permission_denied", `${method}: only this computer itself can do that`);
@@ -43,5 +49,6 @@ export async function authorizeAppHostCall(ctx: CoreContext, method: string, par
   // Conversations from anywhere on this machine, or pulled out of another Space (and its folder).
   if ((method === "agents.searchSessions" || method === "agents.importSession") && p.scope === "all") refuse();
   if (method === "agents.importSession" && p.moveHere === true) refuse();
-  if (typeof p.spaceId === "string" && p.spaceId) await confineCall(ctx, p.spaceId, method, p);
+  const anywhere = FILE_CALL.test(method) && (scopes.includes("pty") || scopes.includes("*"));
+  if (!anywhere && typeof p.spaceId === "string" && p.spaceId) await confineCall(ctx, p.spaceId, method, p);
 }

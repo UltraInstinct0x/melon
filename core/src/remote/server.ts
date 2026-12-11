@@ -286,7 +286,7 @@ export async function startRemoteServer(o: RemoteServerOptions): Promise<RemoteS
     const restricted = c.device.spaces;
     if (restricted) await authorizeSpaceCall(o.ctx, restricted, method, params ?? {}, c.device.scopes);
     const held = heldToThisComputer(o.ctx, c.device);
-    if (held) await authorizeAppHostCall(o.ctx, method, params ?? {});
+    if (held) await authorizeAppHostCall(o.ctx, method, params ?? {}, c.device.scopes);
     if (isSensitive(method)) o.audit.write({ event: "rpc", method, deviceId: c.device.rowId, sessionId: c.ch.id, ip: c.source });
     // Remote-only handlers (device management, pairing) get the calling device.
     let p = (method.startsWith("devices.") || method.startsWith("pairing.") || method.startsWith("account.")) && params && typeof params === "object"

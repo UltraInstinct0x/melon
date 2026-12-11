@@ -20,6 +20,7 @@ import {
   remoteCopy,
   remoteUpload,
   remoteUploadPart,
+  remoteResolve,
   remoteStat,
 } from "./remote-fs.js";
 import { basename, dirname, join, relative } from "node:path";
@@ -345,6 +346,20 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       // Metadata for one path (Quick Look, external-change checks, the editor's read-only state). A missing path
       // is an answer rather than an error, so callers can tell "deleted" from "couldn't ask".
+      // Where a typed path leads, under the name the listings use (Files' "Go to folder"). Null: nothing there.
+      "fs.resolve": async ({ spaceId, path }) => {
+        const space = await ctx.requireSpace(spaceId);
+        if (space.folder?.ssh) return remoteResolve(space.folder.ssh, space.folder.path ?? "~", path);
+        const abs = ctx.resolveInSpace(space, path || ".");
+        try {
+          const s = await stat(abs);
+          return { path: ctx.spacePath(space, abs), kind: s.isDirectory() ? "dir" : "file" };
+        } catch (e) {
+          const code = (e as NodeJS.ErrnoException).code;
+          if (code === "ENOENT" || code === "ENOTDIR") return null;
+          throw e;
+        }
+      },
       "fs.stat": async ({ spaceId, path }) => {
         const space = await ctx.requireSpace(spaceId);
         if (space.folder?.ssh) return remoteStat(space.folder.ssh, space.folder.path ?? "~", path);
