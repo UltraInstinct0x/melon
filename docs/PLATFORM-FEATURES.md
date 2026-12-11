@@ -80,7 +80,7 @@ How to read the evidence:
 | Web notifications | ✅¹ | ✅ | ✅ | |
 | Device choosers (USB, serial, HID), screen share picker | 🟡 | 🟡 | 🟡 | No devices tested |
 | History and bookmarks pages | ✅¹ | ✅ | ✅ | W/L: Melon's History page. The Mac has no bookmarks page; `melon://bookmarks` is Chrome's here |
-| Import from other browsers | ✅¹ | ◐ | ✅ | W/L: Chromium browsers bring bookmarks, history, passwords, cookies and Web Store extensions. W: Chrome's app-bound passwords and cookies cannot be read from outside Chrome (counted and said); Firefox not driven |
+| Import from other browsers | ✅¹ | ◐ | 🟡 | W/L: Chromium browsers bring bookmarks, history, passwords, cookies and Web Store extensions. W: Chrome's and Edge's app-bound (v20) passwords and cookies cannot be read from outside the browser: they are counted and said; the passwords come over through the browser's own CSV export (the result opens its Passwords page, then Choose the exported file) or the Passwords file tile; cookies mean signing in again. Firefox driven on W with a real Firefox 162 profile (bookmarks and history; its new logins.db is not read by Chrome's importer, so it gets the same export route). The DPAPI key read for v10 passwords never worked on Windows (PowerShell arguments): fixed and driven. L: the new tile, help card and file picker are only compile-checked |
 | Install site as app | ✅¹ | ✅ | ✅ | W/L: install, shortcut, uninstall. W: the Start menu folder is named "Chromium Apps" |
 
 ## Tools and agents
@@ -119,7 +119,7 @@ How to read the evidence:
 | Feature | macOS | Windows | Linux | Notes |
 |---|---|---|---|---|
 | First-run guide, Settings, day-one check-in | ✅¹ | ✅ | ✅ | W/L: the check-in shown with `--melon-test-checkin`, its feedback sent to a local cloud |
-| Default browser, links from other apps | ✅¹ | 🟡 | ✅ | W: Make Default registers Melon by name and opens Windows' Default apps; the choice there was not made. L: Make Default and the check driven with a private config folder; a link from another process opens in Little Melon |
+| Default browser, links from other apps | ✅¹ | 🟡 | 🟡 | W: the installer and install.ps1 now register Melon (ProgIds, StartMenuInternet capabilities, RegisteredApplications) with `--melon-register-browser`; checked in the registry, Windows' Default apps page for Melon shows it, Set default was clicked there (UserChoice flipped, the card then read "Melon is your default browser"), and the registered command opens a URL as a tab in the running Melon. Windows never lets a program write UserChoice (hash), so the card says which browser links open in now, then to press Set default. A link from another process (Start-Process) could not be seen end to end: the VM shows Pick an app for any link even with Edge as default. L: Make Default and the check driven earlier with a private config folder; the browser name in the card is only compile-checked |
 | Dock / taskbar badge and download progress | ✅¹ | ✅ | 🟡 | L: signals seen on D-Bus; no dock shown them |
 | Menu-bar / tray icon | — | — | — | None by design |
 | Self-update | ✅¹ | ✅ | ✅ | W: run end to end from a local feed (download, signature, swap, relaunch with the same arguments). L: tarball only; a .deb install is told to use apt |
