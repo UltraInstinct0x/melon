@@ -21,7 +21,7 @@ interface Props {
   at?: { left: number; top: number };
   /** A permission the page asks for now, answered at the top (PermissionRequestBanner). */
   request?: PendingPermission;
-  answer(allow: boolean): void;
+  answer(allow: boolean, once?: boolean): void;
   extensions: readonly { id: string; name: string; icon: string; enabled?: boolean }[];
   runExtension(id: string, at: DOMRect): void;
   /** An extension's Pin / Enabled / Options / Remove menu (right-click on its tile, as macOS BrowserControls). */
@@ -82,6 +82,7 @@ export const PageControls = forwardRef<HTMLDivElement, Props>(function PageContr
           </div>
           <div className="answer">
             <button onClick={() => props.answer(false)}>Block</button>
+            {props.request.canAllowOnce && <button onClick={() => props.answer(true, true)}>Allow once</button>}
             <button className="allow" onClick={() => props.answer(true)}>
               Allow
             </button>

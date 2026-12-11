@@ -32,8 +32,11 @@ void SetPermissionObserver(PermissionObserver* observer);
 // Makes `contents` ask through the observer. Pages of Melon's own origin (the tools) are trusted and accepted.
 void InstallPermissionPrompts(content::WebContents* contents);
 
-// Settles a request. False if it is gone already.
-bool RespondToPermission(const std::string& id, bool allow);
+// Whether a pending request can be allowed for this visit only (Chrome's "Allow this time").
+bool PermissionCanAllowOnce(const std::string& id);
+
+// Settles a request; `once` makes an allow last only for this visit. False if it is gone already.
+bool RespondToPermission(const std::string& id, bool allow, bool once);
 
 }  // namespace melon
 

@@ -49,4 +49,6 @@ export interface PendingPermission {
   page: string;
   origin: string;
   kinds: string[];
+  /** Chrome can grant it for this visit only (camera, microphone, location…). */
+  canAllowOnce?: boolean;
 }

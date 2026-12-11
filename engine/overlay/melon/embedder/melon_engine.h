@@ -211,6 +211,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)respondToPermission:(NSString*)requestId allow:(BOOL)allow
     NS_SWIFT_NAME(respondToPermission(_:allow:));
 
+// Whether a pending request can be allowed for this visit only (camera, microphone, location and the other
+// capabilities Chrome offers "Allow this time" for), and that answer.
+- (BOOL)permissionCanAllowOnce:(NSString*)requestId NS_SWIFT_NAME(permissionCanAllowOnce(_:));
+- (void)respondToPermissionOnce:(NSString*)requestId NS_SWIFT_NAME(respondToPermissionOnce(_:));
+
 // The per-Space state of the main permissions for `url` (camera/microphone/location/notifications/
 // clipboard) → "allow" / "block" / "ask". Resolved on the view's Space Profile.
 - (NSDictionary<NSString*, NSString*>*)permissionStatesForView:(NSView*)view url:(NSString*)url

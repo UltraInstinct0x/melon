@@ -385,8 +385,8 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
 
   const command = useCallback((c: Command) => host.send(c), [host]);
   const answer = useCallback(
-    (id: string, allow: boolean) => {
-      host.send({ type: "permission.respond", id, allow });
+    (id: string, allow: boolean, once?: boolean) => {
+      host.send({ type: "permission.respond", id, allow, ...(once ? { once } : {}) });
       setPermissions((all) => all.filter((p) => p.id !== id));
     },
     [host],

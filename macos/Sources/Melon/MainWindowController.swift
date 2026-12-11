@@ -1021,6 +1021,41 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             }
             at(18) { log("done") }
         }
+        // Dev: --melon-test-perm-once <page> allows the page's location request "once" from the banner, then closes the
+        // tab and opens it again; logs the page's own permission state each time. Screenshots go to MELON_TEST_OUT.
+        // With ?cameras it only lets the site see cameras (no camera is opened) and logs the list the page gets.
+        if let page = Self.argValue("--melon-test-perm-once") {
+            let out = ProcessInfo.processInfo.environment["MELON_TEST_OUT"] ?? "/tmp"
+            func at(_ t: Double, _ body: @escaping () -> Void) { DispatchQueue.main.asyncAfter(deadline: .now() + t, execute: body) }
+            var tab: UUID?
+            func log(_ what: String) {
+                self.browser.evalActive("({ text: document.getElementById('o').textContent })") { r in
+                    NSLog("%@", "[Melon] perm-once: \(what) \(PermissionStore.shared.debugSummary) once=\(PermissionStore.shared.pending?.canAllowOnce ?? false) page=\(r ?? "-")")
+                }
+            }
+            at(3) { tab = self.browser.newTab(url: URL(string: page)) }
+            if page.contains("cameras") {
+                at(6) {
+                    if let id = tab, let v = self.browser.host(for: id)?.view, let u = self.browser.info(id)?.url {
+                        EngineBridge.shared.engine?.setPermission?(forView: v, url: u, type: "camera", state: "allow")
+                    }
+                }
+                at(11) { log("cameras") }
+            } else {
+                at(9) {
+                    log("asked")
+                    // The system's capture of the window, so the banner's popover (a child window) is in the picture.
+                    if let n = self.window?.windowNumber {
+                        _ = try? Process.run(URL(fileURLWithPath: "/usr/sbin/screencapture"), arguments: ["-x", "-o", "-l", "\(n)", "\(out)/once-asked.png"])
+                    }
+                }
+                at(11) { PermissionStore.shared.respond(allow: true, once: true) }
+                at(13) { log("allowed once") }
+                at(15) { if let tab { self.browser.closeTab(tab) } }
+                at(24) { tab = self.browser.newTab(url: URL(string: page)) }
+                at(30) { log("reopened") }
+            }
+        }
         if let list = Self.argValue("--melon-test-favicons") {
             let out = ProcessInfo.processInfo.environment["MELON_TEST_OUT"] ?? "/tmp"
             let urls = list.split(separator: ",").compactMap { URL(string: String($0)) }

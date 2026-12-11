@@ -116,7 +116,7 @@ export type Command =
   /** "folder" opens the Downloads folder (any id). */
   | { type: "download.act"; id: string; action: "cancel" | "pause" | "resume" | "open" | "show" | "remove" | "folder" | "openWith" | "copy" | "trash" | "retry" | "thumbnail" | "drag" | "share" }
   /** The answer to a permission.request. */
-  | { type: "permission.respond"; id: string; allow: boolean }
+  | { type: "permission.respond"; id: string; allow: boolean; once?: boolean }
   /** Automatic Picture in Picture on a tab switch: `enter` on the tab left behind, not on the one in front. */
   | { type: "page.autoPip"; page: PageId; enter: boolean }
   /** File ▸ Web Apps: the Space's installed apps (answered by webapp.list), or uninstalling one. */
@@ -355,7 +355,7 @@ export type Event =
   | { type: "translate.language"; id: string; language: string; probability: number }
   | { type: "translate.translated"; id: string; segments?: readonly string[] }
   /** A page asks for a permission; `kinds` are Chrome's names, comma-separated. `page` is empty when it isn't known. */
-  | { type: "permission.request"; id: string; page: PageId; origin: string; kinds: string }
+  | { type: "permission.request"; id: string; page: PageId; origin: string; kinds: string; canAllowOnce?: boolean }
   /** The request is gone: the page left or the tab closed. */
   | { type: "permission.canceled"; id: string }
   /** Install Page as App asks first: the app's name, start URL and largest icon (a data: URL). */

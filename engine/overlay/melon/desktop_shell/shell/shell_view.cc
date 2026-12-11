@@ -1295,7 +1295,8 @@ void ShellView::OnPermissionRequest(const std::string& id,
                 .Set("id", id)
                 .Set("page", IdOf(contents))
                 .Set("origin", origin)
-                .Set("kinds", kinds));
+                .Set("kinds", kinds)
+                .Set("canAllowOnce", PermissionCanAllowOnce(id)));
 }
 
 namespace {
@@ -2489,7 +2490,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
     DecideInstall(String(command, "id"), command.FindBool("accept").value_or(false));
   } else if (type == "permission.respond") {
     RespondToPermission(String(command, "id"),
-                        command.FindBool("allow").value_or(false));
+                        command.FindBool("allow").value_or(false),
+                        command.FindBool("once").value_or(false));
   } else if (type == "core.call") {
     CallFromUI(command);
   } else if (type == "layout.set") {

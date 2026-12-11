@@ -136,6 +136,7 @@
 // Our prompt forwards the request to the Swift shell; the user's decision is persisted by chrome's
 // content settings per Profile (= per Space), so a granted/denied origin won't prompt again.
 #include "components/permissions/permission_prompt.h"
+#include "components/permissions/permission_util.h"
 #include "components/permissions/permission_request.h"
 #include "components/permissions/permission_request_manager.h"
 #include "components/permissions/request_type.h"
@@ -1053,9 +1054,27 @@ inline void ShowFileAccessPrompt(const FileSystemAccessPermissionRequestManager:
                           edit ? @"files-edit" : @"files-read", web_contents);
 }
 
+// Whether the request can be granted for this visit only (Chrome's "Allow this time": camera, microphone, location…),
+// as Chrome's own bubble decides it: every capability asked for has to support a temporary grant.
+inline bool PermissionCanAllowOnce(const std::string& request_id) {
+  auto& pending = PendingPermissionPrompts();
+  auto it = pending.find(request_id);
+  if (it == pending.end() || !it->second || it->second->Requests().empty()) {
+    return false;
+  }
+  for (const auto& request : it->second->Requests()) {
+    auto type = permissions::RequestTypeToContentSettingsType(request->request_type());
+    if (!type || !permissions::PermissionUtil::DoesSupportTemporaryGrants(*type)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Resolve a pending permission request by its opaque id. Returns false if the request is gone
-// (already decided, or its tab navigated/closed).
-inline bool RespondToPermission(const std::string& request_id, bool allow) {
+// (already decided, or its tab navigated/closed). `once` (with `allow`) is a grant Chrome forgets when the site's
+// tabs are closed or left in the background, and never writes to disk.
+inline bool RespondToPermission(const std::string& request_id, bool allow, bool once = false) {
   auto& files = PendingFileAccessPrompts();
   if (auto fit = files.find(request_id); fit != files.end()) {
     auto callback = std::move(fit->second);
@@ -1069,13 +1088,17 @@ inline bool RespondToPermission(const std::string& request_id, bool allow) {
     return false;
   }
   base::WeakPtr<permissions::PermissionPrompt::Delegate> weak = it->second;
+  // Decided before erasing: it reads the pending requests.
+  once = once && allow && PermissionCanAllowOnce(request_id);
   // Erase first: Accept/Deny finalizes the request and destroys our prompt, whose dtor also erases
   // (a harmless no-op after this). The weak delegate is the manager, which outlives the prompt.
   pending.erase(it);
   if (!weak) {
     return false;
   }
-  if (allow) {
+  if (once) {
+    weak->AcceptThisTime(PromptOptions(std::monostate{}));
+  } else if (allow) {
     weak->Accept(PromptOptions(std::monostate{}));
   } else {
     weak->Deny(PromptOptions(std::monostate{}));
@@ -7123,6 +7146,15 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   bool ok = melon::RespondToPermission(base::SysNSStringToUTF8(requestId), allow ? true : false);
   NSLog(@"[MelonEngine] PERMISSION %@ -> %@%@", requestId, allow ? @"allow" : @"deny",
         ok ? @"" : @" (stale)");
+}
+
+- (BOOL)permissionCanAllowOnce:(NSString*)requestId {
+  return melon::PermissionCanAllowOnce(base::SysNSStringToUTF8(requestId)) ? YES : NO;
+}
+
+- (void)respondToPermissionOnce:(NSString*)requestId {
+  bool ok = melon::RespondToPermission(base::SysNSStringToUTF8(requestId), true, true);
+  NSLog(@"[MelonEngine] PERMISSION %@ -> allow once%@", requestId, ok ? @"" : @" (stale)");
 }
 
 // The per-Space state of the main permissions for `url` (resolved against the Space's Profile via the

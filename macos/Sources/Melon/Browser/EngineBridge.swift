@@ -268,6 +268,10 @@ final class EngineBridge {
     /// Resolve a pending permission request. Chrome persists the decision per Profile (= per Space).
     /// ObjC selector `respondToPermission:allow:`.
     @objc optional func respondToPermission(_ requestId: String, allow: Bool)
+    /// Whether a pending request can be allowed for this visit only (camera, microphone, location…), and that answer.
+    /// ObjC selectors `permissionCanAllowOnce:` and `respondToPermissionOnce:`.
+    @objc optional func permissionCanAllowOnce(_ requestId: String) -> Bool
+    @objc optional func respondToPermissionOnce(_ requestId: String)
     /// The per-Space state (allow/block/ask) of the main permissions for `url`, keyed by capability.
     @objc optional func permissionStates(forView view: NSView, url: String) -> [String: String]
     /// Set one permission's per-Space state (allow/block/ask).

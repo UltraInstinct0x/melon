@@ -1273,9 +1273,9 @@ const PAGE_RADIUS = settings.pageCorners;
             ref={card}
             at={anchor}
             request={ask}
-            answer={(allow) => {
+            answer={(allow, once) => {
               if (!ask) return;
-              answer(ask.id, allow);
+              answer(ask.id, allow, once);
               if (allow && ask.kinds.includes("notifications")) prompts.checkNotifications(ask.origin);
             }}
             page={{ ...(page ?? {}), blockingAds: isBlockingOn(settings.blockAds, hostOf(page?.url)) }}

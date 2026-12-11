@@ -13,6 +13,7 @@
 #include "components/permissions/permission_prompt.h"
 #include "components/permissions/permission_request.h"
 #include "components/permissions/permission_request_manager.h"
+#include "components/permissions/permission_util.h"
 #include "components/permissions/request_type.h"
 #include "content/public/browser/web_contents.h"
 #include "url/gurl.h"
@@ -132,19 +133,38 @@ void InstallPermissionPrompts(content::WebContents* contents) {
   }
 }
 
-bool RespondToPermission(const std::string& id, bool allow) {
+bool PermissionCanAllowOnce(const std::string& id) {
+  auto it = Pending().find(id);
+  if (it == Pending().end() || !it->second || it->second->Requests().empty()) {
+    return false;
+  }
+  for (const auto& request : it->second->Requests()) {
+    auto type = permissions::RequestTypeToContentSettingsType(
+        request->request_type());
+    if (!type ||
+        !permissions::PermissionUtil::DoesSupportTemporaryGrants(*type)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool RespondToPermission(const std::string& id, bool allow, bool once) {
   auto& pending = Pending();
   auto it = pending.find(id);
   if (it == pending.end()) {
     return false;
   }
   base::WeakPtr<permissions::PermissionPrompt::Delegate> weak = it->second;
+  once = once && allow && PermissionCanAllowOnce(id);
   // First: answering destroys the prompt, whose destructor would otherwise report it canceled.
   pending.erase(it);
   if (!weak) {
     return false;
   }
-  if (allow) {
+  if (once) {
+    weak->AcceptThisTime(::PromptOptions(std::monostate{}));
+  } else if (allow) {
     weak->Accept(::PromptOptions(std::monostate{}));
   } else {
     weak->Deny(::PromptOptions(std::monostate{}));

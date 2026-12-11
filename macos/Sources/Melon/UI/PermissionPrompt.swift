@@ -16,7 +16,11 @@ final class PermissionStore: ObservableObject {
     static let shared = PermissionStore()
 
     /// `tabId` is the tab the request came from (nil only with an engine that doesn't say which tab asked).
-    struct Pending: Identifiable, Equatable { let id: String; let origin: String; let kinds: [String]; let tabId: UUID? }
+    struct Pending: Identifiable, Equatable {
+        let id: String; let origin: String; let kinds: [String]; let tabId: UUID?
+        /// Chrome can grant it for this visit only.
+        let canAllowOnce: Bool
+    }
 
     /// The request shown now (drives the requesting tab's tool-menu popover to pop open). Only ever one whose tab is
     /// on screen: the focused tab of a visible, unminimized window of a visible app. Chrome holds a hidden tab's request
@@ -30,6 +34,7 @@ final class PermissionStore: ObservableObject {
         /// The requesting tab's engine view; `knowsView` false for an engine that doesn't report it.
         weak var view: NSView?
         let knowsView: Bool
+        let canAllowOnce: Bool
     }
     /// Every undecided request, in arrival order.
     private var requests: [Request] = []
@@ -51,7 +56,8 @@ final class PermissionStore: ObservableObject {
     }
 
     func enqueue(id: String, origin: String, kinds: [String], view: NSView?, knowsView: Bool) {
-        requests.append(Request(id: id, origin: origin, kinds: kinds, view: view, knowsView: knowsView))
+        requests.append(Request(id: id, origin: origin, kinds: kinds, view: view, knowsView: knowsView,
+                                canAllowOnce: EngineBridge.shared.engine?.permissionCanAllowOnce?(id) ?? false))
         refresh()
     }
 
@@ -61,9 +67,12 @@ final class PermissionStore: ObservableObject {
         refresh()
     }
 
-    func respond(allow: Bool) {
+    /// `once` (with `allow`): for this visit only; Chrome forgets it when the site's tabs are closed or left in the
+    /// background, and asks again.
+    func respond(allow: Bool, once: Bool = false) {
         guard let p = pending else { return }
-        EngineBridge.shared.engine?.respondToPermission?(p.id, allow: allow)
+        if allow && once { EngineBridge.shared.engine?.respondToPermissionOnce?(p.id) }
+        else { EngineBridge.shared.engine?.respondToPermission?(p.id, allow: allow) }
         requests.removeAll { $0.id == p.id }
         decisions += 1
         refresh()
@@ -87,7 +96,7 @@ final class PermissionStore: ObservableObject {
         requests.removeAll { $0.knowsView && $0.view == nil }   // the tab is gone (its cancel is on the way)
         let shown = requests.compactMap { r in Self.onScreenTab(r).map { (r, $0) } }
         let pick = shown.first { $0.0.id == pending?.id } ?? shown.first
-        let next = pick.map { Pending(id: $0.0.id, origin: $0.0.origin, kinds: $0.0.kinds, tabId: $0.1) }
+        let next = pick.map { Pending(id: $0.0.id, origin: $0.0.origin, kinds: $0.0.kinds, tabId: $0.1, canAllowOnce: $0.0.canAllowOnce) }
         guard next != pending else { return }
         // The request's tab went off screen with its menu open (a keyboard tab switch, a Space switch): close that
         // menu, it'll pop open again when the tab is back.
@@ -245,6 +254,12 @@ struct PermissionRequestBanner: View {
                         Text("Block").frame(maxWidth: .infinity).padding(.vertical, 7)
                             .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 8))
                     }.buttonStyle(.plain).foregroundStyle(Theme.text)
+                    if p.canAllowOnce {
+                        Button { store.respond(allow: true, once: true) } label: {
+                            Text("Allow once").frame(maxWidth: .infinity).padding(.vertical, 7)
+                                .background(Theme.elevated, in: RoundedRectangle(cornerRadius: 8))
+                        }.buttonStyle(.plain).foregroundStyle(Theme.text)
+                    }
                     Button { store.respond(allow: true) } label: {
                         Text("Allow").frame(maxWidth: .infinity).padding(.vertical, 7)
                             .background(Theme.accent(nil), in: RoundedRectangle(cornerRadius: 8))
@@ -255,7 +270,7 @@ struct PermissionRequestBanner: View {
             .padding(12)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Permission request: \(PermissionStore.host(p.origin)) wants to \(label)")
-            .onAppear { A11y.announce("\(PermissionStore.host(p.origin)) wants to \(label). Allow or Block.", urgent: true) }
+            .onAppear { A11y.announce("\(PermissionStore.host(p.origin)) wants to \(label). \(p.canAllowOnce ? "Allow, Allow once or Block." : "Allow or Block.")", urgent: true) }
             .background(Theme.accent(nil).opacity(0.12))
             .overlay(alignment: .bottom) { Divider().overlay(Theme.separator) }
         }
