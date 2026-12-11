@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { openSqlite } from "../src/remote/db.js";
-import { decryptLinux, decryptWindows, findBrowsers, firefoxProfileDir, knownBrowsers, parseBookmarks, readChromium, readFirefoxCookies, type ChromiumBrowser } from "../src/modules/chromiumImport.js";
+import { decryptLinux, decryptWindows, findBrowsers, firefoxProfileDir, knownBrowsers, parseBookmarks, readChromium, readExtensions, readFirefoxCookies, type ChromiumBrowser } from "../src/modules/chromiumImport.js";
 
 const webkit = (ms: number) => String((ms + 11_644_473_600_000) * 1000);
 
@@ -109,5 +109,39 @@ test("cookies: Chromium's are decrypted without the host hash, Firefox's are rea
     assert.deepEqual(read("unknown"), [["first", 4_000_000_000_000, "none"]]);
   } finally {
     rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("extensions: the enabled Web Store ones, named from their own locale", () => {
+  const dir = mkdtempSync(join(tmpdir(), "melon-ext-"));
+  try {
+    const id = (c: string) => c.repeat(32);
+    const kept = { from_webstore: true, location: 1 };
+    writeFileSync(
+      join(dir, "Secure Preferences"),
+      JSON.stringify({
+        extensions: {
+          settings: {
+            [id("a")]: { ...kept, manifest: { name: "Zed" } },
+            [id("b")]: kept, // the manifest only in its folder, with a translated name
+            [id("c")]: { ...kept, disable_reasons: [1], manifest: { name: "Off" } },
+            [id("d")]: { ...kept, state: 0, manifest: { name: "Off too" } },
+            [id("e")]: { from_webstore: false, location: 4, manifest: { name: "Unpacked" } },
+            [id("f")]: { ...kept, manifest: { name: "Theme", theme: {} } },
+            [id("g")]: { ...kept, was_installed_by_default: true, manifest: { name: "Preinstalled" } },
+          },
+        },
+      }),
+    );
+    const files = join(dir, "Extensions", id("b"), "1.0_0");
+    mkdirSync(join(files, "_locales", "en"), { recursive: true });
+    writeFileSync(join(files, "manifest.json"), JSON.stringify({ name: "__MSG_appName__", default_locale: "en" }));
+    writeFileSync(join(files, "_locales", "en", "messages.json"), JSON.stringify({ appname: { message: "Blocker" } }));
+    assert.deepEqual(readExtensions(dir), [
+      { id: id("b"), name: "Blocker" },
+      { id: id("a"), name: "Zed" },
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

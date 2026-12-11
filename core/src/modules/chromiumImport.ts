@@ -10,6 +10,7 @@
  *    Windows the key is DPAPI-wrapped in `Local State` (AES-256-GCM, "v10"); Chrome and Edge 127+ wrap it a second time for the
  *    browser's own service ("v20", app-bound), which nothing outside the browser can undo, so those logins are counted, not read.
  *  - Cookies: `Network/Cookies`, encrypted as the passwords are (the Mac imports these too).
+ *  - Extensions: the ids of the enabled Web Store ones, which the shell installs again from the store (as the Mac does).
  *
  * Firefox's cookies are read here as well (`cookies.sqlite`, not encrypted): Chrome's importer has no reader for them.
  */
@@ -77,7 +78,12 @@ export interface ImportedLogin {
   password: string;
   realm: string;
 }
+export interface ImportedExtension {
+  id: string;
+  name: string;
+}
 export interface ChromiumRead {
+  extensions?: ImportedExtension[];
   bookmarks?: ImportedBookmark[];
   history?: ImportedHistory[];
   passwords?: ImportedLogin[];
@@ -383,6 +389,57 @@ export function readFirefoxCookies(profileDir: string, work: string): ImportedCo
   }
 }
 
+/** Extensions Chrome puts in every profile; nothing the person chose. */
+const BUILT_IN_EXTENSIONS = new Set([
+  "ghbmnnjooekpmoecnnnilnnbdlolhkhi", "nmmhkkegccagdldgiimedpiccmgmieda", "pjkljhegncpnkpknbcohdijeoejaedia",
+  "apdfllckaahabafndbhieahigkjlhalf", "blpcfgokakmgnkcojhhkbfbldkacnbeo", "aohghmighlieiainnegkcijnfilokake",
+  "felcaaldnbdncclmgdcncolpebgiejap", "aapocclcgogkmnckokdopfmhonfmgoek",
+]);
+
+type Json = Record<string, any>;
+const readJson = (file: string): Json | undefined => {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as Json;
+  } catch {
+    return undefined;
+  }
+};
+
+/** The enabled Web Store extensions of a profile: what the person installed, not Chrome's own (ProfileImport+Sources.swift). */
+export function readExtensions(profileDir: string): ImportedExtension[] {
+  const settings: Json = {};
+  for (const name of ["Secure Preferences", "Preferences"]) Object.assign(settings, readJson(join(profileDir, name))?.extensions?.settings);
+  const out: ImportedExtension[] = [];
+  for (const [id, v] of Object.entries(settings as Record<string, Json>)) {
+    if (!/^[a-p]{32}$/.test(id) || BUILT_IN_EXTENSIONS.has(id)) continue;
+    if (v?.from_webstore !== true || ![1, 6].includes(v.location) || v.was_installed_by_default === true || v.was_installed_by_oem === true) continue;
+    // Disabled: a state of 0 (older Chrome) or any disable reason.
+    if (v.state === 0 || (Array.isArray(v.disable_reasons) ? v.disable_reasons.length : v.disable_reasons)) continue;
+    // The unpacked copy: Preferences does not always repeat the manifest.
+    const versions = join(profileDir, "Extensions", id);
+    const version = existsSync(versions) ? readdirSync(versions).sort().at(-1) : undefined;
+    const files = version ? join(versions, version) : undefined;
+    const manifest: Json | undefined = v.manifest ?? (files ? readJson(join(files, "manifest.json")) : undefined);
+    // Hosted apps and themes aren't extensions.
+    if (manifest?.app || manifest?.theme) continue;
+    let name = typeof manifest?.name === "string" && manifest.name ? (manifest.name as string) : id;
+    const key = /^__MSG_(.+)__$/.exec(name)?.[1]?.toLowerCase();
+    if (key) {
+      name = id;
+      for (const locale of [manifest?.default_locale ?? "en", "en", "en_US"]) {
+        const messages = files ? readJson(join(files, "_locales", String(locale), "messages.json")) : undefined;
+        const message = Object.entries(messages ?? {}).find(([k]) => k.toLowerCase() === key)?.[1] as Json | undefined;
+        if (message?.message) {
+          name = String(message.message);
+          break;
+        }
+      }
+    }
+    out.push({ id, name });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+}
+
 export function readChromium(b: ChromiumBrowser, profile: string, kinds: string[]): ChromiumRead {
   const dir = profile === "." ? b.dir : join(b.dir, profile);
   const work = mkdtempSync(join(tmpdir(), "melon-import-"));
@@ -390,6 +447,7 @@ export function readChromium(b: ChromiumBrowser, profile: string, kinds: string[
   try {
     if (kinds.includes("favorites") && existsSync(join(dir, "Bookmarks"))) out.bookmarks = parseBookmarks(readFileSync(join(dir, "Bookmarks"), "utf8"));
     if (kinds.includes("history")) out.history = readHistory(join(dir, "History"), work);
+    if (kinds.includes("extensions")) out.extensions = readExtensions(dir);
     if (kinds.includes("passwords")) {
       const p = readPasswords(b, dir, work);
       out.passwords = p.logins;
@@ -411,9 +469,14 @@ export const chromiumImportModule: ModuleFactory = (_ctx: CoreContext): CoreModu
   handlers: {
     /** The Chromium-family browsers on this computer with their profiles. */
     "spaces.importChromiumList": async () => ({
-      browsers: findBrowsers().map((b) => ({ id: b.id, name: b.name, profiles: b.profiles })),
+      browsers: findBrowsers().map((b) => ({
+        id: b.id,
+        name: b.name,
+        // With each profile's extensions by name, which the import screen lists before it brings them over.
+        profiles: b.profiles.map((p) => ({ ...p, extensions: readExtensions(p.id === "." ? b.dir : join(b.dir, p.id)).map((x) => x.name) })),
+      })),
     }),
-    /** Bookmarks, history, passwords and cookies of one profile (`favorites`, `history`, `passwords`, `cookies`). */
+    /** One profile's `favorites`, `history`, `passwords`, `cookies` and `extensions`, as asked. */
     "spaces.importChromiumRead": async (p: { browser: string; profile: string; kinds: string[] }) => {
       const b = findBrowsers().find((x) => x.id === p.browser);
       if (!b) throw new Error("That browser isn't here.");

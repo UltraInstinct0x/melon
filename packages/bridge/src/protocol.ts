@@ -162,7 +162,8 @@ export type Command =
   | { type: "sync.passwords.import" | "sync.passwords.remove"; profile: string; items: readonly SyncLogin[] }
   | { type: "sync.extensions.list"; profile: string }
   /** Installs a Web Store extension into a profile (answered by `extension.installed` with the review) or removes it. */
-  | { type: "sync.extension.install" | "sync.extension.remove"; profile: string; id: string }
+  /** `quiet`: no Keep / Remove card, for an extension the person already runs in the browser it is imported from. */
+  | { type: "sync.extension.install" | "sync.extension.remove"; profile: string; id: string; quiet?: boolean }
   /** Shows the log in Explorer (Help ▸ Show Logs in Explorer). */
   | { type: "app.revealLogs" }
   /** ~/.ssh/config in Notepad, made (with a commented example) first if there's none (macOS SshConfigFile.open). */
@@ -484,7 +485,7 @@ export interface KeyBinding {
 }
 
 /** What an import brings; `spaces` is Arc's sidebar (read by the Core, never sent to Chrome's importer). */
-export type ImportItem = "favorites" | "history" | "passwords" | "cookies" | "search" | "autofill" | "spaces";
+export type ImportItem = "favorites" | "history" | "passwords" | "cookies" | "extensions" | "search" | "autofill" | "spaces";
 
 /** A browser profile Chrome's importer can read. */
 export interface ImportSource {

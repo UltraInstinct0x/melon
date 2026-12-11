@@ -19,11 +19,12 @@ export const IMPORT_KINDS: Record<ImportItem, { icon: IconName; title: string; d
   history: { icon: "clock.fill", title: "History", detail: "So the address bar suggests the sites you visit." },
   passwords: { icon: "key.fill", title: "Passwords", detail: "Saved sign-ins, kept encrypted on this device." },
   cookies: { icon: "lock.fill", title: "Cookies", detail: "Stay signed in to your sites." },
+  extensions: { icon: "puzzlepiece.extension.fill", title: "Extensions", detail: "Installed again from the Chrome Web Store." },
   search: { icon: "magnifyingglass", title: "Search engines", detail: "The search engines you added to it." },
   autofill: { icon: "list.bullet.rectangle.fill", title: "Autofill", detail: "Addresses and the entries you typed into forms." },
   spaces: { icon: "square.stack.3d.up.fill", title: "Arc Spaces", detail: "Each Space with its pinned tabs and folders, open tabs and Favorites." },
 };
-const ORDER: ImportItem[] = ["favorites", "history", "passwords", "cookies", "search", "autofill", "spaces"];
+const ORDER: ImportItem[] = ["favorites", "history", "passwords", "cookies", "extensions", "search", "autofill", "spaces"];
 
 /** Arc, found by the Core (its sidebar file): one entry that brings its Spaces. */
 const ARC_SOURCE: ImportSource = { index: -1, name: "Arc", profile: "", kind: "arc", items: ["spaces"] };
@@ -31,7 +32,7 @@ const ARC_SOURCE: ImportSource = { index: -1, name: "Arc", profile: "", kind: "a
 /** Chrome, Edge, Brave and the other Chromium browsers: the Core reads their folders, the engine writes (Chrome's importer has no reader for them). */
 const CHROMIUM_BASE = 1000;
 interface ChromiumFound {
-  browsers: { id: string; name: string; profiles: { id: string; name: string }[] }[];
+  browsers: { id: string; name: string; profiles: { id: string; name: string; extensions?: string[] }[] }[];
 }
 interface ChromiumRead {
   bookmarks?: unknown[];
@@ -40,6 +41,7 @@ interface ChromiumRead {
   passwordsSkipped?: { count: number; reason: string };
   cookies?: unknown[];
   cookiesSkipped?: { count: number; reason: string };
+  extensions?: { id: string }[];
 }
 
 /** One browser: every profile Chrome's importer found for it. */
@@ -78,17 +80,19 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
   const [found, setSources] = useState<ImportSource[] | null>(null);
   const [arc, setArc] = useState<ArcSidebar | null>(null);
   useEffect(() => void loadArc(host).then(setArc), [host]);
-  const [chromium, setChromium] = useState<{ sources: ImportSource[]; ids: Map<number, { browser: string; profile: string; name: string; profileName: string }> }>({ sources: [], ids: new Map() });
+  const [chromium, setChromium] = useState<{ sources: ImportSource[]; ids: Map<number, { browser: string; profile: string; name: string; profileName: string; extensions: string[] }> }>({ sources: [], ids: new Map() });
   useEffect(() => {
     void callCore<ChromiumFound>(host, "spaces.importChromiumList", {}, 8000)
       .then((r) => {
         const sources: ImportSource[] = [];
-        const ids = new Map<number, { browser: string; profile: string; name: string; profileName: string }>();
+        const ids = new Map<number, { browser: string; profile: string; name: string; profileName: string; extensions: string[] }>();
         for (const b of r.browsers ?? [])
           for (const p of b.profiles) {
             const index = CHROMIUM_BASE + sources.length;
-            sources.push({ index, name: b.name, profile: p.name, kind: "chromium", items: ["favorites", "history", "passwords", "cookies"] });
-            ids.set(index, { browser: b.id, profile: p.id, name: b.name, profileName: p.name });
+            const extensions = p.extensions ?? [];
+            const items: ImportItem[] = ["favorites", "history", "passwords", "cookies", ...(extensions.length ? (["extensions"] as const) : [])];
+            sources.push({ index, name: b.name, profile: p.name, kind: "chromium", items });
+            ids.set(index, { browser: b.id, profile: p.id, name: b.name, profileName: p.name, extensions });
           }
         setChromium({ sources, ids });
       })
@@ -169,6 +173,7 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
           else if (r.passwordsSkipped) setNote(`${r.passwordsSkipped.count} passwords couldn't be decrypted (${r.passwordsSkipped.reason}).`);
           if (r.cookiesSkipped) setNote(r.cookiesSkipped.reason === "app-bound" ? `${r.cookiesSkipped.count} cookies are protected by ${from.name} itself: sign in to those sites again in Melon.` : `${r.cookiesSkipped.count} cookies couldn't be decrypted (${r.cookiesSkipped.reason}).`);
           if (r.bookmarks?.length) bookmarks(r.bookmarks);
+          for (const x of r.extensions ?? []) host.send({ type: "sync.extension.install", profile, id: x.id, quiet: true });
           host.send({ type: "import.write", profile, data: { name: from.name, history: r.history as never, passwords: r.passwords as never, cookies: r.cookies as never } });
         })
         .catch(() => {
@@ -254,6 +259,10 @@ export function useImport(host: Host, profile: string, context = "settings"): Im
       if (k === "spaces" && arc) {
         const n = arc.spaces.length;
         return `${n} Space${n === 1 ? "" : "s"} and ${arcTabCount(arc)} tabs: pinned tabs and folders, open tabs and Favorites.`;
+      }
+      if (k === "extensions") {
+        const names = [...new Set(profiles.flatMap((p) => chromium.ids.get(p.index)?.extensions ?? []))];
+        if (names.length) return `${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}, from the Chrome Web Store.`;
       }
       return IMPORT_KINDS[k].detail;
     },

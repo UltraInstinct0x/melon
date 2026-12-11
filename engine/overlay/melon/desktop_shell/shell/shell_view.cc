@@ -2205,13 +2205,15 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       }
     } else if (type == "sync.extension.install") {
       // Another device has this extension: install it from the Web Store; the person reviews it (Keep / Remove).
+      // An import from another browser says `quiet`: it was approved there, so only a failure is reported.
+      const bool quiet = command.FindBool("quiet").value_or(false);
       const std::string id = String(command, "id");
       if (target && !id.empty()) {
         InstallFromWebStore(target, id,
                             base::BindOnce(
                                 [](base::WeakPtr<ShellView> self, base::WeakPtr<Profile> profile, std::string profile_id,
-                                   std::string id, std::string error) {
-                                  if (!self || !profile) {
+                                   std::string id, bool quiet, std::string error) {
+                                  if (!self || !profile || (quiet && error.empty())) {
                                     return;
                                   }
                                   base::DictValue event = EventOf("extension.installed");
@@ -2224,7 +2226,7 @@ void ShellView::HandleCommand(const base::DictValue& command) {
                                   }
                                   self->SendEvent(std::move(event));
                                 },
-                                weak_factory_.GetWeakPtr(), target->GetWeakPtr(), profile_id, id));
+                                weak_factory_.GetWeakPtr(), target->GetWeakPtr(), profile_id, id, quiet));
       }
     }
   } else if (type == "app.editSshConfig") {
