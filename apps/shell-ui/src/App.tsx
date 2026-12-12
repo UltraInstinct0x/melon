@@ -869,7 +869,9 @@ const PAGE_RADIUS = settings.pageCorners;
           "--page-radius": `${settings.pageCorners}px`,
           "--hole": !welcome && area.width ? holeOf(
                   (JSON.parse(frames) as { page: string; x: number; y: number; width: number; height: number }[]).filter(
-                    (f) => !isShellURL(tabs.tabs.find((t) => t.id === f.page)?.url ?? ""),
+                    // Only a page the host has begun (its first state came back): the page is made after the window first
+                    // paints, and a hole over a place with no page yet shows the desktop through the window.
+                    (f) => !!pages[f.page] && !isShellURL(tabs.tabs.find((t) => t.id === f.page)?.url ?? ""),
                   ),
                   PAGE_RADIUS,
                 ) : "none",
