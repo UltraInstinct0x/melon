@@ -321,11 +321,21 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     // `termId` is null, so input is dropped (Return-to-restart is handled in the key handler).
     // Another client (a phone) sized the shared PTY to itself. Take the size back as soon as this terminal is used
     // again, so whoever is typing always has a terminal that fits.
+    // Until then this terminal shows the grid the shell was laid out for (the other device's size), not its own: a prompt
+    // redrawn for another width, drawn on this one, lands in the wrong cells (PowerShell's line editor most of all).
     let foreignSize = false;
+    // The sizes this terminal sent a moment ago: their echoes are its own, not another device's.
+    const sent = new Map<string, number>();
+    const sendSize = () => {
+      if (!termId) return;
+      sent.set(`${term.cols}x${term.rows}`, Date.now());
+      void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows }).catch(() => {});
+    };
     const reclaimSize = () => {
       if (!foreignSize || !termId) return;
       foreignSize = false;
-      void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows }).catch(() => {});
+      fit.fit();
+      sendSize();
     };
     // While replayed output is parsed, xterm answers the terminal queries inside it (device attributes, cursor
     // position…): those answers must not reach the shell as if typed.
@@ -352,8 +362,12 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
 
     const offResized = client.on("pty.resized", (p) => {
       if (disposed || p.id !== termId) return;
-      // Only noted here: taking it back at once would fight a phone that is being typed on right now.
+      const mine = (sent.get(`${p.cols}x${p.rows}`) ?? 0) > Date.now() - 3000;
+      if (mine) return;
+      // Taking the size back at once would fight a device that is being typed on right now: follow it until this
+      // terminal is used again.
       foreignSize = p.cols !== term.cols || p.rows !== term.rows;
+      if (foreignSize && p.cols >= 2 && p.rows >= 1) term.resize(p.cols, p.rows);
     });
     // Coming back to this window counts as using it.
     const onWindowFocus = () => {
@@ -389,6 +403,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       downlinkDropped = false;
       const id = termId;
       if (!id || disconnected) return;
+      sent.set(`${term.cols}x${term.rows}`, Date.now());
       void client
         .call("pty.attach", { id, cols: term.cols, rows: term.rows })
         .then((s) => {
@@ -431,6 +446,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       unsubClose?.();
       setConnStatus(null);
       setPhase({ kind: "connecting" });
+      sent.set(`${term.cols}x${term.rows}`, Date.now());
       void client
         .call("pty.create", { spaceId, cols: term.cols, rows: term.rows, sid, warm: true })
         .then((created) => {
@@ -480,7 +496,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           liveTimer = setTimeout(markLive, remote ? 15000 : 3000);
           // Ensure the PTY winsize matches the grid we actually rendered at (belt-and-suspenders after a
           // recovery/reconnect) so the shell wraps at the right column.
-          if (termId) void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows }).catch(() => {});
+          sendSize();
         })
         .catch((e) => {
           if (disposed) return;
@@ -502,11 +518,13 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
     // nothing and doesn't send the shell a SIGWINCH.
     const reflow = () => {
       if (disposed || !hostRef.current || hostRef.current.clientHeight < 4 || hostRef.current.clientWidth < 20) return;
+      // Following another device's size: this window's own size waits until the terminal is used again.
+      if (foreignSize) return;
       const next = fit.proposeDimensions();
       if (!next || !Number.isFinite(next.cols) || !Number.isFinite(next.rows)) return;
       if (next.cols === term.cols && next.rows === term.rows) return;
       fit.fit();
-      if (termId) void client.call("pty.resize", { id: termId, cols: term.cols, rows: term.rows }).catch(() => {});
+      sendSize();
     };
     // Reflow only once the size SETTLES (a short debounce): during a drag the grid stays put and is simply clipped or
     // backed by the surface color, then snaps once to the final size, instead of re-wrapping every frame.
