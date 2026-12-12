@@ -190,7 +190,7 @@ final class AppModel: ObservableObject {
     private func applySnapshot(_ snap: [String: Any]) {
         if let agents = snap["agents"] as? [[String: Any]] {
             for a in agents {
-                if let id = a["id"] as? String { AgentBadges.shared.note(id, state: (a["state"] as? String) ?? "running", spaceId: a["spaceId"] as? String) }
+                if let id = a["id"] as? String { AgentBadges.shared.note(id, state: (a["state"] as? String) ?? "running", spaceId: a["spaceId"] as? String, unseen: a["unseen"] as? Bool, attended: a["attended"] as? Bool ?? false) }
             }
             let runs = agents.map { a in
                 AgentRunInfo(id: (a["id"] as? String) ?? UUID().uuidString,
@@ -221,7 +221,8 @@ final class AppModel: ObservableObject {
             // Native notification on the ambient transitions (§13.3): needs-you / finished.
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
                let run = obj["run"] as? [String: Any], let id = run["id"] as? String, let state = run["state"] as? String {
-                AgentBadges.shared.note(id, state: state, spaceId: run["spaceId"] as? String)
+                AgentBadges.shared.note(id, state: state, spaceId: run["spaceId"] as? String,
+                                        unseen: run["unseen"] as? Bool, attended: run["attended"] as? Bool ?? false)
             }
             if let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
                let run = obj["run"] as? [String: Any],
@@ -229,7 +230,9 @@ final class AppModel: ObservableObject {
                let state = run["state"] as? String, lastAgentState[id] != state {
                 lastAgentState[id] = state
                 let title = (run["title"] as? String) ?? "Agent"
-                if state == "waiting" || state == "error" {
+                // A device where someone is working in the session has it in front of them: no ping anywhere else.
+                if run["attended"] as? Bool == true {
+                } else if state == "waiting" || state == "error" {
                     Notifier.post(title: "Agent needs you", body: title)
                 } else if state == "done" {
                     Notifier.post(title: "Agent finished", body: title)
@@ -540,13 +543,16 @@ final class AgentBadges: ObservableObject {
     private static let busyStates: Set<String> = ["thinking", "running", "waiting"]
 
     /// Record a run's state; a turn that ends off screen leaves the run unseen.
-    func note(_ id: String, state: String, spaceId: String?) {
+    /// `unseen`: what the Core says (a device that has the session open clears it for all; nil from an older Core).
+    /// `attended`: a device is working in it now, so its ending isn't news.
+    func note(_ id: String, state: String, spaceId: String?, unseen: Bool? = nil, attended: Bool = false) {
         let prev = runStates[id]?.state
         if prev != state || runStates[id]?.spaceId != spaceId { runStates[id] = (state, spaceId ?? runStates[id]?.spaceId) }
+        if unseen == false, unseenRuns[id] != nil { unseenRuns[id] = nil }
         guard prev != state else { return }
         if Self.busyStates.contains(state) {
             if unseenRuns[id] != nil { unseenRuns[id] = nil }
-        } else if let prev, Self.busyStates.contains(prev), state == "done" || state == "error", !visibleRuns().contains(id) {
+        } else if let prev, Self.busyStates.contains(prev), state == "done" || state == "error", !visibleRuns().contains(id), !attended, unseen != false {
             unseenRuns[id] = state == "error" ? .failed : .done
         }
     }
