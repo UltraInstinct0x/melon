@@ -20,11 +20,17 @@ export function motion(name: string): { duration: number; easing: string } {
 
 const EASE_OUT = "cubic-bezier(0, 0, 0.58, 1)";
 
-/** Where an element sits in its scrolling container's content (unaffected by scrolling). */
+/**
+ * Where an element sits in its scrolling container's content (unaffected by scrolling), with its layout place apart from
+ * `shift`: the translation an animation in flight puts on it. Measuring a row mid-glide as if that were its place made
+ * every render during a glide start another from the wrong spot, so the rows jittered in all directions.
+ */
 function place(el: HTMLElement, box: HTMLElement) {
   const r = el.getBoundingClientRect();
   const b = box.getBoundingClientRect();
-  return { top: r.top - b.top + box.scrollTop, left: r.left - b.left, width: r.width, height: r.height };
+  const t = getComputedStyle(el).transform;
+  const shift = t && t !== "none" ? new DOMMatrixReadOnly(t).m42 : 0;
+  return { top: r.top - b.top + box.scrollTop - shift, left: r.left - b.left, width: r.width, height: r.height, shift };
 }
 
 /**
@@ -32,15 +38,16 @@ function place(el: HTMLElement, box: HTMLElement) {
  * also slide down from the top), removed rows fade out where they were. `epoch` changing (a Space switch) skips a pass.
  */
 export function useListMotion(box: RefObject<HTMLElement | null>, epoch: string) {
-  const last = useRef<{ epoch: string; rows: Map<string, { el: HTMLElement; top: number; left: number; width: number; height: number }> }>({
+  const last = useRef<{ epoch: string; rows: Map<string, { el: HTMLElement; top: number; left: number; width: number; height: number; shift: number }> }>({
     epoch,
     rows: new Map(),
   });
   useLayoutEffect(() => {
     const el = box.current;
     if (!el) return;
-    const rows = new Map<string, { el: HTMLElement; top: number; left: number; width: number; height: number }>();
-    for (const row of el.querySelectorAll<HTMLElement>("[data-motion]")) rows.set(row.dataset.motion!, { el: row, ...place(row, el) });
+    const rows = new Map<string, { el: HTMLElement; top: number; left: number; width: number; height: number; shift: number }>();
+    // Not the rows fading out in `.sb-ghosts`: counting those made each one, once gone, a removed row to fade out again.
+    for (const row of el.querySelectorAll<HTMLElement>("[data-motion]")) if (!row.closest(".sb-ghosts")) rows.set(row.dataset.motion!, { el: row, ...place(row, el) });
     const before = last.current;
     last.current = { epoch, rows };
     if (before.epoch !== epoch || reduceMotion() || !before.rows.size) return;
@@ -59,11 +66,10 @@ export function useListMotion(box: RefObject<HTMLElement | null>, epoch: string)
         }
         continue;
       }
-      const dy = was.top - now.top;
-      if (Math.abs(dy) > 0.5 && now.el !== was.el) {
-        // The same row re-created (a different element): still glide it.
-        now.el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], list);
-      } else if (Math.abs(dy) > 0.5) {
+      // From where it is drawn now (its place plus a glide in flight) to where it belongs.
+      const dy = was.top + was.shift - now.top;
+      // A glide in flight toward the same place is left to finish.
+      if (Math.abs(was.top - now.top) > 0.5) {
         now.el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], list);
       }
     }
@@ -73,7 +79,7 @@ export function useListMotion(box: RefObject<HTMLElement | null>, epoch: string)
       // The row React removed, shown once more where it was while it fades out.
       const ghost = was.el;
       ghost.style.position = "absolute";
-      ghost.style.top = `${was.top}px`;
+      ghost.style.top = `${was.top + was.shift}px`;
       ghost.style.left = `${was.left}px`;
       ghost.style.width = `${was.width}px`;
       ghost.style.height = `${was.height}px`;

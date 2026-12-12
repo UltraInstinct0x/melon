@@ -435,7 +435,20 @@ export function Sidebar(props: Props) {
   };
 
   // MARK: Drops
-  const place = (ids: readonly string[], container: string | undefined, before: string | undefined) => dispatch({ type: "pinned.place", ids, container, before });
+  /**
+   * Tabs dropped somewhere else than their split leave it (a pane's icon drags just that tab; a whole split dragged as one
+   * keeps its panes together). The list order alone never changes a split, so without this the drop did nothing.
+   */
+  const detach = (ids: readonly string[]) => {
+    for (const id of ids) {
+      const split = tabs.splits.find((s) => leaves(s).includes(id));
+      if (split && !leaves(split).every((leaf) => ids.includes(leaf))) dispatch({ type: "unsplit", id });
+    }
+  };
+  const place = (ids: readonly string[], container: string | undefined, before: string | undefined) => {
+    detach(ids);
+    dispatch({ type: "pinned.place", ids, container, before });
+  };
   /** What follows `id` in its container's line, leaving out the ones moving (for a drop after it), if anything. */
   const itemAfter = (id: string, container: string | undefined, moving: readonly string[]) => {
     const line = containerItems(tabs, tabs.space, container).filter((x) => x === id || !moving.includes(x));
@@ -542,6 +555,7 @@ export function Sidebar(props: Props) {
           return;
         }
         const before = zone === "before" ? lead.id : next;
+        detach(d.kind === "tabs" ? d.ids : [d.id]);
         for (const id of d.kind === "tabs" ? d.ids : [d.id]) dispatch({ type: "reorder", id, before, favorite: false, pinned: false });
       },
     };
@@ -565,6 +579,7 @@ export function Sidebar(props: Props) {
       e.preventDefault();
       e.stopPropagation();
       dragged = null;
+      detach(ids);
       run(ids);
     },
   });
@@ -981,7 +996,11 @@ export function Sidebar(props: Props) {
   const ownToolbar = props.addressBar === "sidebar" && !!props.floating ? inner : null;
   const favColumns = favorites.length <= 4 ? Math.max(1, favorites.length) : [5, 6, 9].includes(favorites.length) ? 3 : 4;
   const favRows = Math.ceil(favorites.length / favColumns);
-  const dropTabs = (e: React.DragEvent) => (dragged ? movingIds() : [e.dataTransfer.getData(TAB_TYPE)].filter(Boolean));
+  const dropTabs = (e: React.DragEvent) => {
+    const ids = dragged ? movingIds() : [e.dataTransfer.getData(TAB_TYPE)].filter(Boolean);
+    detach(ids);
+    return ids;
+  };
   return (
     <nav
       ref={nav}
