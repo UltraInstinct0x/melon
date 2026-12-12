@@ -51,7 +51,9 @@ final class RecordingController {
         Task {
             do {
                 // The camera first (its bubble must exist for a full-screen capture to leave it out).
-                withCamera = CameraRecorder.enabled ? await CameraRecorder.shared.start(over: window) : false
+                // A microphone chosen without the camera records the voice alone.
+                voiceOnly = !CameraRecorder.enabled && CameraRecorder.chosenMicrophone() != nil
+                withCamera = (CameraRecorder.enabled || voiceOnly) ? await CameraRecorder.shared.start(over: window, video: !voiceOnly) : false
                 if CameraRecorder.enabled, !withCamera {
                     NSLog("[Melon] recording: camera unavailable (no camera, or access denied); recording the screen only")
                 }
@@ -68,6 +70,7 @@ final class RecordingController {
     }
     private var flattenedCard = false
     private var withCamera = false
+    private var voiceOnly = false
     private var scope: ScreenRecorder.Scope = .tab
     /// The tab's page in its window (top-left origin), for a tab recording.
     private var contentRect: CGRect?
@@ -119,7 +122,7 @@ final class RecordingController {
             NSWorkspace.shared.activateFileViewerSelecting([url]); return
         }
         let radius = ScreenRecorder.shared.cornerRadiusPx
-        openStudio(screen: url, camera: camera.map { ($0.url, $0.offset, cameraPlace($0.bubble, in: parentWindow)) }, radius: radius,
+        openStudio(screen: url, camera: camera.map { ($0.url, $0.offset, voiceOnly ? "voice" : cameraPlace($0.bubble, in: parentWindow)) }, radius: radius,
                    fps: ScreenRecorder.shared.recordedFps, alphaStacked: ScreenRecorder.shared.alphaStacked,
                    tint: ScreenRecorder.shared.tintHex, spaceId: browser.currentSpaceId, over: parentWindow)
     }
@@ -155,7 +158,7 @@ final class RecordingController {
                 CoreSocket.request(method: "POST", path: "/clip", contentType: "application/json",
                                    body: Self.pathBody(cutout, pending: true)) { mresp in
                     let matteId = mresp.flatMap { try? JSONSerialization.jsonObject(with: $0.body) as? [String: Any] }?["id"] as? String
-                    if matteId != nil { Task { _ = await CameraMatte.make(from: camera.url, to: cutout) } }
+                    if matteId != nil, camera.place != "voice" { Task { _ = await CameraMatte.make(from: camera.url, to: cutout) } }
                     ScreenshotStudio.shared.presentVideo(clipId: id, camId: camId, camOffset: camera.offset, camPlace: camera.place,
                                                          camCutoutId: matteId, radius: radius, fps: fps,
                                                          alphaStacked: alphaStacked, tint: tint, spaceId: spaceId, over: window)

@@ -163,6 +163,8 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const camUrl = camId ? `/clip/${camId}` : null;
   // Where the camera bubble was while recording ("x,y,size": its centre as shares of the recording, its size as a share
   // of the shorter side), and the camera without its background (made after the recording; there once it's ready).
+  // A microphone with no camera: the "camera" clip is only the voice (a picture-less placeholder), never shown.
+  const voiceOnly = q.get("camAt") === "voice";
   const camAt0 = parseCamAt(q.get("camAt"));
   const camCutoutId = q.get("camCutout");
   const cutoutUrl = camId && camCutoutId ? `/clip/${camCutoutId}` : null;
@@ -194,7 +196,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const [filmstrip, setFilmstrip] = useState<string | null>(null);
   // The camera bubble over the recording: its style, size (share of the video's shorter side) and where it is (its
   // centre as shares of the recording; dragged on the video). It starts where it was while recording.
-  const [camStyle, setCamStyle] = useState<CamStyle>("circle-ring");
+  const [camStyle, setCamStyle] = useState<CamStyle>(voiceOnly ? "off" : "circle-ring");
   const [camSize, setCamSize] = useState(() => Math.round(Math.min(50, Math.max(10, (camAt0?.size ?? 0.24) * 100))));
   const [camAt, setCamAt] = useState(() => (camAt0 ? { x: camAt0.x, y: camAt0.y } : { x: 0.12, y: 0.8 }));
   // The camera without its background: "wait" while it's being made, then ready (or "none" if it never came).
@@ -927,9 +929,9 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             </Section>
           )}
           {camId && (
-            <Section title="Camera">
+            <Section title={voiceOnly ? "Microphone" : "Camera"}>
               <div className="sx-stack">
-                <CamStylePicker value={camStyle} onChange={setCamStyle} cutout={cutout} />
+                {!voiceOnly && <CamStylePicker value={camStyle} onChange={setCamStyle} cutout={cutout} />}
                 {camStyle === "cutout" && cutout === "wait" && (
                   <div className="vx-trimnote">Removing the background… The camera shows in a circle until it's ready.</div>
                 )}

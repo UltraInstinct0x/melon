@@ -72,8 +72,7 @@ struct RecordChooserView: View {
     @State private var camera = CameraRecorder.enabled
     @State private var systemAudio = ScreenRecorder.recordsSystemAudio
     @State private var cameraId = CameraRecorder.chosenCamera()?.uniqueID ?? ""
-    @State private var micId = CameraRecorder.micId == CameraRecorder.noMic
-        ? CameraRecorder.noMic : (CameraRecorder.chosenMicrophone()?.uniqueID ?? CameraRecorder.noMic)
+    @State private var micId = CameraRecorder.effectiveMicId
     @ObservedObject private var preview = CameraPreview.shared
     private let cameras = CameraRecorder.cameras()
     private let microphones = CameraRecorder.microphones()
@@ -106,6 +105,17 @@ struct RecordChooserView: View {
                 Spacer()
             }
             .onChange(of: systemAudio) { ScreenRecorder.recordsSystemAudio = $0 }
+            // The voice in the file, with the camera or without it (the editor mixes it in, or mutes it).
+            HStack(spacing: 6) {
+                Image(systemName: "mic").font(.system(size: 11)).foregroundStyle(Theme.textMuted).frame(width: 16)
+                Text("Microphone").font(.system(size: 12)).foregroundStyle(Theme.text)
+                Picker("Microphone", selection: $micId) {
+                    ForEach([(CameraRecorder.noMic, "Off")] + microphones.map { ($0.uniqueID, $0.localizedName) }, id: \.0) { Text($0.1).tag($0.0) }
+                }
+                .labelsHidden().pickerStyle(.menu).controlSize(.small)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .onChange(of: micId) { CameraRecorder.micId = $0 }
             HStack {
                 // The webcam in a bubble over the recording (placed, sized or hidden afterwards in the editor).
                 Toggle(isOn: $camera) {
@@ -137,13 +147,10 @@ struct RecordChooserView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         devicePicker(icon: "web.camera", label: "Camera", selection: $cameraId,
                                      items: cameras.map { ($0.uniqueID, $0.localizedName) })
-                        devicePicker(icon: "mic", label: "Microphone", selection: $micId,
-                                     items: [(CameraRecorder.noMic, "No microphone")] + microphones.map { ($0.uniqueID, $0.localizedName) })
                     }
                 }
                 .transition(.opacity)
                 .onChange(of: cameraId) { CameraRecorder.cameraId = $0; preview.start() }
-                .onChange(of: micId) { CameraRecorder.micId = $0 }
             }
         }
         .onAppear { if camera { preview.start() } }

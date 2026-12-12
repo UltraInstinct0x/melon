@@ -29,6 +29,12 @@ final class CameraRecorder: NSObject {
         set { UserDefaults.standard.set(newValue, forKey: "melon.record.micId") }
     }
     static let noMic = "none"
+    /// What the chooser shows for the microphone. Before one was ever picked: the default microphone if the camera is
+    /// on (as the voice with the camera always was), none otherwise.
+    static var effectiveMicId: String {
+        if let micId { return micId == noMic ? noMic : (AVCaptureDevice(uniqueID: micId)?.uniqueID ?? noMic) }
+        return enabled ? (AVCaptureDevice.default(for: .audio)?.uniqueID ?? noMic) : noMic
+    }
 
     /// The cameras macOS offers (built-in, external, Continuity Camera, Desk View).
     static func cameras() -> [AVCaptureDevice] {
@@ -50,8 +56,8 @@ final class CameraRecorder: NSObject {
     }
     /// The microphone `micId` names, the default, or nil for none.
     static func chosenMicrophone() -> AVCaptureDevice? {
-        if micId == noMic { return nil }
-        return micId.flatMap { AVCaptureDevice(uniqueID: $0) } ?? AVCaptureDevice.default(for: .audio)
+        let id = effectiveMicId
+        return id == noMic ? nil : AVCaptureDevice(uniqueID: id) ?? AVCaptureDevice.default(for: .audio)
     }
 
     private(set) var session: AVCaptureSession?
@@ -79,29 +85,41 @@ final class CameraRecorder: NSObject {
     }
 
     /// Start the camera and its file, and show the bubble over `window`. False when there's no camera to use.
-    func start(over window: NSWindow?) async -> Bool {
+    /// `video: false` records the microphone alone: the file still carries a (black, tiny, slow) picture so the editor
+    /// can open it like any camera clip, and the editor never shows it.
+    func start(over window: NSWindow?, video: Bool = true) async -> Bool {
         await CameraPreview.shared.stopAndWait()   // the chooser's preview holds the camera
-        guard session == nil, await Self.requestAccess(),
-              let device = Self.chosenCamera(),
-              let input = try? AVCaptureDeviceInput(device: device) else { return false }
+        guard session == nil else { return false }
+        var camera: (device: AVCaptureDevice, input: AVCaptureDeviceInput)?
+        if video {
+            guard await Self.requestAccess(), let device = Self.chosenCamera(),
+                  let input = try? AVCaptureDeviceInput(device: device) else { return false }
+            camera = (device, input)
+        }
         // The microphone goes into the camera's file (the editor mixes it into the export); without access, none.
         var mic = Self.chosenMicrophone()
         if mic != nil, !(await Self.requestMicAccess()) { mic = nil }
+        if !video && mic == nil { return false }
         let s = AVCaptureSession()
         s.beginConfiguration()
-        guard s.canAddInput(input) else { return false }
-        s.addInput(input)
-        // 1280×720 at 30 fps: the camera is a bubble in the corner, more is only work for the encoder.
-        let hd = s.canSetSessionPreset(.hd1280x720)
-        s.sessionPreset = hd ? .hd1280x720 : .high
-        let out = AVCaptureVideoDataOutput()
-        // The camera's own 4:2:0 format, straight to the encoder (no conversion to BGRA and back).
-        var video: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
-        if hd { video[kCVPixelBufferWidthKey as String] = 1280; video[kCVPixelBufferHeightKey as String] = 720 }
-        out.videoSettings = video
-        out.alwaysDiscardsLateVideoFrames = true
-        guard s.canAddOutput(out) else { return false }
-        s.addOutput(out)
+        var hd = false
+        var out: AVCaptureVideoDataOutput?
+        if let camera {
+            guard s.canAddInput(camera.input) else { return false }
+            s.addInput(camera.input)
+            // 1280×720 at 30 fps: the camera is a bubble in the corner, more is only work for the encoder.
+            hd = s.canSetSessionPreset(.hd1280x720)
+            s.sessionPreset = hd ? .hd1280x720 : .high
+            let o = AVCaptureVideoDataOutput()
+            // The camera's own 4:2:0 format, straight to the encoder (no conversion to BGRA and back).
+            var settings: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
+            if hd { settings[kCVPixelBufferWidthKey as String] = 1280; settings[kCVPixelBufferHeightKey as String] = 720 }
+            o.videoSettings = settings
+            o.alwaysDiscardsLateVideoFrames = true
+            guard s.canAddOutput(o) else { return false }
+            s.addOutput(o)
+            out = o
+        }
         var audioOut: AVCaptureAudioDataOutput?
         if let mic, let micInput = try? AVCaptureDeviceInput(device: mic), s.canAddInput(micInput) {
             let a = AVCaptureAudioDataOutput()
@@ -112,14 +130,20 @@ final class CameraRecorder: NSObject {
             if s.canAddOutput(a) { s.addInput(micInput); s.addOutput(a); audioOut = a }
         }
         s.commitConfiguration()
-        Self.lockFrameRate(device, fps: 30)   // after the preset has chosen the format (a preset change resets the rate)
+        if let camera { Self.lockFrameRate(camera.device, fps: 30) }   // after the preset has chosen the format (a preset change resets the rate)
+        guard camera != nil || audioOut != nil else { return false }
 
-        let native = CMVideoFormatDescriptionGetDimensions(device.activeFormat.formatDescription)
-        let dims = hd ? CMVideoDimensions(width: 1280, height: 720) : native
+        let dims: CMVideoDimensions
+        if let camera {
+            let native = CMVideoFormatDescriptionGetDimensions(camera.device.activeFormat.formatDescription)
+            dims = hd ? CMVideoDimensions(width: 1280, height: 720) : native
+        } else {
+            dims = CMVideoDimensions(width: 160, height: 90)
+        }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("melon-camera-\(UUID().uuidString).mp4")
         guard let sink = try? CameraSink(url: file, width: Int(dims.width), height: Int(dims.height),
-                                         clock: s.synchronizationClock, audio: audioOut != nil) else { return false }
-        out.setSampleBufferDelegate(sink, queue: queue)
+                                         clock: s.synchronizationClock, audio: audioOut != nil, blackPicture: camera == nil) else { return false }
+        out?.setSampleBufferDelegate(sink, queue: queue)
         audioOut?.setSampleBufferDelegate(sink, queue: queue)
         self.session = s
         self.sink = sink
@@ -128,8 +152,8 @@ final class CameraRecorder: NSObject {
         await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
             queue.async { session.startRunning(); c.resume() }
         }
-        bubble.show(session: s, over: window)
-        NSLog("%@", "[Melon] camera: recording \(device.localizedName), microphone \(audioOut == nil ? "none" : mic?.localizedName ?? "?")")
+        if camera != nil { bubble.show(session: s, over: window) }
+        NSLog("%@", "[Melon] camera: recording \(camera?.device.localizedName ?? "no camera"), microphone \(audioOut == nil ? "none" : mic?.localizedName ?? "?")")
         return true
     }
 
@@ -175,8 +199,14 @@ private final class CameraSink: NSObject, AVCaptureVideoDataOutputSampleBufferDe
     private var finished = false
     private var pictures = 0, sounds = 0
     private var lastPicture: CMTime?
+    /// With no camera: the pictures are black ones made as the sound arrives (twice a second).
+    private let blackPicture: Bool
+    private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
+    private let size: (w: Int, h: Int)
 
-    init(url: URL, width: Int, height: Int, clock: CMClock?, audio: Bool) throws {
+    init(url: URL, width: Int, height: Int, clock: CMClock?, audio: Bool, blackPicture: Bool = false) throws {
+        self.blackPicture = blackPicture
+        size = (width & ~1, height & ~1)
         writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
         input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
@@ -187,6 +217,11 @@ private final class CameraSink: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         input.expectsMediaDataInRealTime = true
         guard writer.canAdd(input) else { throw ScreenRecorder.RecorderError.writerSetup }
         writer.add(input)
+        if blackPicture {
+            adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: width & ~1, kCVPixelBufferHeightKey as String: height & ~1])
+        }
         var a: AVAssetWriterInput?
         if audio {
             let ai = AVAssetWriterInput(mediaType: .audio, outputSettings: [
@@ -209,6 +244,7 @@ private final class CameraSink: NSObject, AVCaptureVideoDataOutputSampleBufferDe
         let now = CMClockGetTime(clock ?? CMClockGetHostTimeClock())
         guard pts.isValid, abs(pts.seconds - now.seconds) < 60 else { return }
         if let fmt = CMSampleBufferGetFormatDescription(sampleBuffer), CMFormatDescriptionGetMediaType(fmt) == kCMMediaType_Audio {
+            if blackPicture { appendBlack(at: pts) }
             // Sound from before the first picture is dropped (the file starts with the camera).
             guard let audioInput, let firstSource, CMTimeCompare(pts, firstSource) >= 0, audioInput.isReadyForMoreMediaData else { return }
             if audioInput.append(sampleBuffer) { sounds += 1 }
@@ -224,6 +260,27 @@ private final class CameraSink: NSObject, AVCaptureVideoDataOutputSampleBufferDe
             first = clock.map { CMSyncConvertTime(pts, from: $0, to: CMClockGetHostTimeClock()) } ?? pts
         }
         if input.isReadyForMoreMediaData, input.append(sampleBuffer) { pictures += 1 }
+    }
+
+    /// A black picture at `pts`, when the last is half a second old (the first one starts the file).
+    private func appendBlack(at pts: CMTime) {
+        if let lastPicture, CMTimeGetSeconds(CMTimeSubtract(pts, lastPicture)) < 0.5 { return }
+        guard let adaptor, input.isReadyForMoreMediaData else { return }
+        var buffer: CVPixelBuffer?
+        guard CVPixelBufferCreate(nil, size.w, size.h, kCVPixelFormatType_32BGRA, nil, &buffer) == kCVReturnSuccess, let buffer else { return }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        if let base = CVPixelBufferGetBaseAddress(buffer) {
+            let bytes = CVPixelBufferGetBytesPerRow(buffer) * size.h
+            memset(base, 0, bytes)
+            for i in stride(from: 3, to: bytes, by: 4) { base.storeBytes(of: 255, toByteOffset: i, as: UInt8.self) }
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        if first == nil {
+            writer.startSession(atSourceTime: pts)
+            firstSource = pts
+            first = clock.map { CMSyncConvertTime(pts, from: $0, to: CMClockGetHostTimeClock()) } ?? pts
+        }
+        if adaptor.append(buffer, withPresentationTime: pts) { pictures += 1; lastPicture = pts }
     }
 
     /// Finish the file (after the session stopped). The first frame's host time, or nil when there was none.
