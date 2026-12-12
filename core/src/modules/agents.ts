@@ -66,6 +66,7 @@ import { logDebug, logWarn } from "../log.js";
 import { isPinned, restoreTree } from "./checkpoint.js";
 import { mirrorRemoteSessions, syncRemoteNative } from "./nativeRemote.js";
 import { AgentService } from "../agents/service.js";
+import { ATTENDED_TTL_MS } from "../agents/stream.js";
 import { withMelonMcp } from "../agents/mcp/server.js";
 import { LegacyAdapterRuntime, type RuntimeFactory } from "../agents/runtimes.js";
 import { openCodexRuntime } from "../agents/codexRuntime.js";
@@ -379,6 +380,28 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
   ctx.runtime.backgroundAgents = () => service.registry.withBackgroundWork().length;
   // Background work starts and ends between turns: keep `melon-service status` (busy.json) current for the SSH update.
   const busyTimer = setInterval(() => service.legacy.recordBusy(), 10_000);
+
+  // ── presence: which sessions a person is working in right now (any device) ─────────────────────────────────
+  const attendance = new Map<string, number>();
+  const expiry = new Map<string, ReturnType<typeof setTimeout>>();
+  service.hub.attendedAt = (id) => attendance.get(id) ?? 0;
+  service.legacy.flags = (t) => {
+    const s = service.hub.summary(t);
+    return { unseen: s.unseen, attended: !!s.attended };
+  };
+  /** Tell every device (the shell stream, the run feed) how a thread stands now. */
+  function announce(threadId: string): void {
+    const t = service.store.getThread(threadId);
+    if (!t) return;
+    ctx.bus.emit("agent.shell", { summary: service.hub.summary(t) });
+    service.legacy.refreshRun(threadId);
+  }
+  const standing = (threadId: string): string => {
+    const t = service.store.getThread(threadId);
+    if (!t) return "";
+    const s = service.hub.summary(t);
+    return `${s.unseen}|${!!s.attended}`;
+  };
   busyTimer.unref?.();
   service.legacy.onRunsChanged = () => ctx.bus.emit("activity.updated", { snapshot: computeSnapshot(ctx) });
 
@@ -1014,6 +1037,25 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         const sub = subscriberOf(params);
         if (sub) ctx.runtime.agentSubs.unsubscribe(sub, threadIdOf(params));
       },
+      "agents.present": (params) => {
+        const threadId = threadIdOf(params);
+        requireThread(threadId);
+        const before = standing(threadId);
+        clearTimeout(expiry.get(threadId));
+        if (params.active === false) {
+          attendance.delete(threadId);
+          expiry.delete(threadId);
+        } else {
+          attendance.set(threadId, Date.now());
+          // Working in it counts as reading it.
+          markSeen(threadId, false);
+          // When the heartbeats stop, the others hear that nobody is at it any more.
+          const timer = setTimeout(() => announce(threadId), ATTENDED_TTL_MS + 500);
+          timer.unref?.();
+          expiry.set(threadId, timer);
+        }
+        if (standing(threadId) !== before) announce(threadId);
+      },
       "agents.subscribeSpace": (params) => {
         const sub = subscriberOf(params);
         const spaceId = typeof params.spaceId === "string" ? params.spaceId : undefined;
@@ -1235,9 +1277,12 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
   };
 
   /** A client has the thread open now: its last turn is "seen" (the shell stream's `unseen`). */
-  function markSeen(threadId: string): void {
+  function markSeen(threadId: string, tell = true): void {
     try {
-      service.store.patchInternal(threadId, (i, t) => ({ ...i, seenSeq: t.lastSeq }));
+      const before = standing(threadId);
+      service.store.patchInternal(threadId, (i, t) => ({ ...i, seenSeq: t.lastSeq, seenAt: Date.now() }));
+      // Read here, read everywhere: the other devices' dots and the run feed hear it now.
+      if (tell && standing(threadId) !== before) announce(threadId);
     } catch {
       /* best effort */
     }

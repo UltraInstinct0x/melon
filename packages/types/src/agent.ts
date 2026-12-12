@@ -294,6 +294,10 @@ export interface NativeSessionPage {
 
 export interface AgentRun {
   id: AgentRunId;
+  /** The turn ended and no device has had the session open since (the shell stream's `unseen`). */
+  unseen?: boolean;
+  /** A device is working in it now: no notification on the others. */
+  attended?: boolean;
   /** The Space (project) this run belongs to. */
   spaceId: SpaceId;
   /** The harness running it. */

@@ -492,8 +492,10 @@ export interface ThreadSummary {
   phase?: LivePhase;
   /** A request waits for the user. */
   needsYou: boolean;
-  /** A turn settled since a client last had the thread open. */
+  /** A turn settled since a client last had the thread open (on any device: a device that checks it clears it for all). */
   unseen: boolean;
+  /** A device is working in this session right now (its tab is in view and the person is at it): the others stay quiet. */
+  attended?: boolean;
   activeTurnId?: string;
   turnStartedAt?: number;
   queued: number;

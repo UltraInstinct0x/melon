@@ -54,7 +54,12 @@ export interface LiveSource {
   accumulated(threadId: string): Map<string, string>;
 }
 
+/** How long a device's "I'm working here" counts after its last heartbeat (the shells send one every 30 s). */
+export const ATTENDED_TTL_MS = 75_000;
+
 export class ThreadStreamHub {
+  /** When a device last reported working in a thread (set by the agents module). */
+  attendedAt: ((threadId: string) => number) | null = null;
   constructor(
     private bus: EventBus,
     private store: ThreadStore,
@@ -232,7 +237,14 @@ export class ThreadStreamHub {
 
   summary(t: ThreadRow): ThreadSummary {
     const live = this.liveSource.live(t.threadId);
-    const seen = t.internal?.seenSeq ?? 0;
+    // Unseen follows the turn, not the thread's event counter: the counter also moves for a new title, a changed task
+    // count or an import, which turned a session someone had read back to "finished" everywhere.
+    const settledAt = t.internal?.settledAt ?? 0;
+    const seenAt = t.internal?.seenAt ?? 0;
+    const attendedAt = this.attendedAt?.(t.threadId) ?? 0;
+    const attended = attendedAt > Date.now() - ATTENDED_TTL_MS;
+    // Someone at it when the turn ended has seen it.
+    const watched = attendedAt > settledAt - ATTENDED_TTL_MS;
     return {
       threadId: t.threadId,
       spaceId: t.spaceId,
@@ -241,7 +253,8 @@ export class ThreadStreamHub {
       availability: t.availability,
       ...(live ? { phase: live.phase } : {}),
       needsYou: t.counts.pendingRequests > 0,
-      unseen: !t.activeTurnId && !!t.lastTurnStatus && t.lastSeq > seen && seen > 0,
+      unseen: !t.activeTurnId && !!t.lastTurnStatus && settledAt > 0 && seenAt > 0 && settledAt > seenAt && !watched,
+      ...(attended ? { attended: true } : {}),
       ...(t.activeTurnId ? { activeTurnId: t.activeTurnId } : {}),
       ...(t.turnStartedAt ? { turnStartedAt: t.turnStartedAt } : {}),
       queued: t.counts.queued,

@@ -259,6 +259,7 @@ export function settle(
   }
   if (thread.activeTurnId === turn.turnId) delete thread.activeTurnId;
   thread.lastTurnStatus = status;
+  thread.internal = { ...thread.internal, settledAt: tx.now };
   if (status === "interrupted" || status === "failed") thread.internal = { ...thread.internal, resumeInterrupted: true };
   else if (thread.internal?.resumeInterrupted) thread.internal = { ...thread.internal, resumeInterrupted: false };
   if (turn.checkpointBase) tx.addEffect(thread.threadId, "checkpoint.capture", { turnId: turn.turnId, baseTree: turn.checkpointBase, cwd: thread.cwd });
@@ -285,7 +286,10 @@ export function endWithoutProvider(tx: Tx, thread: ThreadRow, turn: Turn, status
   turn.failure = failure;
   tx.putTurn(turn);
   if (thread.activeTurnId === turn.turnId) delete thread.activeTurnId;
-  if (status !== "cancelled") thread.lastTurnStatus = status;
+  if (status !== "cancelled") {
+    thread.lastTurnStatus = status;
+    thread.internal = { ...thread.internal, settledAt: tx.now };
+  }
 }
 
 export const MAX_INPUT_CHARS = 120_000;

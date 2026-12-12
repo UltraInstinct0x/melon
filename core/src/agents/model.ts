@@ -38,6 +38,9 @@ export interface ThreadInternal {
   resumeInterrupted?: boolean;
   /** A client had the thread open when its last turn settled (the shell stream's `unseen`). */
   seenSeq?: number;
+  /** When the last turn settled, and when a client last had the thread open (ms): unseen = settled after seen. */
+  settledAt?: number;
+  seenAt?: number;
   /** Continuation chain (D8 auto-continue limits). */
   continuations?: number[];
   /** The plain-SSH host the provider runs on (its native files are there, not here). */

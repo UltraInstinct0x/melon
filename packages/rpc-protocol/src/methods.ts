@@ -342,6 +342,12 @@ export interface RpcMethods {
   /** `snapshot`: a smaller first snapshot (each bound at most the default); a phone opens with the turns it shows. */
   "agents.subscribe": { params: { threadId: ThreadId; afterSeq?: number; subscriberId?: string; snapshot?: { turns?: number; items?: number; bytes?: number } }; result: ThreadSubscribeResult };
   "agents.unsubscribe": { params: { threadId: ThreadId; subscriberId?: string }; result: void };
+  /**
+   * This device is working in the session now (its tab is in view and the person moved the pointer or touched the screen in
+   * the last 5 minutes): sent every 30 s while that holds, `active: false` when it stops. The session counts as read, and no
+   * other device raises a notification for it while a heartbeat is fresh.
+   */
+  "agents.present": { params: { threadId: ThreadId; active?: boolean }; result: void };
   /** The shell stream: thread summaries of a Space (or every Space), then `agent.shell` events as they change. */
   "agents.subscribeSpace": {
     params: { spaceId?: SpaceId; subscriberId?: string };

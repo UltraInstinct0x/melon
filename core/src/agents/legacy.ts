@@ -494,7 +494,12 @@ export class LegacyProjection {
     if (!t) return undefined;
     const queue = this.store.turnsWhere(threadId, ["queued"]).sort((a, b) => (a.queuePos ?? 0) - (b.queuePos ?? 0));
     const active = t.activeTurnId ? this.store.getTurn(t.activeTurnId) : undefined;
-    const run = toAgentRun(t, queue, this.rawState.get(threadId), active?.status);
+    const flags = this.flags?.(t);
+    const run: AgentRun = {
+      ...toAgentRun(t, queue, this.rawState.get(threadId), active?.status),
+      ...(flags?.unseen ? { unseen: true } : {}),
+      ...(flags?.attended ? { attended: true } : {}),
+    };
     const prev = this.ctx.runtime.agentRuns.get(threadId);
     this.ctx.runtime.agentRuns.set(threadId, run);
     if (prev && JSON.stringify(prev) === JSON.stringify(run)) return run;
@@ -513,6 +518,8 @@ export class LegacyProjection {
   }
 
   onRunsChanged: (() => void) | null = null;
+  /** Whether a finished turn is still unread, and whether a device is working in the thread now (the shell stream's). */
+  flags: ((t: ThreadRow) => { unseen: boolean; attended: boolean }) | null = null;
 
   /** How many turns are in flight, on disk for `melon-service status` (an update waits for zero). */
   recordBusy(): void {
