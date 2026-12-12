@@ -194,7 +194,8 @@ export function snapshotOf(tabs: TabsState, spaces: readonly Space[], here: Here
     // their records.
     excludedSpaces: spaces.filter((s) => s.sync?.enabled === false).map((s) => s.id),
     untouchedSpaces: spaces.filter((s) => s.id === here.firstSpace && isUntouched(tabs, s)).map((s) => s.id),
-    tooltabs: rec(tools, (t) => t.id, (t) => ({ ...placed(t), kind: toolFor(t.url)!.kind, title: t.title, ...toolFields(t.url) })),
+    // `pinned` is the Favorites flag, as on web tabs.
+    tooltabs: rec(tools, (t) => t.id, (t) => ({ ...placed(t), pinned: !!t.favorite, kind: toolFor(t.url)!.kind, title: t.title, ...toolFields(t.url) })),
     splits: rec(tabs.splits, splitIdOf, (sp) => {
       const saved = toSaved(sp);
       return { spaceId: spaceOfTab.get(leaves(sp)[0]!) ?? "", tree: saved, axisVertical: !!saved.vertical, fractions: saved.fractions };
@@ -312,13 +313,15 @@ export function remoteAction({ changes, orders = {}, splitGroups = [] }: Pending
     // A Space with no folder keeps its tool tabs on each device.
     if (!mine && s && hasNoFolder(s)) return [];
     const folder = str(d.folderId);
-    const pinned = !!d.listPinned || !!folder;
+    // A record from an older build says nothing about Favorites: this computer's stays.
+    const favorite = typeof d.pinned === "boolean" ? d.pinned : !!mine?.favorite;
+    const pinned = !favorite && (!!d.listPinned || !!folder);
     // One this computer has keeps its own address unless the other device took it elsewhere (another session or place).
     const was = c.previous ? toolPlace(c.previous) : undefined;
     const kept = mine && (was === toolPlace(d) || toolPlace(toolFields(mine.url)) === toolPlace(d));
     const url = kept ? (mine.syncedUrl ?? mine.url) : toolAddress(kind, d);
     const title = mine && c.previous && c.previous.title === d.title ? (mine.syncedTitle ?? mine.title) : (str(d.title) ?? mine?.title ?? "");
-    return [{ id: c.id, space, url, title, name: str(d.customTitle), favorite: mine?.favorite, pinned: pinned || undefined, home: pinned ? (mine?.home ?? url) : undefined, folder, asleep: mine ? mine.asleep : pinned ? true : undefined }];
+    return [{ id: c.id, space, url, title, name: str(d.customTitle), favorite: favorite || undefined, pinned: pinned || undefined, home: favorite || pinned ? (mine?.home ?? url) : undefined, folder, asleep: mine ? mine.asleep : favorite || pinned ? true : undefined }];
   });
   return {
     type: "remote",

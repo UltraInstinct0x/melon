@@ -3065,7 +3065,7 @@ extension BrowserModel {
     /// A tool tab another device opened for this Mac (the phone's terminal, agent, Files…): added asleep like a restored
     /// tool tab, its URL carrying the session it shows (`sid`, `run`, `path`) so it opens on the same one.
     func insertSyncedToolTab(id: UUID, kind: String, params: [String: String], title: String, spaceId: String?, folderId: UUID?,
-                             listPinned: Bool = false, customTitle: String? = nil) {
+                             listPinned: Bool = false, customTitle: String? = nil, pinned: Bool = false) {
         guard !isPrivateWindow, !tabs.contains(where: { $0.id == id }), Self.toolKinds.contains(kind) else { return }
         var p = params
         var t = TabInfo(id: id)
@@ -3073,7 +3073,8 @@ extension BrowserModel {
         t.url = Self.toolURL(kind, params: p).absoluteString
         t.title = title; t.spaceId = spaceId; t.customTitle = customTitle
         t.folderId = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
-        t.listPinned = listPinned && t.folderId == nil
+        t.pinned = pinned
+        t.listPinned = listPinned && t.folderId == nil && !pinned
         tabs.append(t)
         persistSession()
     }
@@ -3081,13 +3082,16 @@ extension BrowserModel {
     /// Another device's edit to a tool tab this Mac has too: where it sits (folder, Pinned section) and its name.
     /// `params`/`title` nil: the other device didn't take it elsewhere or rename its page.
     func updateSyncedToolTab(id: UUID, spaceId: String?, folderId: UUID?, listPinned: Bool, customTitle: String?,
-                             params: [String: String]? = nil, title: String? = nil) {
+                             params: [String: String]? = nil, title: String? = nil, pinned: Bool? = nil) {
         guard let i = tabs.firstIndex(where: { $0.id == id && $0.kind == .tool }) else { return }
         if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid, force: true) }
         guard let j = tabs.firstIndex(where: { $0.id == id }) else { return }
         let f = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
-        let lp = listPinned && f == nil && !tabs[j].pinned
+        // A record from an older build says nothing about Favorites: this Mac's stays.
+        let fav = pinned ?? tabs[j].pinned
+        let lp = listPinned && f == nil && !fav
         var t = tabs[j]
+        t.pinned = fav
         t.folderId = f
         t.listPinned = lp
         t.customTitle = customTitle

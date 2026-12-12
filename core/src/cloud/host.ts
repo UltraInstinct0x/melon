@@ -28,7 +28,7 @@ export const isSyncCollection = (c: string): c is SyncCollection | ExtraCollecti
  *   spaces/<spaceId>    { name, icon?, accent?, accent2?, background?, order, folderPath?, ssh?, location?, ownerDeviceId?, … }
  *   folders/<folderId>  { spaceId, name, order, collapsed, parentId? }
  *   tabs/<tabId>        { spaceId, url, title, pinned, order, folderId?, listPinned?, customTitle?, pinnedURL?, splitId? }
- *   tooltabs/<tabId>    { spaceId, kind, title, order, folderId?, listPinned?, customTitle?, splitId?, sid?, runId?, path?, params? }
+ *   tooltabs/<tabId>    { spaceId, kind, title, order, pinned?, folderId?, listPinned?, customTitle?, splitId?, sid?, runId?, path?, params? }
  *   splits/<splitId>    { spaceId, tree, axisVertical, fractions? }
  *
  * `pinned` is the Favorites flag; `folderId` places a tab in a tab folder. Ids are the host's own ids (UUIDs, ≤ 128 chars).

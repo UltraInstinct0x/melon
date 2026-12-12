@@ -28,7 +28,7 @@ const MANAGED: Record<keyof BrowserRows, readonly string[]> = {
   spaces: ["name", "icon", "accent", "accent2", "order"],
   folders: ["spaceId", "name", "order", "collapsed", "parentId"],
   tabs: ["spaceId", "url", "title", "pinned", "order", "folderId", "listPinned", "customTitle", "pinnedURL", "splitId"],
-  tooltabs: ["spaceId", "kind", "title", "order", "folderId", "listPinned", "customTitle", "splitId", "sid", "runId", "path", "params"],
+  tooltabs: ["spaceId", "kind", "title", "order", "folderId", "listPinned", "pinned", "customTitle", "splitId", "sid", "runId", "path", "params"],
   splits: ["spaceId", "tree", "axisVertical", "fractions"],
 };
 /** Where a Space runs: the shell speaks for all of these together (when it sends `environment`) or for none of them. */

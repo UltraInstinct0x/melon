@@ -672,7 +672,7 @@ final class CloudSync: ObservableObject {
         }
         for t in tools {
             let kind = t.toolKind ?? BrowserModel.toolKind(for: t.url) ?? "terminal"
-            var d: [String: Any] = ["spaceId": sid, "kind": kind, "title": t.title,
+            var d: [String: Any] = ["spaceId": sid, "kind": kind, "title": t.title, "pinned": t.pinned,
                                     "order": order["tooltabs/\(t.id.uuidString)"] ?? (waiting[t.id]?["order"] as? Double) ?? 0]
             if let f = t.folderId { d["folderId"] = f.uuidString }
             // It waits in Today for a folder this Mac doesn't have yet: the record keeps it there.
@@ -1197,14 +1197,16 @@ final class CloudSync: ObservableObject {
                     browser.updateSyncedToolTab(id: tid, spaceId: d["spaceId"] as? String,
                                                 folderId: (d["folderId"] as? String).flatMap(UUID.init(uuidString:)),
                                                 listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String,
-                                                params: moved ? toolTabParams(d) : nil, title: titled ? d["title"] as? String : nil)
+                                                params: moved ? toolTabParams(d) : nil, title: titled ? d["title"] as? String : nil,
+                                                pinned: d["pinned"] as? Bool)
                     continue
                 }
                 guard browser.info(tid) == nil, opensTool(d), let kind = d["kind"] as? String else { continue }
                 browser.insertSyncedToolTab(id: tid, kind: kind, params: toolTabParams(d), title: d["title"] as? String ?? kind.capitalized,
                                             spaceId: d["spaceId"] as? String,
                                             folderId: (d["folderId"] as? String).flatMap(UUID.init(uuidString:)),
-                                            listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String)
+                                            listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String,
+                                            pinned: d["pinned"] as? Bool ?? false)
             } else if browser.info(tid)?.kind == .tool {
                 browser.closeTab(tid, force: true)
             }
