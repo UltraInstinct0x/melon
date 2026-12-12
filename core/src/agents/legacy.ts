@@ -497,7 +497,8 @@ export class LegacyProjection {
     const flags = this.flags?.(t);
     const run: AgentRun = {
       ...toAgentRun(t, queue, this.rawState.get(threadId), active?.status),
-      ...(flags?.unseen ? { unseen: true } : {}),
+      // Always said by a Core that knows: absent means an older Core (the clients then keep their own idea of it).
+      ...(flags ? { unseen: flags.unseen } : {}),
       ...(flags?.attended ? { attended: true } : {}),
     };
     const prev = this.ctx.runtime.agentRuns.get(threadId);
