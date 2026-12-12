@@ -14,6 +14,7 @@ import { emptyThreadState, isUnknownMethod, reduceThread, type ThreadState } fro
 import { newCommandId, type ThreadItem, type ThreadSubscribeResult } from "./threadTypes.js";
 import { dropCachedThread, loadCachedThread, saveCachedThread } from "./threadCache.js";
 import { isTurnActive, liveSubagents } from "./presentation.js";
+import { usePresence } from "./presence.js";
 
 /** The view shows work going on: a turn running, or a subagent or background task in the bar. */
 const viewLooksBusy = (s: ThreadState): boolean =>
@@ -65,6 +66,8 @@ export function useThreadSubscription(
   const [mode, setMode] = useState<ThreadSubscription["mode"]>(v2Known === false ? "legacy" : "pending");
   const seqRef = useRef(0);
   seqRef.current = state.seq;
+  // Working in the session (in view, input within 5 min): read everywhere, and no notifications on other devices.
+  usePresence(client, threadId ?? undefined, mode === "v2" && connected);
   const ready = useRef(false);
   const buffer = useRef<Array<Parameters<typeof reduceThread>[1]>>([]);
   /** The latest live events (and the newest live frame, with when it came): a subscribe reply travels on another channel
