@@ -318,6 +318,7 @@ private struct AgentComposerBar: View {
 /// The conversation: the timeline, and the composer with its banners, queue and status under it. The parts are separate
 /// views reading separate parts of the model, so streamed text redraws the timeline's changing row and nothing else.
 private struct AgentConversationView: View {
+    @Environment(\.scenePhase) private var scenePhase
     @State var model: AgentConversationModel
     let catalog: AgentCatalog
     /// Start a new session in this tab (in the ⋯ menu: the header keeps room for the title).
@@ -387,8 +388,13 @@ private struct AgentConversationView: View {
                 }
             }
             .task { await model.start() }
+            .onAppear { model.client.setForeground(scenePhase == .active) }
+            .onChange(of: scenePhase) { _, phase in model.client.setForeground(phase == .active) }
+            // Any touch is the person working here (it keeps their other devices quiet while they do).
+            .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in model.client.touched() })
             .onDisappear {
                 model.client.draft.focused = false
+                model.client.setForeground(false)
                 model.stop()
             }
             .onAppear { openDemoOutputIfAsked() }

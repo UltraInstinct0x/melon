@@ -207,7 +207,66 @@ public final class AgentThreadClient {
         if let cache { AgentThreadCache.save(cache, environmentId: session.environmentId, threadId: threadId) }
     }
 
+    // MARK: Presence
+
+    /// Working in this session: the screen shows it and a finger touched it in the last five minutes. The Core counts it
+    /// as read on every device and keeps the others quiet (no notification) while the heartbeat is fresh.
+    nonisolated public static let idleLimit: TimeInterval = 5 * 60
+    private var inForeground = false
+    private var lastTouch: Date?
+    private var presenceSent = false
+    private var presenceTask: Task<Void, Never>?
+
+    /// Whether someone is working here at `now` (the rule the heartbeat follows).
+    nonisolated public static func isWorking(foreground: Bool, lastTouch: Date?, now: Date) -> Bool {
+        guard foreground, let lastTouch else { return false }
+        return now.timeIntervalSince(lastTouch) < idleLimit
+    }
+
+    /// The conversation is on screen (the app active, this tab in front), or isn't.
+    public func setForeground(_ on: Bool) {
+        inForeground = on
+        if on, lastTouch == nil { lastTouch = Date() }   // it was just opened
+        if on { startPresence() } else { stopPresence() }
+    }
+
+    /// A touch or scroll in the conversation.
+    public func touched() {
+        let first = lastTouch == nil || !presenceSent
+        lastTouch = Date()
+        if first, inForeground { Task { await beat() } }
+    }
+
+    private func startPresence() {
+        guard presenceTask == nil else { return }
+        presenceTask = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.beat()
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+    }
+
+    private func stopPresence() {
+        presenceTask?.cancel()
+        presenceTask = nil
+        if presenceSent { presenceSent = false; say(false) }
+    }
+
+    private func beat() async {
+        guard mode == .v2 else { return }
+        let working = Self.isWorking(foreground: inForeground, lastTouch: lastTouch, now: Date())
+        if working { presenceSent = true; say(true) }
+        else if presenceSent { presenceSent = false; say(false) }
+    }
+
+    private func say(_ on: Bool) {
+        let s = session, id = threadId
+        Task { _ = try? await s.call("agents.present", ["threadId": .string(id), "active": .bool(on)]) }
+    }
+
     public func stop() {
+        stopPresence()
         started = false
         flushPending()
         saveTask?.cancel()
