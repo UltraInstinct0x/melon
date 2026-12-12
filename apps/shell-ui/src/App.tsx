@@ -1158,7 +1158,10 @@ const PAGE_RADIUS = settings.pageCorners;
                   const id = e.dataTransfer.getData("text/melon-tab");
                   setEdge(null);
                   setDragTab(false);
-                  if (id && id !== p.tab) dispatch({ type: "split", id, target: p.tab, edge: side });
+                  if (!id || id === p.tab) return;
+                  // A Favorite split with a tab comes down from Favorites.
+                  if (tabs.tabs.find((t) => t.id === id)?.favorite) dispatch({ type: "reorder", id, favorite: false, pinned: false });
+                  dispatch({ type: "split", id, target: p.tab, edge: side });
                 }}
               />
             );

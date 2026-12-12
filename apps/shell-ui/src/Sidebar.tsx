@@ -449,6 +449,11 @@ export function Sidebar(props: Props) {
     detach(ids);
     dispatch({ type: "pinned.place", ids, container, before });
   };
+  /** A tab dropped on a row to split with it. A Favorite comes down from Favorites first, to where that row is. */
+  const splitWith = (id: string, target: string, edge: "left" | "right", comes: () => void) => {
+    if (tabs.tabs.find((t) => t.id === id)?.favorite) comes();
+    dispatch({ type: "split", id, target, edge });
+  };
   /** What follows `id` in its container's line, leaving out the ones moving (for a drop after it), if anything. */
   const itemAfter = (id: string, container: string | undefined, moving: readonly string[]) => {
     const line = containerItems(tabs, tabs.space, container).filter((x) => x === id || !moving.includes(x));
@@ -508,7 +513,7 @@ export function Sidebar(props: Props) {
         dragged = null;
         const ids = d.kind === "tabs" ? d.ids : [d.id];
         const own = line.kind === "tab" ? line.tab.id : line.folder.id;
-        if (line.kind === "tab" && zone === "middle" && d.kind === "tab") dispatch({ type: "split", id: d.id, target: line.tab.id, edge: leading ? "left" : "right" });
+        if (line.kind === "tab" && zone === "middle" && d.kind === "tab") splitWith(d.id, line.tab.id, leading ? "left" : "right", () => place([d.id], container, own));
         else if (line.kind === "folder" && zone === "middle") place(ids, line.folder.id, undefined);
         else if (zone === "before") place(ids, container, own);
         // Below an open folder's row: first inside it.
@@ -551,7 +556,7 @@ export function Sidebar(props: Props) {
         dragged = null;
         if (d.kind === "folder") return;
         if (zone === "middle" && d.kind === "tab") {
-          dispatch({ type: "split", id: d.id, target: lead.id, edge: leading ? "left" : "right" });
+          splitWith(d.id, lead.id, leading ? "left" : "right", () => dispatch({ type: "reorder", id: d.id, before: next, favorite: false, pinned: false }));
           return;
         }
         const before = zone === "before" ? lead.id : next;
