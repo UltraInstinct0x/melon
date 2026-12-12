@@ -5,9 +5,32 @@ import MelonKit
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    /// An iPad window wide enough for the sidebar layout (not a narrow Split View or Slide Over window, nor an iPhone).
+    private var isPadLayout: Bool { UIDevice.current.userInterfaceIdiom == .pad && sizeClass == .regular }
 
     var body: some View {
         @Bindable var model = model
+        Group {
+            if isPadLayout { padBody } else { phoneBody }
+        }
+        .onChange(of: isPadLayout, initial: true) { _, on in
+            model.padLayout = on
+            if on { model.isDrawerPresented = false }
+        }
+        .environment(\.padLayout, isPadLayout)
+        .preferredColorScheme(model.isPrivateSelected && model.currentRef?.isPrivate != false ? .dark : nil)
+        .background { KeyboardShortcuts() }
+        .modifier(VaultPrompts())
+    }
+
+    private var padBody: some View {
+        PadRootView()
+            .appSheets(when: false)
+    }
+
+    private var phoneBody: some View {
         ZStack {
             switch model.route {
             case .web(let ref):
@@ -38,11 +61,8 @@ struct RootView: View {
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.88), value: model.isDrawerPresented)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.86), value: model.isAddressEntryActive)
         .animation(.easeInOut(duration: 0.2), value: model.route)
-        .preferredColorScheme(model.isPrivateSelected && model.currentRef?.isPrivate != false ? .dark : nil)
         // The drawer is part of this view now, so menus in it present from here too.
         .appSheets(when: model.isDrawerPresented)
-        .background { KeyboardShortcuts() }
-        .modifier(VaultPrompts())
     }
 }
 
@@ -92,6 +112,12 @@ private struct KeyboardShortcuts: View {
                 .keyboardShortcut("[", modifiers: [.command, .shift])
             Button("Spaces") { if model.isDrawerPresented { model.isDrawerPresented = false } else { model.showDrawer() } }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
+            Button("Sidebar") { model.showDrawer() }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+            ForEach(1...9, id: \.self) { n in
+                Button("Tab \(n)") { model.openTab(number: n) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(n)")), modifiers: .command)
+            }
             Button("Open Location") { model.showSearch(newTab: false) }
                 .keyboardShortcut("l", modifiers: .command)
         }

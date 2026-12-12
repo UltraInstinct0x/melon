@@ -347,7 +347,8 @@ struct AddressEntryView: View {
     /// it or a swipe down puts it away.
     private func panel(_ suggestions: [Suggestion], theme: SpaceTheme) -> some View {
         let rows = text.trimmingCharacters(in: .whitespaces).isEmpty && !agentMode ? SuggestionEngine.recent(model: model) : suggestions
-        return ZStack(alignment: .bottom) {
+        let pad = model.padLayout
+        return ZStack(alignment: pad ? .top : .bottom) {
             Color.black.opacity(0.22).ignoresSafeArea()
                 .contentShape(.rect)
                 .onTapGesture { cancel() }
@@ -356,9 +357,11 @@ struct AddressEntryView: View {
                 .accessibilityLabel("Close the address panel")
                 .accessibilityAddTraits(.isButton)
             VStack(spacing: 0) {
-                Capsule().fill(.secondary.opacity(0.45)).frame(width: 38, height: 5)
-                    .padding(.top, 8).padding(.bottom, 4)
-                    .accessibilityHidden(true)
+                if !pad {
+                    Capsule().fill(.secondary.opacity(0.45)).frame(width: 38, height: 5)
+                        .padding(.top, 8).padding(.bottom, 4)
+                        .accessibilityHidden(true)
+                }
                 field(suggestions, theme: theme)
                     .padding(.top, -2)
                 toolStrip(theme)
@@ -374,13 +377,22 @@ struct AddressEntryView: View {
                 }
             }
             .padding(.bottom, 6)
-            .frame(maxWidth: .infinity)
+            .padding(.top, pad ? 6 : 0)
+            .frame(maxWidth: pad ? 680 : .infinity)
             .background {
-                UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32, style: .continuous)
-                    .fill(.regularMaterial)
-                    .shadow(color: .black.opacity(0.18), radius: 18, y: -4)
-                    .ignoresSafeArea(edges: .bottom)
+                if pad {
+                    // The iPad's command bar: a floating sheet of Liquid Glass near the top of the window.
+                    Color.clear.glassEffect(.regular, in: .rect(cornerRadius: 28, style: .continuous))
+                        .shadow(color: .black.opacity(0.22), radius: 28, y: 10)
+                } else {
+                    UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32, style: .continuous)
+                        .fill(.regularMaterial)
+                        .shadow(color: .black.opacity(0.18), radius: 18, y: -4)
+                        .ignoresSafeArea(edges: .bottom)
+                }
             }
+            .padding(.top, pad ? 56 : 0)
+            .padding(.horizontal, pad ? 16 : 0)
             .offset(y: max(0, panelDrag))
             .gesture(
                 DragGesture(minimumDistance: 8)

@@ -29,19 +29,20 @@ struct BrowserScreen: View {
         // no jump down), so nothing sits over the bottom of the page: buttons there, or a full-screen dialog's, stay
         // reachable.
         .overlay(alignment: .top) {
-            if page.chrome == .collapsed {
+            if page.chrome == .collapsed, !model.padLayout {
                 MiniAddressBar(page: page)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.38, dampingFraction: 0.86), value: page.chrome)
         .overlay(alignment: .bottom) {
-            BottomToolbar(page: page)
+            // The iPad has its toolbar along the top of the window (PadRootView).
+            if !model.padLayout { BottomToolbar(page: page) }
         }
         // Over the bar while it is up, else at the bottom of the page.
         .overlay(alignment: .bottom) {
             DownloadToast()
-                .padding(.bottom, page.chrome == .full ? 74 : 12)
+                .padding(.bottom, page.chrome == .full && !model.padLayout ? 74 : 12)
         }
         .downloadPrompt(model.downloads)
         .onAppear {

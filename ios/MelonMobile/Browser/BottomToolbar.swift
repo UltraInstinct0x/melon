@@ -236,7 +236,7 @@ struct BottomToolbar: View {
 }
 
 /// The page loading as a fill across the address bar (old Safari), fading out once it's done.
-private struct AddressProgress: View {
+struct AddressProgress: View {
     var progress: Double
     var loading: Bool
     var tint: Color

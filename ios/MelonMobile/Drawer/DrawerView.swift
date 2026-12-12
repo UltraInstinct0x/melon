@@ -11,9 +11,12 @@ struct DrawerView: View {
     var body: some View {
         let theme = model.theme(for: model.selectedSpaceId, system: systemScheme).effective(reduceTransparency: reduceTransparency)
         ZStack {
-            SpaceBackgroundView(theme: theme, overGlass: true)
-                .id(model.selectedSpaceId)
-                .transition(.opacity)
+            // The iPad sidebar sits on the window's own Space background (PadRootView).
+            if !model.padLayout {
+                SpaceBackgroundView(theme: theme, overGlass: true)
+                    .id(model.selectedSpaceId)
+                    .transition(.opacity)
+            }
             TabView(selection: pageSelection) {
                 ForEach(model.spaceIds, id: \.self) { id in
                     SpacePage(spaceId: id)
@@ -36,7 +39,7 @@ struct DrawerView: View {
             SpaceSelector()
                 .environment(\.colorScheme, theme.colorScheme)
         }
-        .onChange(of: model.selectedSpaceId) { if model.isDrawerPresented { Haptics.select() } }
+        .onChange(of: model.selectedSpaceId) { if model.isDrawerPresented || model.padLayout { Haptics.select() } }
         // Fold choices of Spaces that stopped syncing go too, once the list is current.
         .onChange(of: model.directory.spaces.map(\.id), initial: true) { _, ids in
             if case .upToDate = model.directory.syncStatus { model.folds.prune(keepingSpaces: Set(ids)) }
@@ -47,7 +50,7 @@ struct DrawerView: View {
     /// Private, entering Private): only a swipe while the drawer is up may change the selected Space.
     private var pageSelection: Binding<String> {
         Binding(get: { model.selectedSpaceId },
-                set: { id in if model.isDrawerPresented, model.spaceIds.contains(id) { model.selectedSpaceId = id } })
+                set: { id in if model.isDrawerPresented || model.padLayout, model.spaceIds.contains(id) { model.selectedSpaceId = id } })
     }
 }
 

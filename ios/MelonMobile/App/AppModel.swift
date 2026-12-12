@@ -82,6 +82,20 @@ final class AppModel {
         }
     }
     var isAddressEntryActive = true
+    /// The iPad layout is on (a regular-width window on an iPad): the Spaces drawer is a sidebar beside the page, not a
+    /// panel over it. Set by `RootView` from the window's size class, so a narrow Split View window keeps the phone layout.
+    var padLayout = false
+    /// The iPad sidebar is showing. Remembered between launches.
+    var padSidebarVisible: Bool = UserDefaults.standard.object(forKey: "pad.sidebar.visible") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(padSidebarVisible, forKey: "pad.sidebar.visible") }
+    }
+    /// The sidebar's width, dragged by its edge. Remembered between launches.
+    var padSidebarWidth: CGFloat = {
+        let w = UserDefaults.standard.double(forKey: "pad.sidebar.width")
+        return w >= 240 ? min(w, 460) : 320
+    }() {
+        didSet { UserDefaults.standard.set(Double(padSidebarWidth), forKey: "pad.sidebar.width") }
+    }
     /// The address field edits the current page (`false`) or opens a new tab (`true`).
     var addressOpensNewTab = true
     /// Bumped to put the keyboard in the address field (it may already be on screen).
@@ -187,9 +201,21 @@ final class AppModel {
         if !isDrawerPresented { addressFocusToken += 1 }
     }
 
+    /// ⌘1…⌘9: the nth tab of the Space on screen.
+    func openTab(number n: Int) {
+        let refs = tabOrder(spaceId: activeSpaceId)
+        guard n >= 1, n <= refs.count else { return }
+        open(refs[n - 1])
+    }
+
     /// Opens the drawer on the Space of what's on screen (it may have been left on another one).
     func showDrawer() {
         selectedSpaceId = activeSpaceId
+        // On the iPad the Spaces button shows or hides the sidebar (there is no panel to bring up).
+        if padLayout {
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) { padSidebarVisible.toggle() }
+            return
+        }
         isDrawerPresented = true
     }
 

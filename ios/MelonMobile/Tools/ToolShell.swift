@@ -23,9 +23,11 @@ struct ToolScreen: View {
 struct SpacesToolbarButton: ToolbarContent {
     @Environment(AppModel.self) private var model
     var body: some ToolbarContent {
+        // On the iPad the sidebar is the Spaces list: the button only shows while the sidebar is away.
         ToolbarItem(placement: .topBarLeading) {
+            if !model.padLayout || !model.padSidebarVisible {
             // One tap: the Spaces drawer. Two: a new tab on This Phone, address field open.
-            Image(systemName: "square.on.square")
+            Image(systemName: model.padLayout ? "sidebar.left" : "square.on.square")
                 .frame(width: 34, height: 34)
                 .contentShape(.rect)
                 .onTapGesture(count: 2) { model.quickPhoneTab() }
@@ -35,6 +37,7 @@ struct SpacesToolbarButton: ToolbarContent {
                 .accessibilityLabel("Spaces and tabs")
                 .accessibilityAction { model.showDrawer() }
                 .accessibilityAction(named: "New Tab on This Phone") { model.quickPhoneTab() }
+            }
         }
     }
 }
