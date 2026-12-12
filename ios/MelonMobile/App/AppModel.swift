@@ -146,7 +146,8 @@ final class AppModel {
 
     /// Spaces in the selector: This Phone, the synced ones, and Private while it's open.
     var spaceIds: [String] {
-        var ids = [Self.phoneSpaceId] + directory.spaces.map(\.id)
+        // The iPad has no This Phone Space while there are synced ones: its sidebar is where tabs live, in the Spaces.
+        var ids = (padLayout && !directory.spaces.isEmpty ? [] : [Self.phoneSpaceId]) + directory.spaces.map(\.id)
         if isPrivateActive { ids.append(Self.privateSpaceId) }
         return ids
     }
@@ -194,7 +195,9 @@ final class AppModel {
     /// The address panel for a new tab, over whatever is on screen (Arc's): the page, agent or tool stays under it, and
     /// dismissing the panel goes back to it. A new tab opens on This Phone unless a Space's own New Tab asked for that
     /// Space. With nothing on screen it is the full new-tab screen.
-    func newTabPanel(in spaceId: String = AppModel.phoneSpaceId) {
+    func newTabPanel(in requested: String? = nil) {
+        // Unasked, a new tab opens on This Phone; on the iPad, in the Space being used.
+        let spaceId = requested ?? (padLayout && spaceIds.contains(activeSpaceId) ? activeSpaceId : spaceIds.first ?? Self.phoneSpaceId)
         selectedSpaceId = spaceId
         addressOpensNewTab = true
         isAddressEntryActive = true
@@ -210,7 +213,7 @@ final class AppModel {
 
     /// Opens the drawer on the Space of what's on screen (it may have been left on another one).
     func showDrawer() {
-        selectedSpaceId = activeSpaceId
+        if spaceIds.contains(activeSpaceId) { selectedSpaceId = activeSpaceId }
         // On the iPad the Spaces button shows or hides the sidebar (there is no panel to bring up).
         if padLayout {
             withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) { padSidebarVisible.toggle() }

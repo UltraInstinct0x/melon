@@ -10,77 +10,101 @@ extension EnvironmentValues {
     }
 }
 
-/// The iPad's window, laid out like the Mac's: the Space's own background edge to edge, a floating Liquid Glass sidebar
-/// (the Spaces drawer's content) on the left, and the page or tool as a rounded card beside it, under a glass toolbar.
-/// The sidebar toggles from the toolbar, ⌃⌘S, or a swipe in from the left edge; its edge drags to resize it (and past
-/// the narrowest width, away).
+/// The iPad's window, laid out like the Mac's: the Space's own background edge to edge with the sidebar flat on it (the
+/// Space's tabs, its icons along the foot), the browser toolbar on the same background, and the page or tool as a rounded
+/// card below it. In a window too narrow to share (portrait) the sidebar floats over the page instead.
+/// The sidebar toggles from the toolbar, ⌃⌘S, or a swipe in from the left edge; its edge drags to resize it.
 struct PadRootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var systemScheme
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var widthAtDragStart: CGFloat?
+    /// The window is narrow (portrait, or a small Stage Manager window): the sidebar overlays the page.
+    @State private var floating = false
 
-    private static let gap: CGFloat = 10
-    private static let minWidth: CGFloat = 250
-    private static let maxWidth: CGFloat = 460
+    private static let gap: CGFloat = 8
+    private static let minWidth: CGFloat = 240
+    private static let maxWidth: CGFloat = 440
+    /// Windows narrower than this overlay the sidebar rather than sharing the width.
+    private static let sideBySide: CGFloat = 900
 
     var body: some View {
         let theme = (model.isPrivateSelected ? SpaceTheme.privateBrowsing : model.theme(for: model.selectedSpaceId, system: systemScheme))
             .effective(reduceTransparency: reduceTransparency)
-        ZStack(alignment: .leading) {
-            SpaceBackgroundView(theme: theme, overGlass: true)
-                .id(model.selectedSpaceId)
-                .transition(.opacity)
-                .ignoresSafeArea()
-            HStack(spacing: 0) {
-                if model.padSidebarVisible {
-                    PadSidebar(theme: theme)
-                        .frame(width: model.padSidebarWidth)
-                        .padding(.leading, Self.gap)
-                        .padding(.vertical, Self.gap)
-                        .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
-                    resizeHandle
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                SpaceBackgroundView(theme: theme)
+                    .id(model.selectedSpaceId)
+                    .transition(.opacity)
+                    .ignoresSafeArea()
+                HStack(spacing: 0) {
+                    if model.padSidebarVisible, !floating {
+                        PadSidebar(theme: theme)
+                            .frame(width: model.padSidebarWidth)
+                            .transition(reduceMotion ? .opacity : .move(edge: .leading).combined(with: .opacity))
+                        resizeHandle
+                    }
+                    PadContent(theme: theme, floating: floating)
+                        .padding(.leading, model.padSidebarVisible && !floating ? 0 : Self.gap)
                 }
-                PadContent(theme: theme)
-                    .padding(.trailing, Self.gap)
-                    .padding(.vertical, Self.gap)
-                    .padding(.leading, model.padSidebarVisible ? 0 : Self.gap)
+                if floating, model.padSidebarVisible {
+                    Color.black.opacity(0.28).ignoresSafeArea()
+                        .onTapGesture { withAnimation { model.padSidebarVisible = false } }
+                        .transition(.opacity)
+                        .accessibilityLabel("Close sidebar")
+                        .accessibilityAddTraits(.isButton)
+                    PadSidebar(theme: theme, floating: true)
+                        .frame(width: min(model.padSidebarWidth + 20, geo.size.width - 60))
+                        .padding(Self.gap)
+                        .transition(reduceMotion ? .opacity : .move(edge: .leading))
+                }
+                if !model.padSidebarVisible { edgeSwipe }
             }
-            if !model.padSidebarVisible { edgeSwipe }
+            .onChange(of: geo.size.width, initial: true) { old, width in
+                let narrow = width < Self.sideBySide
+                guard narrow != floating || old == width else { return }
+                floating = narrow
+                // The sidebar opens with the window wide, and stays out of the way of a narrow one.
+                model.padSidebarVisible = !narrow
+            }
+            .onChange(of: model.route) { _, _ in
+                if floating, model.padSidebarVisible { withAnimation { model.padSidebarVisible = false } }
+            }
+            .onChange(of: model.spaceIds, initial: true) { _, ids in
+                if !ids.contains(model.selectedSpaceId), let first = ids.first { model.selectedSpaceId = first }
+            }
         }
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.88), value: model.padSidebarVisible)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.selectedSpaceId)
     }
 
-    /// The strip between sidebar and page: drag it to resize; it is the cursor's resize target too.
+    /// The strip between sidebar and page: drag it to resize it (past the narrowest width it goes away).
     private var resizeHandle: some View {
         Color.clear
-            .frame(width: Self.gap + 4)
+            .frame(width: Self.gap + 2)
             .contentShape(.rect)
-            .overlay {
-                Capsule().fill(.secondary.opacity(0.35)).frame(width: 4, height: 36)
-            }
             .hoverEffect(.highlight)
             .gesture(
                 DragGesture(minimumDistance: 1, coordinateSpace: .global)
                     .onChanged { v in
                         let start = widthAtDragStart ?? model.padSidebarWidth
                         widthAtDragStart = start
-                        model.padSidebarWidth = min(Self.maxWidth, max(Self.minWidth - 30, start + v.translation.width))
+                        model.padSidebarWidth = min(Self.maxWidth, max(Self.minWidth - 40, start + v.translation.width))
                     }
-                    .onEnded { v in
-                        defer { widthAtDragStart = nil }
-                        if model.padSidebarWidth < Self.minWidth - 20 {
+                    .onEnded { _ in
+                        let start = widthAtDragStart ?? 280
+                        widthAtDragStart = nil
+                        if model.padSidebarWidth < Self.minWidth - 25 {
                             Haptics.tap()
-                            model.padSidebarWidth = widthAtDragStart ?? 320
+                            model.padSidebarWidth = start
                             withAnimation { model.padSidebarVisible = false }
                         } else {
                             model.padSidebarWidth = max(Self.minWidth, model.padSidebarWidth)
                         }
                     }
             )
-            .onTapGesture(count: 2) { model.padSidebarWidth = 320 }
+            .onTapGesture(count: 2) { model.padSidebarWidth = 280 }
             .accessibilityLabel("Resize sidebar")
             .accessibilityAdjustableAction { direction in
                 model.padSidebarWidth = min(Self.maxWidth, max(Self.minWidth, model.padSidebarWidth + (direction == .increment ? 30 : -30)))
@@ -108,61 +132,49 @@ struct PadRootView: View {
 
 // MARK: - Sidebar
 
-/// The sidebar: an address field to search or open a tab, then the Space's tabs (the drawer's pages) with the Space
-/// switcher along the bottom, all on one sheet of Liquid Glass tinted by the Space.
+/// The sidebar, flat on the Space's background as the Mac draws it: the toggle at its top, then the Space's favorites,
+/// name and tabs (the drawer's page), and the Spaces' icons along the foot. Floating over the page it gets a glass backing.
 private struct PadSidebar: View {
     var theme: SpaceTheme
+    var floating = false
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
-    private let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+    private let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
+            HStack {
+                Spacer()
                 Button { model.showDrawer() } label: {
                     Image(systemName: "sidebar.left")
-                        .font(.body.weight(.medium))
-                        .frame(width: 40, height: 40)
-                        .contentShape(.circle)
+                        .font(.body.weight(.regular))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 40, height: 36)
+                        .contentShape(.rect(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .hoverEffect(.lift)
+                .hoverEffect(.highlight)
                 .accessibilityLabel("Hide sidebar")
-                Button { model.newTabPanel(in: model.selectedSpaceId) } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").font(.subheadline.weight(.medium))
-                        Text("Search or enter address").lineLimit(1)
-                        Spacer(minLength: 0)
-                    }
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 14)
-                    .frame(maxWidth: .infinity, minHeight: 40)
-                    .contentShape(.capsule)
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .hoverEffect(.lift)
-                .accessibilityLabel("New tab")
+                .padding(.trailing, 6)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 12)
+            .padding(.top, 4)
             DrawerView()
         }
+        .environment(\.colorScheme, theme.colorScheme)
         .background {
-            if reduceTransparency {
-                SpaceBackgroundView.surface(theme.effective(reduceTransparency: true))
-            } else {
-                Color.clear
-                    .glassEffect(.regular.tint(SpaceBackgroundView.glassTint(theme)), in: shape)
-                    .environment(\.colorScheme, theme.glassScheme)
+            if floating {
+                if reduceTransparency {
+                    SpaceBackgroundView.surface(theme.effective(reduceTransparency: true))
+                } else {
+                    Color.clear
+                        .glassEffect(.regular.tint(SpaceBackgroundView.glassTint(theme)), in: shape)
+                        .environment(\.colorScheme, theme.glassScheme)
+                }
             }
         }
-        .clipShape(shape)
-        .shadow(color: .black.opacity(0.16), radius: 20, y: 4)
-        .environment(\.colorScheme, theme.colorScheme)
+        .clipShape(floating ? AnyShape(shape) : AnyShape(Rectangle()))
+        .shadow(color: .black.opacity(floating ? 0.3 : 0), radius: 24, y: 6)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sidebar")
     }
@@ -170,124 +182,119 @@ private struct PadSidebar: View {
 
 // MARK: - Content
 
-/// The page or tool as a rounded card, with the browser toolbar along its top.
+/// The toolbar and, under it, the page or tool as a rounded card.
 private struct PadContent: View {
     var theme: SpaceTheme
+    var floating: Bool
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+    private let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
     var body: some View {
-        ZStack {
-            Color(uiColor: .systemBackground)
-            VStack(spacing: 0) {
-                if case .web(let ref) = model.route {
-                    PadToolbar(page: model.page(for: ref))
-                    BrowserScreen(ref: ref)
-                        .transition(.opacity)
-                } else if case .tool(let tabId) = model.route {
-                    ToolScreen(tabId: tabId).id(tabId).transition(.opacity)
-                } else if case .notes(let spaceId) = model.route {
-                    NotesScreen(spaceId: spaceId).id(spaceId).transition(.opacity)
+        VStack(spacing: 0) {
+            PadToolbar(page: model.currentPage, theme: theme)
+                .environment(\.colorScheme, theme.colorScheme)
+            ZStack {
+                Color(uiColor: .systemBackground)
+                VStack(spacing: 0) {
+                    if case .web(let ref) = model.route {
+                        BrowserScreen(ref: ref).transition(.opacity)
+                    } else if case .tool(let tabId) = model.route {
+                        ToolScreen(tabId: tabId).id(tabId).transition(.opacity)
+                    } else if case .notes(let spaceId) = model.route {
+                        NotesScreen(spaceId: spaceId).id(spaceId).transition(.opacity)
+                    }
+                }
+                if model.isAddressEntryActive || model.route == nil {
+                    AddressEntryView()
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
+                        .zIndex(1)
                 }
             }
-            if model.isAddressEntryActive || model.route == nil {
-                AddressEntryView()
-                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
-                    .zIndex(1)
-            }
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
+            .padding([.trailing, .bottom], 8)
         }
-        .clipShape(shape)
-        .overlay { shape.strokeBorder(.white.opacity(0.10), lineWidth: 0.5) }
-        .shadow(color: .black.opacity(0.18), radius: 18, y: 6)
         .animation(.easeInOut(duration: 0.2), value: model.route)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.86), value: model.isAddressEntryActive)
     }
 }
 
-/// The toolbar over a page: sidebar, back, forward, reload, the address (tap to search; the page's load fills it), share,
-/// page options and a new tab, as Liquid Glass that merges as the buttons draw together.
+/// The browser toolbar, on the window's own background like the Mac's: sidebar (while it is away), back, forward, reload,
+/// the address on a quiet plate (tap to search; the load fills it), then share, page options and a new tab.
 private struct PadToolbar: View {
-    var page: WebPage
+    var page: WebPage?
+    var theme: SpaceTheme
     @Environment(AppModel.self) private var model
-    @Namespace private var glass
 
     var body: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
-                if !model.padSidebarVisible {
-                    barButton("sidebar.left", "Show sidebar", id: "side") { model.showDrawer() }
-                }
-                HStack(spacing: 2) {
-                    barButton("chevron.backward", "Back", id: "back", enabled: page.canGoBack, bare: true) { page.goBack() }
-                    barButton("chevron.forward", "Forward", id: "fwd", enabled: page.canGoForward, bare: true) { page.goForward() }
-                }
-                .glassEffect(.regular.interactive(), in: .capsule)
-                .glassEffectID("nav", in: glass)
-                barButton(page.isLoading ? "xmark" : "arrow.clockwise", page.isLoading ? "Stop" : "Reload", id: "reload") {
+        HStack(spacing: 2) {
+            if !model.padSidebarVisible {
+                button("sidebar.left", "Show sidebar") { model.showDrawer() }
+            }
+            if let page {
+                button("chevron.backward", "Back", enabled: page.canGoBack) { page.goBack() }
+                button("chevron.forward", "Forward", enabled: page.canGoForward) { page.goForward() }
+                button(page.isLoading ? "xmark" : "arrow.clockwise", page.isLoading ? "Stop" : "Reload") {
                     page.isLoading ? page.stop() : page.reload()
                 }
-                addressPill
-                if let url = page.url { ShareLink(item: url) { icon("square.and.arrow.up") }.buttonStyle(.plain).padCircle(glass, "share").accessibilityLabel("Share") }
-                barButton("ellipsis", "Page options", id: "menu") { model.sheet = .pageOptions }
-                barButton("plus", "New tab", id: "new") { model.newTabPanel(in: model.selectedSpaceId) }
             }
+            addressPlate
+                .padding(.horizontal, 8)
+            if let page, let url = page.url {
+                ShareLink(item: url) { glyph("square.and.arrow.up") }
+                    .buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel("Share")
+                button("slider.horizontal.3", "Page options") { model.sheet = .pageOptions }
+            }
+            button("plus", "New tab") { model.newTabPanel() }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 8)
+        .frame(height: 48)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
     }
 
-    private func icon(_ name: String) -> some View {
+    private func glyph(_ name: String) -> some View {
         Image(systemName: name)
-            .font(.body.weight(.medium))
-            .frame(width: 44, height: 44)
-            .contentShape(.circle)
+            .font(.body.weight(.regular))
+            .foregroundStyle(.secondary)
+            .frame(width: 40, height: 36)
+            .contentShape(.rect(cornerRadius: 10))
     }
 
-    private func barButton(_ symbol: String, _ label: String, id: String, enabled: Bool = true, bare: Bool = false,
-                           action: @escaping () -> Void) -> some View {
-        Button(action: action) { icon(symbol).opacity(enabled ? 1 : 0.35) }
+    private func button(_ symbol: String, _ label: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+        Button(action: action) { glyph(symbol).opacity(enabled ? 1 : 0.4) }
             .buttonStyle(.plain)
             .disabled(!enabled)
-            .padCircle(bare ? nil : glass, id)
+            .hoverEffect(.highlight)
             .accessibilityLabel(label)
     }
 
-    private var addressPill: some View {
-        Button { model.showSearch(newTab: false) } label: {
+    @ViewBuilder private var addressPlate: some View {
+        let host = page.map { $0.blockedHostLocalURL != nil ? URLInput.display($0.url) : $0.displayHost } ?? ""
+        Button { model.showSearch(newTab: page == nil) } label: {
             HStack(spacing: 6) {
-                if page.ref.isPrivate {
+                if page?.ref.isPrivate == true {
                     Image(systemName: "eye.slash").font(.caption.weight(.semibold))
-                } else if page.url?.scheme == "https" {
+                } else if page?.url?.scheme == "https" {
                     Image(systemName: "lock.fill").font(.caption2).foregroundStyle(.secondary)
                 }
-                Text(page.blockedHostLocalURL != nil ? URLInput.display(page.url) : (page.displayHost.isEmpty ? "Search or enter address" : page.displayHost))
+                Text(host.isEmpty ? "Search or enter address" : host)
                     .font(.callout.weight(.medium))
                     .lineLimit(1)
-                    .foregroundStyle(page.displayHost.isEmpty ? .secondary : .primary)
+                    .foregroundStyle(host.isEmpty ? .secondary : .primary)
             }
-            .padding(.horizontal, 16)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .contentShape(.capsule)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .contentShape(.rect(cornerRadius: 10))
         }
         .buttonStyle(.plain)
-        .background(AddressProgress(progress: page.progress, loading: page.isLoading, tint: model.activeTheme.accent))
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .glassEffectID("address", in: glass)
-        .hoverEffect(.highlight)
-        .accessibilityLabel("Address, \(page.displayHost.isEmpty ? "empty" : page.displayHost)")
-        .accessibilityHint("Double-tap to search or enter an address")
-    }
-}
-
-private extension View {
-    /// A circle of interactive glass that joins its neighbours in the toolbar's glass container.
-    @ViewBuilder func padCircle(_ ns: Namespace.ID?, _ id: String) -> some View {
-        if let ns {
-            self.glassEffect(.regular.interactive(), in: .circle).glassEffectID(id, in: ns).hoverEffect(.lift)
-        } else {
-            self.hoverEffect(.highlight)
+        .background {
+            RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.10))
+                .overlay(alignment: .leading) {
+                    if let page { AddressProgress(progress: page.progress, loading: page.isLoading, tint: theme.accent).clipShape(.rect(cornerRadius: 10)) }
+                }
         }
+        .hoverEffect(.highlight)
+        .accessibilityLabel("Address, \(host.isEmpty ? "empty" : host)")
+        .accessibilityHint("Double-tap to search or enter an address")
     }
 }

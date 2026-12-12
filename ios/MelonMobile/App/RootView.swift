@@ -17,7 +17,10 @@ struct RootView: View {
         }
         .onChange(of: isPadLayout, initial: true) { _, on in
             model.padLayout = on
-            if on { model.isDrawerPresented = false }
+            if on {
+                model.isDrawerPresented = false
+                if !model.spaceIds.contains(model.selectedSpaceId), let first = model.spaceIds.first { model.selectedSpaceId = first }
+            }
         }
         .environment(\.padLayout, isPadLayout)
         .preferredColorScheme(model.isPrivateSelected && model.currentRef?.isPrivate != false ? .dark : nil)

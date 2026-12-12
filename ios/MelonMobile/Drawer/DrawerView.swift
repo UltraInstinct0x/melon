@@ -17,17 +17,24 @@ struct DrawerView: View {
                     .id(model.selectedSpaceId)
                     .transition(.opacity)
             }
-            TabView(selection: pageSelection) {
-                ForEach(model.spaceIds, id: \.self) { id in
-                    SpacePage(spaceId: id)
-                        .tag(id)
-                        .environment(\.colorScheme, model.theme(for: id, system: systemScheme)
-                            .effective(reduceTransparency: reduceTransparency).colorScheme)
+            if model.padLayout {
+                // The sidebar shows one Space at a time; the switcher along its bottom changes it.
+                SpacePage(spaceId: model.selectedSpaceId)
+                    .id(model.selectedSpaceId)
+                    .transition(.opacity)
+            } else {
+                TabView(selection: pageSelection) {
+                    ForEach(model.spaceIds, id: \.self) { id in
+                        SpacePage(spaceId: id)
+                            .tag(id)
+                            .environment(\.colorScheme, model.theme(for: id, system: systemScheme)
+                                .effective(reduceTransparency: reduceTransparency).colorScheme)
+                    }
                 }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                // The pager is a scroll view too: its edge effect would blur each page's own header bar.
+                .scrollEdgeEffectHidden(true, for: .all)
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            // The pager is a scroll view too: its edge effect would blur each page's own header bar.
-            .scrollEdgeEffectHidden(true, for: .all)
         }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.selectedSpaceId)
         .overlay(alignment: .bottom) {
@@ -171,7 +178,7 @@ private struct RestingOffset: ViewModifier, Animatable {
 
 // MARK: - One Space
 
-private struct SpacePage: View {
+struct SpacePage: View {
     let spaceId: String
     @Environment(AppModel.self) private var model
     @State private var splitPicker: String?
@@ -186,12 +193,16 @@ private struct SpacePage: View {
 
     private var listPage: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                SpaceHeader(spaceId: spaceId)
-                    .padding(.top, 22)
+            VStack(alignment: .leading, spacing: model.padLayout ? 10 : 18) {
+                if model.padLayout {
+                    PadSpaceHeader(spaceId: spaceId)
+                } else {
+                    SpaceHeader(spaceId: spaceId)
+                        .padding(.top, 22)
+                }
                 syncedContent
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, model.padLayout ? 10 : 16)
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
@@ -210,11 +221,12 @@ private struct SpacePage: View {
 
     /// This Phone: pinned tabs up top, then every other tab as a vertical carousel, newest first. The
     /// header stays put as a bar; the cards scroll under it through the system's soft edge.
-    private var phonePage: some View {
+    private var phonePage: AnyView {
+        if model.padLayout { return AnyView(padPhonePage(private: false)) }
         let tabs = model.phone.sortedTabs
         let pinned = tabs.filter(\.pinned)
         let recent = tabs.filter { !$0.pinned }.sorted { $0.lastOpened > $1.lastOpened }
-        return VStack(spacing: 0) {
+        return AnyView(VStack(spacing: 0) {
             pageBar(count: recent.count, showsArchive: !model.phone.archive.isEmpty)
             // Favorites live on the New Tab page only, not in the tab switcher.
             TabCarousel(tabs: recent) {
@@ -223,6 +235,38 @@ private struct SpacePage: View {
                 }
             }
         }
+        .onAppear { model.snapshots.prune(keeping: Set(model.phone.tabs.map(\.id))) })
+    }
+
+    /// This Phone and Private on the iPad: the same flat rows as a synced Space, not the phone's card carousel.
+    private func padPhonePage(private isPrivate: Bool) -> some View {
+        let tabs = isPrivate ? model.privateTabs.sorted { $0.lastOpened > $1.lastOpened } : model.phone.sortedTabs
+        let pinned = isPrivate ? [] : tabs.filter(\.pinned)
+        let recent = isPrivate ? tabs : tabs.filter { !$0.pinned }.sorted { $0.lastOpened > $1.lastOpened }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                PadSpaceHeader(spaceId: spaceId)
+                if !pinned.isEmpty {
+                    DrawerSection(title: "Pinned") { ForEach(pinned) { PhoneTabRow(tab: $0, isPrivate: false) } }
+                }
+                DrawerSection(title: "Tabs") {
+                    NewTabRow(spaceId: spaceId)
+                    ForEach(recent) { PhoneTabRow(tab: $0, isPrivate: isPrivate) }
+                }
+                if isPrivate {
+                    Text("Not saved, synced or added to history. Closing Private Browsing clears its cookies and website data.")
+                        .font(.footnote).foregroundStyle(.secondary).padding(.horizontal, 10)
+                    Button(role: .destructive) { model.exitPrivate() } label: { Text("Close Private Browsing").font(.subheadline.weight(.semibold)) }
+                        .buttonStyle(.glass).padding(.horizontal, 10)
+                } else if !model.phone.archive.isEmpty {
+                    Button { model.sheet = .archive } label: { Label("Archive", systemImage: "archivebox").font(.subheadline) }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).padding(.horizontal, 10)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.bottom, 24)
+        }
+        .scrollIndicators(.hidden)
         .onAppear { model.snapshots.prune(keeping: Set(model.phone.tabs.map(\.id))) }
     }
 
@@ -266,9 +310,10 @@ private struct SpacePage: View {
     // MARK: Private
 
     /// Private: the same carousel, pictures kept in memory only; a note and the way out above the cards.
-    private var privatePage: some View {
+    private var privatePage: AnyView {
+        if model.padLayout { return AnyView(padPhonePage(private: true)) }
         let recent = model.privateTabs.sorted { $0.lastOpened > $1.lastOpened }
-        return VStack(spacing: 0) {
+        return AnyView(VStack(spacing: 0) {
             pageBar(count: recent.count, showsArchive: false)
             TabCarousel(tabs: recent, isPrivate: true) {
             HStack(alignment: .center, spacing: 12) {
@@ -285,7 +330,7 @@ private struct SpacePage: View {
             }
             .padding(.horizontal, 6)
             }
-        }
+        })
     }
 
     // MARK: Synced
@@ -336,7 +381,7 @@ private struct SpacePage: View {
 
 // MARK: - Header + menu
 
-private struct SpaceHeader: View {
+struct SpaceHeader: View {
     let spaceId: String
     @Environment(AppModel.self) private var model
 
@@ -490,11 +535,10 @@ struct SpaceMenu: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
-                .frame(width: 40, height: 40)
+                .frame(width: model.padLayout ? 30 : 40, height: model.padLayout ? 30 : 40)
                 .contentShape(.circle)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
+        .modifier(SpaceMenuStyle(flat: model.padLayout))
         .accessibilityLabel("\(model.name(for: spaceId)) options")
     }
 
@@ -523,7 +567,7 @@ struct SpaceMenu: View {
 
 // MARK: - Sections and rows
 
-private struct DrawerSection<Content: View>: View {
+struct DrawerSection<Content: View>: View {
     var title: String
     @ViewBuilder var content: Content
 
@@ -542,7 +586,7 @@ private struct DrawerSection<Content: View>: View {
 }
 
 /// The common look of a drawer row: glyph, title, the selected row on a soft glass plate.
-private struct RowChrome<Leading: View, Trailing: View>: View {
+struct RowChrome<Leading: View, Trailing: View>: View {
     var title: String
     var subtitle: String? = nil
     var selected: Bool
@@ -550,8 +594,31 @@ private struct RowChrome<Leading: View, Trailing: View>: View {
     @ViewBuilder var trailing: Trailing
     /// Grows with Dynamic Type so the row's symbol never spills over its title.
     @ScaledMetric(relativeTo: .body) private var leadingWidth = 22.0
+    @Environment(AppModel.self) private var model
 
     var body: some View {
+        if model.padLayout { flat } else { glassRow }
+    }
+
+    /// The iPad's row, as the Mac's sidebar draws it: compact, flat, the open tab on a soft plate.
+    private var flat: some View {
+        HStack(spacing: 10) {
+            leading.frame(width: 20)
+            Text(title).lineLimit(1)
+            Spacer(minLength: 4)
+            trailing
+        }
+        .font(.callout)
+        .padding(.horizontal, 10)
+        .frame(minHeight: 36)
+        .contentShape(.rect(cornerRadius: 10))
+        .background {
+            if selected { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.14)) }
+        }
+        .hoverEffect(.highlight)
+    }
+
+    private var glassRow: some View {
         HStack(spacing: 12) {
             leading.frame(width: leadingWidth)
             VStack(alignment: .leading, spacing: 1) {
@@ -795,7 +862,7 @@ private struct PinnedChips: View {
     }
 }
 
-private struct SyncedFavoritesStrip: View {
+struct SyncedFavoritesStrip: View {
     var tabs: [SyncedTab]
     @Environment(AppModel.self) private var model
 
@@ -819,7 +886,7 @@ private struct SyncedFavoritesStrip: View {
 /// The fixed bottom Space selector: icon + name per Space, the current one tinted with its accent. Tap a Space, or slide
 /// a finger sideways anywhere on the row: every 44 pt of travel moves one Space (right: next, left: previous), wherever
 /// the slide started (`SpaceScrub`). Each switch ticks (the drawer's selection haptic).
-private struct SpaceSelector: View {
+struct SpaceSelector: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Namespace private var glass
@@ -831,6 +898,36 @@ private struct SpaceSelector: View {
     @State private var slideEndedAt = Date.distantPast
 
     var body: some View {
+        if model.padLayout { padRow } else { phoneRow }
+    }
+
+    /// The iPad's switcher, as the Mac's sidebar foot: just the Spaces' icons in a row, the open one on a plate.
+    private var padRow: some View {
+        HStack(spacing: 4) {
+            ForEach(model.spaceIds, id: \.self) { id in
+                Button {
+                    withAnimation(reduceMotion ? nil : .snappy) { model.selectedSpaceId = id }
+                    Haptics.select()
+                } label: {
+                    icon(id, size: 17)
+                        .frame(width: 40, height: 36)
+                        .background {
+                            if id == model.selectedSpaceId { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.16)) }
+                        }
+                        .contentShape(.rect(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+                .hoverEffect(.highlight)
+                .accessibilityLabel(model.name(for: id))
+                .accessibilityAddTraits(id == model.selectedSpaceId ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+    }
+
+    private var phoneRow: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal) {
                 GlassEffectContainer(spacing: 8) {
@@ -1010,5 +1107,71 @@ private struct UndoCloseToast: View {
                 else { withAnimation(.spring(duration: 0.35, bounce: 0.3)) { dragY = 0 } }
             })
         .accessibilityElement(children: .contain)
+    }
+}
+
+// MARK: - iPad sidebar parts
+
+/// The ••• of a Space's header: a glass circle on the phone, a bare symbol in the iPad's flat sidebar.
+private struct SpaceMenuStyle: ViewModifier {
+    var flat: Bool
+    func body(content: Content) -> some View {
+        if flat { content.buttonStyle(.plain).foregroundStyle(.secondary).hoverEffect(.highlight) }
+        else { content.buttonStyle(.glass).buttonBorderShape(.circle) }
+    }
+}
+
+/// The Space's name over its tabs in the iPad sidebar, the way the Mac's sidebar heads a Space: icon, name, menu.
+struct PadSpaceHeader: View {
+    let spaceId: String
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button {
+                if model.directory.space(id: spaceId) != nil { model.sheet = .spaceSettings(spaceId) }
+            } label: {
+                HStack(spacing: 8) {
+                    switch spaceId {
+                    case AppModel.phoneSpaceId: Image(systemName: "iphone").frame(width: 22)
+                    case AppModel.privateSpaceId: Image(systemName: "eye.slash").frame(width: 22)
+                    default:
+                        let s = model.directory.space(id: spaceId)
+                        SpaceIcon(icon: s?.icon, image: s?.iconImage, name: s?.name ?? "", size: 16)
+                    }
+                    Text(model.name(for: spaceId)).font(.callout.weight(.semibold)).lineLimit(1)
+                    if let status = model.directory.space(id: spaceId).flatMap({ $0.hasNoFolder ? nil : model.directory.status(for: spaceId) }) {
+                        ConnectionDot(status: status)
+                    }
+                }
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 4)
+            SpaceMenu(spaceId: spaceId)
+        }
+        .padding(.horizontal, 10)
+        .frame(minHeight: 36)
+    }
+}
+
+/// A This Phone or Private tab as a flat sidebar row.
+private struct PhoneTabRow: View {
+    var tab: LocalTab
+    var isPrivate: Bool
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let ref: TabRef = isPrivate ? .privateTab(tab.id) : .phone(tab.id)
+        let title = model.title(for: ref)
+        Button { model.open(ref) } label: {
+            RowChrome(title: title.isEmpty ? URLInput.display(URL(string: tab.url)) : title, selected: model.currentRef == ref) {
+                Favicon(url: URL(string: tab.url), size: 18, allowsNetwork: !isPrivate)
+            } trailing: {
+                closeButton { model.close(ref) }
+            }
+        }
+        .buttonStyle(.plain)
+        .contextMenu { PhoneTabMenu(tab: tab) }
     }
 }

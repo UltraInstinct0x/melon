@@ -25,9 +25,9 @@ struct SpacesToolbarButton: ToolbarContent {
     var body: some ToolbarContent {
         // On the iPad the sidebar is the Spaces list: the button only shows while the sidebar is away.
         ToolbarItem(placement: .topBarLeading) {
-            if !model.padLayout || !model.padSidebarVisible {
+            if !model.padLayout {
             // One tap: the Spaces drawer. Two: a new tab on This Phone, address field open.
-            Image(systemName: model.padLayout ? "sidebar.left" : "square.on.square")
+            Image(systemName: "square.on.square")
                 .frame(width: 34, height: 34)
                 .contentShape(.rect)
                 .onTapGesture(count: 2) { model.quickPhoneTab() }
