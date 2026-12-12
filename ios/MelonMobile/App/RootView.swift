@@ -115,6 +115,8 @@ private struct KeyboardShortcuts: View {
                 .keyboardShortcut("[", modifiers: [.command, .shift])
             Button("Spaces") { if model.isDrawerPresented { model.isDrawerPresented = false } else { model.showDrawer() } }
                 .keyboardShortcut("s", modifiers: [.command, .shift])
+            Button("Split View") { model.togglePadSplit() }
+                .keyboardShortcut("\\", modifiers: .command)
             Button("Sidebar") { model.showDrawer() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
             ForEach(1...9, id: \.self) { n in

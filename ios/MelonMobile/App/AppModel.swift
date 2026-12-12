@@ -59,8 +59,42 @@ final class AppModel {
     private(set) var route: Route? {
         willSet { if route != newValue { snapshotCurrentPage() } }
         // Any switch but an address-bar swipe drops a pending swipe run (its tab isn't moved up).
-        didSet { if route != oldValue, !isSwipeSwitching { cancelSwipeRun() } }
+        didSet {
+            if route != oldValue, !isSwipeSwitching { cancelSwipeRun() }
+            // Opening what the other pane shows swaps them rather than showing it twice.
+            if padSplitOn, route != nil, route == padOther { padOther = oldValue }
+        }
     }
+    /// The iPad's split view is on: two panes side by side. `route` is the focused pane; `padOther` the other one's
+    /// content (nil: an empty pane waiting for a tab); `padFocusIsLeft` says which side the focused pane is on.
+    var padSplitOn = false
+    var padOther: Route?
+    var padFocusIsLeft = true
+
+    /// Turns the split on (beside the tab next to this one, if any) or off (the focused pane stays).
+    func togglePadSplit() {
+        if padSplitOn { padSplitOn = false; padOther = nil; padFocusIsLeft = true; return }
+        var other: Route?
+        for offset in [1, -1] {
+            if let n = neighbor(by: offset), n != currentRef { other = .web(n); break }
+        }
+        padOther = other
+        padFocusIsLeft = true
+        padSplitOn = true
+    }
+
+    /// Clicking the other pane makes it the focused one (the sidebar then opens tabs into it).
+    func focusOtherPane() {
+        guard padSplitOn else { return }
+        let r = route
+        route = padOther
+        padOther = r
+        padFocusIsLeft.toggle()
+        isAddressEntryActive = route == nil
+    }
+
+    /// Closes the split, keeping the pane the person was in.
+    func closePadSplit() { if padSplitOn { togglePadSplit() } }
     var isDrawerPresented = false {
         willSet {
             guard newValue && !isDrawerPresented else { return }
@@ -438,6 +472,7 @@ final class AppModel {
         pages.removeValue(forKey: ref)
         openers.removeValue(forKey: ref)
         lru.removeAll { $0 == ref }
+        if padOther == .web(ref) { padOther = nil }
         if currentRef == ref {
             // Arc Search: closing a tab shows its neighbour, or the fresh search when it was the last.
             let rest = order.filter { $0 != ref }
@@ -574,6 +609,7 @@ final class AppModel {
     func exitPrivate() {
         for t in privateTabs { pages.removeValue(forKey: .privateTab(t.id)); lru.removeAll { $0 == .privateTab(t.id) } }
         privateTabs.removeAll()
+        if case .web(let r)? = padOther, r.isPrivate { padOther = nil }
         if recentlyClosed?.isPrivate == true { recentlyClosed = nil }
         snapshots.removePrivate()
         isPrivateActive = false

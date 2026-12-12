@@ -190,33 +190,131 @@ private struct PadContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
+    /// The focused pane's share of the width when split.
+    @State private var fraction: CGFloat = 0.5
+    @State private var fractionAtDragStart: CGFloat?
+
     var body: some View {
         VStack(spacing: 0) {
             PadToolbar(page: model.currentPage, theme: theme)
                 .environment(\.colorScheme, theme.colorScheme)
             ZStack {
-                Color(uiColor: .systemBackground)
-                VStack(spacing: 0) {
-                    if case .web(let ref) = model.route {
-                        BrowserScreen(ref: ref).transition(.opacity)
-                    } else if case .tool(let tabId) = model.route {
-                        ToolScreen(tabId: tabId).id(tabId).transition(.opacity)
-                    } else if case .notes(let spaceId) = model.route {
-                        NotesScreen(spaceId: spaceId).id(spaceId).transition(.opacity)
-                    }
-                }
-                if model.isAddressEntryActive || model.route == nil {
+                if model.padSplitOn { splitPanes } else { pane(model.route, focused: true) }
+                // With a page in view the address field is a panel over the panes; with none it is that pane's own screen.
+                if model.route != nil, model.isAddressEntryActive {
                     AddressEntryView()
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
                         .zIndex(1)
                 }
             }
-            .clipShape(shape)
-            .overlay { shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5) }
             .padding([.trailing, .bottom], 8)
         }
         .animation(.easeInOut(duration: 0.2), value: model.route)
         .animation(reduceMotion ? .easeInOut(duration: 0.15) : .spring(response: 0.36, dampingFraction: 0.86), value: model.isAddressEntryActive)
+        .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.4, dampingFraction: 0.88), value: model.padSplitOn)
+    }
+
+    // MARK: Split
+
+    /// Two cards side by side with a draggable gap between them; the focused one has the Space's accent around it.
+    private var splitPanes: some View {
+        GeometryReader { geo in
+            let gap: CGFloat = 12
+            let usable = geo.size.width - gap
+            let focusedW = usable * fraction
+            let left = model.padFocusIsLeft
+            HStack(spacing: 0) {
+                pane(left ? model.route : model.padOther, focused: left)
+                    .frame(width: left ? focusedW : usable - focusedW)
+                divider(usable: usable)
+                    .frame(width: gap)
+                pane(left ? model.padOther : model.route, focused: !left)
+                    .frame(width: left ? usable - focusedW : focusedW)
+            }
+        }
+    }
+
+    private func divider(usable: CGFloat) -> some View {
+        Color.clear
+            .contentShape(.rect)
+            .overlay { Capsule().fill(.secondary.opacity(0.5)).frame(width: 4, height: 40) }
+            .hoverEffect(.highlight)
+            .gesture(
+                DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                    .onChanged { v in
+                        let start = fractionAtDragStart ?? fraction
+                        fractionAtDragStart = start
+                        let dx = v.translation.width / usable * (model.padFocusIsLeft ? 1 : -1)
+                        fraction = min(0.75, max(0.25, start + dx))
+                    }
+                    .onEnded { _ in fractionAtDragStart = nil }
+            )
+            .onTapGesture(count: 2) { withAnimation { fraction = 0.5 } }
+            .accessibilityLabel("Resize panes")
+            .accessibilityAdjustableAction { d in fraction = min(0.75, max(0.25, fraction + (d == .increment ? 0.05 : -0.05))) }
+    }
+
+    /// One pane: a page, a tool or Notes on a card. Split, it has a title strip with a close button, and the pane that
+    /// isn't focused takes a tap to become it.
+    @ViewBuilder private func pane(_ route: Route?, focused: Bool) -> some View {
+        let split = model.padSplitOn
+        VStack(spacing: 0) {
+            if split { paneHeader(route, focused: focused) }
+            ZStack {
+                Color(uiColor: .systemBackground)
+                switch route {
+                case .web(let ref)?: BrowserScreen(ref: ref).id(ref).transition(.opacity)
+                case .tool(let tabId)?: ToolScreen(tabId: tabId).id(tabId).transition(.opacity)
+                case .notes(let spaceId)?: NotesScreen(spaceId: spaceId).id(spaceId).transition(.opacity)
+                case nil:
+                    if focused { AddressEntryView() } else { emptyPane }
+                }
+                if split, !focused {
+                    // A tap (not a scroll or a link) makes this the focused pane.
+                    Color.black.opacity(0.001).contentShape(.rect).onTapGesture { model.focusOtherPane() }
+                        .accessibilityLabel("Focus this pane").accessibilityAddTraits(.isButton)
+                }
+            }
+        }
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(split && focused ? theme.accent.opacity(0.9) : .primary.opacity(0.08), lineWidth: split && focused ? 1.5 : 0.5)
+        }
+    }
+
+    private var emptyPane: some View {
+        ContentUnavailableView {
+            Label("Empty pane", systemImage: "rectangle.dashed")
+        } description: {
+            Text("Tap this pane, then choose a tab in the sidebar or search.")
+        }
+    }
+
+    private func paneHeader(_ route: Route?, focused: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(paneTitle(route)).font(.footnote.weight(.medium)).lineLimit(1)
+                .foregroundStyle(focused ? .primary : .secondary)
+            Spacer(minLength: 0)
+            Button { model.closePadSplit() } label: {
+                Image(systemName: "xmark").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    .frame(width: 28, height: 24).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .hoverEffect(.highlight)
+            .accessibilityLabel("Close split view")
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 28)
+        .background(Color(uiColor: .secondarySystemBackground))
+    }
+
+    private func paneTitle(_ route: Route?) -> String {
+        switch route {
+        case .web(let ref)?: let t = model.title(for: ref); return t.isEmpty ? (model.page(for: ref).displayHost) : t
+        case .tool(let id)?: return model.directory.tab(id: id).map { model.shownTitle($0) } ?? "Tab"
+        case .notes?: return "Notes"
+        case nil: return "New Tab"
+        }
     }
 }
 
@@ -245,6 +343,9 @@ private struct PadToolbar: View {
                 ShareLink(item: url) { glyph("square.and.arrow.up") }
                     .buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel("Share")
                 button("slider.horizontal.3", "Page options") { model.sheet = .pageOptions }
+            }
+            button(model.padSplitOn ? "rectangle.split.2x1.fill" : "rectangle.split.2x1", model.padSplitOn ? "Close split view" : "Split view") {
+                model.togglePadSplit()
             }
             button("plus", "New tab") { model.newTabPanel() }
         }
