@@ -70,13 +70,18 @@ const changed = () => {
 };
 
 /** A run's state as the Core reports it (AgentBadges.note). */
-export function note(id: string, state: string, spaceId?: string) {
+export function note(id: string, state: string, spaceId?: string, news?: boolean, attended?: boolean) {
   const prev = runStates.get(id);
-  if (prev && prev.state === state && (spaceId === undefined || prev.spaceId === spaceId)) return;
+  // Read on another device (the Core says so): the dot goes here too.
+  const cleared = news === false && unseen.delete(id);
+  if (prev && prev.state === state && (spaceId === undefined || prev.spaceId === spaceId)) {
+    if (cleared) changed();
+    return;
+  }
   runStates.set(id, { state, spaceId: spaceId ?? prev?.spaceId });
   if (prev?.state !== state) {
     if (BUSY.has(state)) unseen.delete(id);
-    else if (prev && BUSY.has(prev.state) && (state === "done" || state === "error") && !shownAnywhere(id))
+    else if (prev && BUSY.has(prev.state) && (state === "done" || state === "error") && !shownAnywhere(id) && !attended && news !== false)
       unseen.set(id, state === "error" ? FAILED : DONE);
   }
   changed();
@@ -158,6 +163,10 @@ interface RunWire {
   state?: string;
   spaceId?: string;
   title?: string;
+  /** The Core's word on it: a device that has the session open clears the news for all; absent from an older Core. */
+  unseen?: boolean;
+  /** A device is working in it now: nobody else is pinged. */
+  attended?: boolean;
 }
 interface Snapshot {
   agents?: RunWire[];
@@ -177,7 +186,7 @@ export function useAgentFeed(host: Host, shownRuns: readonly string[]) {
     const lastState = new Map<string, string>();
     const apply = (snap: Snapshot) => {
       for (const a of snap.agents ?? []) {
-        note(a.id, a.state ?? "running", a.spaceId);
+        note(a.id, a.state ?? "running", a.spaceId, a.unseen, a.attended);
         if (!lastState.has(a.id)) lastState.set(a.id, a.state ?? "running");
       }
     };
@@ -203,11 +212,12 @@ export function useAgentFeed(host: Host, shownRuns: readonly string[]) {
         case "agent.updated": {
           const run = p.run as RunWire | undefined;
           if (!run?.id) break;
-          note(run.id, run.state ?? "running", run.spaceId);
+          note(run.id, run.state ?? "running", run.spaceId, run.unseen, run.attended);
           const state = run.state ?? "running";
           if (lastState.get(run.id) === state) break;
           lastState.set(run.id, state);
-          if (!primary) break;
+          // Someone is working in it on a device: they have it in front of them, so no notification here.
+          if (!primary || run.attended) break;
           if (state === "waiting" || state === "error") host.send({ type: "app.notify", title: "Agent needs you", body: run.title ?? "Agent" });
           else if (state === "done") host.send({ type: "app.notify", title: "Agent finished", body: run.title ?? "Agent" });
           break;
