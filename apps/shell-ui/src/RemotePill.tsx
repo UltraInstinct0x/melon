@@ -93,18 +93,18 @@ export function RemotePill(props: {
 /** What a Space's connection is, on hover (ConnectionTipCard): the server, its state, how it's reached and what Melon is doing. */
 export function ConnectionTip({ conn, anchor, now, leaving }: { conn?: SpaceConnection | null; anchor: HTMLElement; now: number; leaving?: boolean }) {
   const card = useRef<HTMLDivElement>(null);
-  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+  const [at, setAt] = useState<{ left: number; top: number; maxWidth: number } | null>(null);
+  // The card stays inside the sidebar the pill is in: the UI draws it itself, with no overlay over the pages. (An overlay
+  // that lets the pointer through takes the pointer from the pill too, so moving on it closed the card and the label.)
   useLayoutEffect(() => {
     const a = anchor.getBoundingClientRect();
-    const w = card.current?.offsetWidth ?? 240;
-    setAt({ left: Math.min(Math.max(4, a.left + a.width / 2 - w / 2), window.innerWidth - w - 4), top: a.bottom + 6 });
+    const bounds = anchor.closest(".sidebar")?.getBoundingClientRect();
+    const lo = (bounds?.left ?? 0) + 6;
+    const hi = bounds?.right ?? window.innerWidth;
+    const room = Math.max(160, hi - lo - 6);
+    const w = Math.min(card.current?.offsetWidth ?? 240, room);
+    setAt({ left: Math.min(Math.max(lo, a.left + a.width / 2 - w / 2), hi - w - 6), top: a.bottom + 6, maxWidth: room });
   }, [anchor, conn]);
-  useEffect(() => {
-    window.dispatchEvent(new CustomEvent("melon-overlay-changed"));
-    return () => {
-      setTimeout(() => window.dispatchEvent(new CustomEvent("melon-overlay-changed")));
-    };
-  }, []);
   const color = stateColor(conn?.state) ?? "var(--m-color-text-muted)";
   const stateText = !conn
     ? "Checking…"
