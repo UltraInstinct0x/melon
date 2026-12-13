@@ -175,6 +175,8 @@ struct SidebarView: View {
                     }
                     .buttonStyle(ChromeButtonStyle(accentHex: spaceAccent))
                     .help("Hide Sidebar").accessibilityLabel("Hide Sidebar")
+                    // Downloads, right beside the toggle (Windows / Linux put it on the toggle's left).
+                    SidebarDownloadsButton(browser: browser, accentHex: spaceAccent).background(NoWindowDrag())
                     if chrome.fullScreen && !addressInSidebar { Spacer() }
                     if addressInSidebar {
                         Spacer(minLength: 0)
@@ -3566,14 +3568,38 @@ private struct WindowDragArea: NSViewRepresentable {
     }
 }
 
+/// Downloads, in the sidebar's top strip by the toggle: it shows with the first download, filled while one runs.
+private struct SidebarDownloadsButton: View {
+    @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
+    @ObservedObject private var downloads = DownloadsManager.shared
+    @ObservedObject var browser: BrowserModel
+    var accentHex: String?
+    @State private var anchor = PanelAnchor()
+
+    var body: some View {
+        if !downloads.items.isEmpty {
+            Button { DownloadsPopover.toggle(from: anchor, model: downloads, browser: browser, accentHex: accentHex) } label: {
+                Image(systemName: downloads.hasActive ? "arrow.down.circle.fill" : "arrow.down.circle")
+                    .font(.system(size: 12.5, weight: .medium))
+                    .foregroundStyle(downloads.hasActive ? Theme.frameText(accentHex) : Theme.frameText(accentHex).opacity(0.75))
+                    .frame(width: 28, height: 28).contentShape(Rectangle())
+                    .modifier(DownloadArrivalPulse(accent: Theme.accent(accentHex)))
+            }
+            .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
+            .background(PanelAnchorReader(anchor: anchor))
+            .onAppear { DownloadsPopover.currentAnchor = anchor }
+            .help("Downloads").accessibilityLabel("Downloads")
+            .accessibilityValue(downloads.hasActive ? "In progress" : "")
+        }
+    }
+}
+
 /// Back / forward / reload, when the address lives in the sidebar. Acts on the focused pane; a tool has no history and
 /// isn't reloadable, so these stay in place but dimmed.
 private struct SidebarNavCluster: View {
     @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     @ObservedObject var browser: BrowserModel
-    @ObservedObject private var downloads = DownloadsManager.shared
     var accentHex: String?
-    @State private var downloadsAnchor = PanelAnchor()
 
     private var id: UUID? { browser.activeTabId }
     private var info: TabInfo? { id.flatMap { browser.info($0) } }
@@ -3581,16 +3607,6 @@ private struct SidebarNavCluster: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if !downloads.items.isEmpty {
-                Button { DownloadsPopover.toggle(from: downloadsAnchor, model: downloads, browser: browser, accentHex: accentHex) } label: {
-                    icon(downloads.hasActive ? "arrow.down.circle.fill" : "arrow.down.circle", true)
-                        .modifier(DownloadArrivalPulse(accent: Theme.accent(accentHex)))
-                }
-                .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
-                .background(PanelAnchorReader(anchor: downloadsAnchor))
-                .onAppear { DownloadsPopover.currentAnchor = downloadsAnchor }
-                .help("Downloads").accessibilityLabel("Downloads")
-            }
             button("chevron.backward", "Back", !isTool && (info?.canGoBack ?? false)) {
                 if let id { if NavClick.wantsNewTab { browser.openHistoryInNewTab(id, offset: -1) } else { browser.back(id) } }
             }

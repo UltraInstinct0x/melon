@@ -3,7 +3,7 @@ import SwiftUI
 /// A single pane's INTEGRATED header: nav cluster + an address pill bound to THIS
 /// pane's tab, tinted with the active Space's frame color so it reads as window chrome (not a separate
 /// floating widget). Every pane has its own — so a 2-pane split shows two address bars. The focused
-/// pane also shows the action cluster (CWS add / downloads / extensions / split menu); a split pane also
+/// pane also shows the action cluster (CWS add / extensions / split menu); a split pane also
 /// shows a close-pane control. Back/forward expose the full session history on right-click (§5).
 /// Extra leading space the left-most pane header reserves while the sidebar is hidden: the traffic lights and the
 /// "Show Sidebar" button then sit over the content area's top-left, and the nav cluster must start after them.
@@ -16,7 +16,6 @@ final class ChromeInset: ObservableObject {
 struct PaneHeader: View {
     @ObservedObject var browser: BrowserModel
     @ObservedObject private var a11yState = A11yState.shared   // re-render on Increase Contrast / Reduce Motion toggles
-    @ObservedObject var downloads = DownloadsManager.shared
     @ObservedObject private var inset = ChromeInset.shared
     let tabId: UUID
     var openCommandBar: () -> Void
@@ -25,7 +24,6 @@ struct PaneHeader: View {
     var split = false
 
     @State private var capsuleHover = false
-    @State private var downloadsAnchor = PanelAnchor()
 
     private var info: TabInfo? { browser.info(tabId) }
     private var focused: Bool { browser.activeTabId == tabId }
@@ -62,7 +60,6 @@ struct PaneHeader: View {
                     capsule
                     if focused && !labelOnly {
                         if !compact {
-                            downloadsButton
                             // ONE split control: the create/axis menu when SOLO; the per-pane menu (below)
                             // when in a split — showing both at once was the duplicate split icon.
                             if !split { SplitMenuButton(browser: browser, tabId: tabId, accentHex: accent) }
@@ -247,24 +244,6 @@ struct PaneHeader: View {
     }
 
     // MARK: - Action cluster (focused pane)
-
-    @ViewBuilder private var downloadsButton: some View {
-        if !downloads.items.isEmpty {
-            Button { DownloadsPopover.toggle(from: downloadsAnchor, model: downloads, browser: browser, accentHex: accent) } label: {
-                Image(systemName: downloads.hasActive ? "arrow.down.circle.fill" : "arrow.down.circle")
-                    .font(.system(size: 13, weight: .medium)).frame(width: 30, height: 30)
-                    .foregroundStyle(downloads.hasActive ? Theme.frameText(accent) : Theme.frameTextMuted(accent))
-                    .contentShape(Rectangle())
-                    .modifier(DownloadArrivalPulse(accent: Theme.accent(accent)))
-            }
-            .buttonStyle(ChromeButtonStyle(accentHex: accent))
-            .background(PanelAnchorReader(anchor: downloadsAnchor))
-            .onAppear { if focused { DownloadsPopover.currentAnchor = downloadsAnchor } }
-            .accessibilityLabel("Downloads")
-            .accessibilityValue(downloads.hasActive ? "In progress" : "")
-            .help("Downloads")
-        }
-    }
 
     private func navButton(_ icon: String, _ enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
