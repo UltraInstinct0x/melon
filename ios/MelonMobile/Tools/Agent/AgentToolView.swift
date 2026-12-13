@@ -275,19 +275,20 @@ private struct AgentComposerBar: View {
             .accessibilityLabel("Stop the agent")
             .keyboardShortcut(".", modifiers: .command)
         } else if let alternate, canSend {
-            Menu {
+            // A plain button (tap sends the follow-up setting) with the other choices on a press and hold. A Menu with a
+            // primary action did nothing on a tap in the iPad's window.
+            Button(action: send) {
+                sendCircle(followUp?.wrappedValue == "steer" ? "arrow.up.forward" : "arrow.up", enabled: true)
+            }
+            .contextMenu {
                 Button(alternate.0, systemImage: alternate.0.hasPrefix("Steer") ? "arrow.up.forward.circle" : "text.append", action: alternate.1)
                 if let followUp {
                     Picker("Send While the Agent Works", selection: followUp) {
                         Label("Queues It", systemImage: "text.append").tag("queue")
                         Label("Steers the Turn", systemImage: "arrow.up.forward.circle").tag("steer")
                     }
-                    .pickerStyle(.menu)
+                    .pickerStyle(.inline)
                 }
-            } label: {
-                sendCircle(followUp?.wrappedValue == "steer" ? "arrow.up.forward" : "arrow.up", enabled: true)
-            } primaryAction: {
-                send()
             }
             .buttonStyle(.plain)
             .accessibilityLabel(followUp?.wrappedValue == "steer" ? "Steer" : "Queue")
@@ -542,11 +543,7 @@ private struct AgentTimelineList: View {
             .overlay(alignment: .bottom) {
                 Group {
                     if !following, !rows.isEmpty {
-                        Button {
-                            _ = tracker.follow.jumpToEnd()
-                            syncFollowing()
-                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { position.scrollTo(edge: .bottom) }
-                        } label: {
+                        Button { jumpToLatest() } label: {
                             Image(systemName: "arrow.down").font(.body.weight(.semibold)).frame(width: 40, height: 40)
                         }
                         .buttonStyle(.plain)
@@ -585,6 +582,20 @@ private struct AgentTimelineList: View {
                 }
             }
             .task { await demoScrollIfAsked(proxy) }
+        }
+    }
+
+    /// The arrow button: to the very end. An animated scroll to the end of a long list stops where the rows not yet laid
+    /// out were estimated to end, and the list then grew past it (the button seemed to do nothing). So it jumps like
+    /// sending a message does, and looks again as the rows settle, until the end is really in view.
+    private func jumpToLatest() {
+        perform(tracker.follow.jumpToEnd())
+        Task { @MainActor in
+            for ms in [60, 160, 320, 640] {
+                try? await Task.sleep(for: .milliseconds(ms))
+                guard tracker.follow.following, !tracker.follow.userScrolling, tracker.distance > 2 else { return }
+                perform(.scrollToEnd)
+            }
         }
     }
 
