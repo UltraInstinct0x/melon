@@ -27,7 +27,7 @@ struct PadRootView: View {
     private static let minWidth: CGFloat = 240
     private static let maxWidth: CGFloat = 440
     /// Windows narrower than this overlay the sidebar rather than sharing the width.
-    private static let sideBySide: CGFloat = 900
+    private static let sideBySide: CGFloat = 700
 
     var body: some View {
         let theme = (model.isPrivateSelected ? SpaceTheme.privateBrowsing : model.theme(for: model.selectedSpaceId, system: systemScheme))
@@ -79,6 +79,9 @@ struct PadRootView: View {
                 if !ids.contains(model.selectedSpaceId), let first = ids.first { model.selectedSpaceId = first }
             }
         }
+        // Bringing the sidebar in (button, shortcut, edge swipe) or working in it puts the keyboard away.
+        .onChange(of: model.padSidebarVisible) { _, _ in dismissKeyboard() }
+        .onChange(of: model.padPeek) { _, on in if on { dismissKeyboard() } }
         // The keyboard goes over the window rather than squeezing it (pages and tools keep clear of it themselves).
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.88), value: model.padSidebarVisible)
@@ -141,6 +144,10 @@ struct PadRootView: View {
 
 /// The sidebar, flat on the Space's background as the Mac draws it: the toggle at its top, then the Space's favorites,
 /// name and tabs (the drawer's page), and the Spaces' icons along the foot. Floating over the page it gets a glass backing.
+@MainActor func dismissKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+}
+
 private struct PadSidebar: View {
     var theme: SpaceTheme
     var floating = false
@@ -182,6 +189,10 @@ private struct PadSidebar: View {
         }
         .clipShape(floating ? AnyShape(shape) : AnyShape(Rectangle()))
         .shadow(color: .black.opacity(floating ? 0.3 : 0), radius: 24, y: 6)
+        .scrollDismissesKeyboard(.immediately)
+        // A touch or drag anywhere in the sidebar (a scroll, a row) puts the keyboard away.
+        .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { _ in dismissKeyboard() })
+        .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sidebar")
     }
@@ -329,6 +340,7 @@ private struct PadToolbar: View {
     var page: WebPage?
     var theme: SpaceTheme
     @Environment(AppModel.self) private var model
+    @State private var showOptions = false
 
     var body: some View {
         HStack(spacing: 2) {
@@ -342,12 +354,20 @@ private struct PadToolbar: View {
                     page.isLoading ? page.stop() : page.reload()
                 }
             }
-            addressPlate
-                .padding(.horizontal, 8)
+            // Only a web page has an address; a tool (terminal, agent, editor…) or Notes shows its name, as on the Mac.
+            Group {
+                if let name = toolName { toolLabel(name) } else { addressPlate }
+            }
+            .padding(.horizontal, 8)
             if let page, let url = page.url {
                 ShareLink(item: url) { glyph("square.and.arrow.up") }
                     .buttonStyle(.plain).hoverEffect(.highlight).accessibilityLabel("Share")
-                button("slider.horizontal.3", "Page options") { model.sheet = .pageOptions }
+                // A popover under the button, as on the Mac (a sheet on a screen this size is far from the finger).
+                button("slider.horizontal.3", "Page options") { showOptions = true }
+                    .popover(isPresented: $showOptions, arrowEdge: .top) {
+                        PageOptionsSheet().environment(model)
+                            .frame(minWidth: 380, idealWidth: 400, minHeight: 520, idealHeight: 620)
+                    }
             }
             button(model.padSplitOn ? "rectangle.split.2x1.fill" : "rectangle.split.2x1", model.padSplitOn ? "Close split view" : "Split view") {
                 model.togglePadSplit()
@@ -357,6 +377,23 @@ private struct PadToolbar: View {
         .padding(.horizontal, 8)
         .frame(height: 48)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private var toolName: String? {
+        switch model.route {
+        case .tool(let id)?: return model.directory.tab(id: id).map { model.shownTitle($0) } ?? "Tool"
+        case .notes?: return "Notes"
+        default: return nil
+        }
+    }
+
+    private func toolLabel(_ name: String) -> some View {
+        Text(name)
+            .font(.callout.weight(.medium))
+            .lineLimit(1)
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .accessibilityLabel(name)
     }
 
     private func glyph(_ name: String) -> some View {
