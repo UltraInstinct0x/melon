@@ -57,10 +57,17 @@
 }
 /* With the address in the sidebar, back/forward/reload share the top strip with the toggle. */
 .sidebar:has(> .side-toolbar) {
-  padding-top: 6px;
+  /* The first row is centred on the toggles' line (they sit 11 down, 28 tall). */
+  padding-top: 11px;
 }
 .sidebar > .side-toolbar {
   padding: 0 8px;
+  /* The Space's name follows the field closely: the strip above its row (Favorites' drop line) and the header's padding
+     already make a gap. */
+  margin-bottom: 0;
+}
+.sidebar:has(> .side-toolbar) .sb-head {
+  padding-top: 6px;
 }
 
 /* MARK: Space contents (slides on a Space switch) */
@@ -1167,6 +1174,10 @@
   top: 11px;
   right: 6px;
   z-index: 2;
+}
+.shell.collapsed.peek .sidebar .toggle.own.downloads-button {
+  left: auto;
+  right: 38px;
 }
 .shell.collapsed.peek .sidebar .toggle.own.menu-button {
   left: 8px;

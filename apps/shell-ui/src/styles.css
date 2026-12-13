@@ -222,6 +222,27 @@ input:focus-visible {
   display: grid;
   place-items: center;
 }
+/* Downloads: in the sidebar's top strip, to the left of the sidebar toggle (macOS has it to the right). With the sidebar hidden it
+   follows the pair by the window's edge. */
+.toggle.downloads-button {
+  left: calc(var(--sidebar-w, 240px) - 68px);
+  color: var(--soft);
+}
+.toggle.downloads-button.busy {
+  color: var(--text);
+}
+.shell.collapsed .toggle.downloads-button {
+  left: 72px;
+}
+.shell.collapsed.wb-left .toggle.downloads-button {
+  left: calc(72px + var(--wb-left-w, 100px));
+}
+.shell.collapsed.dl .titlebar {
+  padding-left: 98px;
+}
+.shell.collapsed.wb-left.dl .titlebar {
+  padding-left: calc(98px + var(--wb-left-w, 100px));
+}
 main {
   grid-column: 2;
   grid-row: 2;
@@ -1980,14 +2001,6 @@ main:has(.start, .history-page) {
 .side-toolbar .address:has(~ button[aria-label="Split View"]) {
   padding-right: 62px;
 }
-/* Downloads sits in the top strip before back, as SidebarNavCluster, not on a row of its own. */
-.side-toolbar > .downloads-button {
-  order: -1;
-  margin-left: 32px;
-}
-.side-toolbar:has(> .downloads-button) .controls {
-  margin-left: 0;
-}
 .side-toolbar .address {
   padding-right: 34px;
 }
@@ -1997,7 +2010,6 @@ main:has(.start, .history-page) {
   --strip: 34px;
   padding-top: var(--strip);
 }
-.shell.wb-left .side-toolbar > .downloads-button,
 .shell.wb-left .side-toolbar .controls {
   margin-left: 0;
 }

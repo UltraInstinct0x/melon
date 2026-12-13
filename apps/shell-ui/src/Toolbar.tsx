@@ -1,4 +1,4 @@
-import type { DownloadState, PageState } from "@melon/bridge";
+import type { PageState } from "@melon/bridge";
 import { cleanLink, type PaneEdge, type PaneNode, type TabsState } from "@melon/shell-model";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Icon } from "./icons.js";
@@ -25,13 +25,11 @@ export const ToolbarContext = createContext<ToolbarExtras>({ asking: false, spli
 interface Props {
   tabs: TabsState;
   page?: Partial<PageState & { progress: number }>;
-  downloads: readonly DownloadState[];
   extensions: readonly { id: string; name: string; icon: string; enabled?: boolean }[];
   runExtension(id: string, at: DOMRect): void;
   /** An extension button's right-click menu (Unpin from Toolbar, Open Side Panel, Options, Remove). */
   extensionMenu?(id: string, e: React.MouseEvent<HTMLElement>): void;
   showControls(): void;
-  showDownloads(): void;
   editAddress(): void;
   navigate(type: "page.back" | "page.forward" | "page.reload" | "page.stop"): void;
   menu(at: { clientX: number; clientY: number }, entries: MenuEntry[]): void;
@@ -127,7 +125,7 @@ function useLoadFill(loading: boolean) {
   return shown;
 }
 
-/** The pane header of the tab in front, as macOS's PaneHeader: back, forward, reload, the address capsule, downloads,
+/** The pane header of the tab in front, as macOS's PaneHeader: back, forward, reload, the address capsule,
  * Split View, pinned extensions and the controls button. */
 export function Toolbar(props: Props) {
   const { tabs, page } = props;
@@ -145,16 +143,6 @@ export function Toolbar(props: Props) {
   const loading = !!page?.loading && !tool;
   const fill = useLoadFill(loading);
   const progress = page?.progress;
-  const busy = props.downloads.some((d) => d.state === "active");
-  // A new download pops the button and rings it (DownloadArrivalPulse).
-  const [arrived, setArrived] = useState(0);
-  const seen = useRef(new Set(props.downloads.map((d) => d.id)));
-  useEffect(() => {
-    const fresh = props.downloads.some((d) => !seen.current.has(d.id));
-    for (const d of props.downloads) seen.current.add(d.id);
-    if (!fresh) return;
-    setArrived((n) => n + 1);
-  }, [props.downloads]);
   const parts = web ? addressParts(url) : undefined;
   const at = (e: React.MouseEvent) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -240,18 +228,6 @@ export function Toolbar(props: Props) {
         </span>
         <span className="slot" />
       </div>
-      {props.downloads.length > 0 && (
-        <button
-          key={arrived}
-          aria-label="Downloads"
-          title="Downloads"
-          className={`downloads-button${busy ? " busy" : ""}${arrived ? " arrived" : ""}`}
-          onClick={props.showDownloads}
-        >
-          <Icon name={busy ? "arrow.down.circle.fill" : "arrow.down.circle"} size={13} weight="medium" />
-          <span className="ring" />
-        </button>
-      )}
       {/* In a split the sidebar's field shows its mini map instead, and splits are made from the pane labels. */}
       {!extras.split && (
         <button

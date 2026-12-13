@@ -1,4 +1,4 @@
-import type { DownloadState, PageState } from "@melon/bridge";
+import type { PageState } from "@melon/bridge";
 import { containerItems, isAwayFromHome, leaves, NO_SELECTION, onScreen, prune, select, selectedInOrder, splitHolding, splitLabel, type Folder, type Selection, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -77,8 +77,6 @@ interface Props {
   menu(at: { clientX: number; clientY: number }, entries: MenuEntry[]): void;
   /** What the context menus run (menus/contextMenus.ts); the sidebar adds its own rename and new-folder rows. */
   menus: MenuContext;
-  downloads: readonly DownloadState[];
-  showDownloads(): void;
 }
 
 /** The host in full colour, the path dimmed, like the macOS address bar. */

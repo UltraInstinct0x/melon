@@ -22,7 +22,6 @@ import { SpaceDeleteDialog } from "./SpaceDeleteDialog.js";
 import { accentRGB, css, DEFAULT_BACKGROUND, effectiveBackground, frameColor, grainImage, meshPalette, pageBackdropColor, panelTint, parseBackground, setDesktopBlurred, surfaceFor, useReducedTransparency } from "./spaceBackground.js";
 import { callCore } from "./core.js";
 import { ApprovalStack, SshPasswordDialog, useRemoteAsks } from "./RemoteApprovals.js";
-import { CONNECTION_TIP } from "./RemotePill.js";
 import { followRemoteStatus, refreshRemoteStatus, setSpaceConnected, useRemoteConn } from "./remoteStatus.js";
 import { PageControls } from "./PageControls.js";
 import { applyBlocking, isBlockingOn, setBlockingFor } from "./contentBlocker.js";
@@ -49,6 +48,7 @@ import { needsOnboarding, Onboarding } from "./Onboarding.js";
 import { track } from "./telemetry.js";
 import { FindBar } from "./FindBar.js";
 import { ToolbarContext, useHistoryMenu } from "./Toolbar.js";
+import { DownloadsToggle } from "./DownloadsToggle.js";
 import { internalPage, isShellURL, isStartURL, isToolURL, shellTitle, toolFor, toolURL } from "./tools.js";
 import { HistoryPage } from "./HistoryPage.js";
 import { applyBookmarks, type BookmarkImport } from "./bookmarkImport.js";
@@ -90,7 +90,7 @@ const archiveAt = () => {
   return { left: a.right + 8, bottom: window.innerHeight - a.bottom };
 };
 const anchorFor = (selector: string, width: number) => {
-  const el = [...document.querySelectorAll<HTMLElement>(selector)].find((e) => e.getBoundingClientRect().width > 0);
+  const el = [...document.querySelectorAll<HTMLElement>(selector)].find((e) => e.getBoundingClientRect().width > 0 && getComputedStyle(e).visibility !== "hidden");
   if (!el) return undefined;
   const a = el.getBoundingClientRect();
   const margin = 8;
@@ -526,7 +526,7 @@ const PAGE_RADIUS = settings.pageCorners;
     // A beat for the Downloads button to appear (it shows with the first download). Not cleared by the next progress
     // report, which comes sooner.
     setTimeout(() => {
-      const button = [...document.querySelectorAll<HTMLElement>(".downloads-button")].find((b) => b.getBoundingClientRect().width > 0);
+      const button = [...document.querySelectorAll<HTMLElement>(".downloads-button")].find((b) => b.getBoundingClientRect().width > 0 && getComputedStyle(b).visibility !== "hidden");
       if (!button) return;
       const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
       arrivalHover.current = false;
@@ -573,7 +573,7 @@ const PAGE_RADIUS = settings.pageCorners;
     // The region overlay is over the whole window, the page clear beneath it (RegionSelectWindow).
     if (capture === "region") return command({ type: "overlay.set", up: true });
     const hud = quitHud ? document.querySelector<HTMLElement>(".quit-hud") : null;
-    const box = hud ?? (welcome || picker || feedback || checkIn ? card.current : barOpen ? (barBox.current ?? barPanel.current) : dragTab ? content.current : (card.current ?? (peek ? document.querySelector<HTMLElement>(".sidebar.floating") : (document.getElementById(CONNECTION_TIP) ?? hoverPill.current))));
+    const box = hud ?? (welcome || picker || feedback || checkIn ? card.current : barOpen ? (barBox.current ?? barPanel.current) : dragTab ? content.current : (card.current ?? (peek ? document.querySelector<HTMLElement>(".sidebar.floating") : hoverPill.current)));
     if (!box) return command({ type: "overlay.set", up: false });
     command({
       type: "overlay.set",
@@ -584,8 +584,6 @@ const PAGE_RADIUS = settings.pageCorners;
       ...(arrivalUp ? { focus: false } : {}),
       // The link pill is only shown: the page under it keeps the mouse and the keyboard.
       ...(box === hoverPill.current ? { focus: false, passthrough: true } : {}),
-      // So is the connection card under the sidebar's pill (a tooltip).
-      ...(box.id === CONNECTION_TIP ? { focus: false, passthrough: true } : {}),
     });
   }, [command, barOpen, askId, panel, finding, showSettings, area, dragTab, switcher, welcome, anchor, peek, showArrival && arrival?.phase, !!quitHud, capture, picker, !!feedback, checkIn, editPinned, clearAsk, !!appAsk, prompts.active, translator.active, hoverURL, overlayTick, askDelete, !!notice.dialog]);
 
@@ -857,7 +855,7 @@ const PAGE_RADIUS = settings.pageCorners;
 
   return (
     <div
-      className={`shell${welcome ? " guide" : ""}${split && HEADER > 0 ? " split" : ""}${headless ? (windowState?.platform === "linux" && !buttonLayout(windowState.buttons).right.length ? " headless flush" : " headless") : ""}${shown ? "" : " empty"}${collapsed ? " collapsed" : ""}${collapsed && peek ? " peek" : ""}${desktopBlurred ? "" : " no-blur"}${windowState?.platform === "linux" ? ` linux${buttonLayout(windowState.buttons).left.length ? " wb-left" : ""}` : ""}${surface.dark ? " light" : ""} bg-${background.style} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
+      className={`shell${downloads.length ? " dl" : ""}${welcome ? " guide" : ""}${split && HEADER > 0 ? " split" : ""}${headless ? (windowState?.platform === "linux" && !buttonLayout(windowState.buttons).right.length ? " headless flush" : " headless") : ""}${shown ? "" : " empty"}${collapsed ? " collapsed" : ""}${collapsed && peek ? " peek" : ""}${desktopBlurred ? "" : " no-blur"}${windowState?.platform === "linux" ? ` linux${buttonLayout(windowState.buttons).left.length ? " wb-left" : ""}` : ""}${surface.dark ? " light" : ""} bg-${background.style} tabs-${settings.tabPill} rows-${settings.tabDensity}`}
       style={
         {
           "--accent": preview ? hexColor(preview.accent) : accentOf(space),
@@ -911,6 +909,7 @@ const PAGE_RADIUS = settings.pageCorners;
         >
           <MenuFace />
         </button>
+        <DownloadsToggle downloads={downloads} show={() => setShowDownloads((open) => !open)} />
         <WindowButtons host={host} maximized={maximized} platform={windowState?.platform} buttons={windowState?.buttons} side="right" />
       </header>
       <WindowButtons host={host} maximized={maximized} platform={windowState?.platform} buttons={windowState?.buttons} side="left" />
@@ -940,6 +939,7 @@ const PAGE_RADIUS = settings.pageCorners;
               <button className="toggle own" aria-label="Show sidebar" onClick={() => setCollapsed(false)}>
                 <Icon name="sidebar.left" />
               </button>
+              <DownloadsToggle own downloads={downloads} show={() => setShowDownloads((open) => !open)} />
             </>
           }
           unfloat={() => setPeek(false)}
@@ -992,8 +992,6 @@ const PAGE_RADIUS = settings.pageCorners;
           split={splitWithPrevious}
           reload={(id) => command({ type: "page.reload", page: id })}
           devtools={(id) => command({ type: "page.devtools", page: id })}
-          downloads={downloads}
-          showDownloads={() => setShowDownloads((open) => !open)}
           showArchive={() => setShowArchive((open) => !open)}
           showControls={() => {
             if (activeId) command({ type: "page.zoom", page: activeId, action: "refresh" });

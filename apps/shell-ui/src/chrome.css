@@ -455,12 +455,6 @@
   height: 16px;
 }
 /* Downloads: arrow.down.circle, filled while one is running; it pops and rings when one arrives (DownloadArrivalPulse). */
-.toolbar .downloads-button {
-  color: var(--fr-muted);
-}
-.toolbar .downloads-button.busy {
-  color: var(--fr-text);
-}
 .downloads-button .ring {
   position: absolute;
   inset: 7px;
