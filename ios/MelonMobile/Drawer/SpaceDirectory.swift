@@ -126,6 +126,23 @@ final class DemoSpaceDirectory: SpaceDirectory {
             SyncedTab(id: "w6", spaceId: "web", content: .web(url: "https://en.wikipedia.org/wiki/Watermelon"), title: "Watermelon — Wikipedia", order: 2),
         ]
         splits = ["sp1": SplitLayout(id: "sp1", spaceId: "melon", tree: .split(vertical: false, children: [.leaf(tabId: "t3"), .leaf(tabId: "w2")], fractions: [0.5, 0.5]))]
+        #if DEBUG
+        // `MELON_DEMO_MANY=1`: a dozen more Spaces and dozens of tabs, to try the sidebar with a crowded account.
+        if ProcessInfo.processInfo.environment["MELON_DEMO_MANY"] == "1" {
+            let looks = ["glass dark noise=0.00 see=0.45", "glass light noise=0.00 see=0.40", "flat dark noise=0.20 see=0.50"]
+            let icons = ["🌸", "🐙", "🦙", "🎨", "📦", "🔭", "🧪", "🛠️", "📚", "🚀", "🎬", "🧭"]
+            let hues = ["C26D5C", "5C9DC2", "7BA65C", "A65CA0", "C2A25C", "5CC2B0"]
+            for (i, icon) in icons.enumerated() {
+                spaces.append(SyncedSpace(id: "x\(i)", name: "Space \(i + 5)", icon: icon, accent: hues[i % hues.count], background: looks[i % looks.count],
+                                          order: Double(10 + i), ownerDeviceId: "mac", environment: .local))
+                statuses["x\(i)"] = .connected(route: .direct)
+            }
+            for i in 0..<40 {
+                allTabs.append(SyncedTab(id: "m\(i)", spaceId: "melon", content: .web(url: "https://example.com/page/\(i)"),
+                                         title: "Long tab title number \(i) about nothing in particular", order: Double(100 + i)))
+            }
+        }
+        #endif
         // The remote Space ("server") has no status yet: available on all devices, not connected before its first open.
         statuses = ["melon": .connected(route: .direct), "web": .connected(route: .tunnel)]
     }

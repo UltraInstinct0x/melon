@@ -249,6 +249,13 @@ struct AddressEntryView: View {
         Group {
             if inPanel {
                 panel(suggestions, theme: theme)
+            } else if model.padLayout {
+                // The iPad's start page has no field of its own: the toolbar's address plate opens the command bar.
+                ZStack {
+                    background(theme)
+                    StartContent(theme: theme, hero: hero, heroPaused: heroPaused) { focused = false }
+                        .environment(\.colorScheme, onSpaceSurface ? theme.colorScheme : systemScheme)
+                }
             } else {
                 ZStack {
                     background(theme)
@@ -275,20 +282,8 @@ struct AddressEntryView: View {
         .onChange(of: model.addressFocusToken) { _, _ in
             if model.addressOpensNewTab { text = ""; failure = nil; agentMode = false }
         }
-        .onAppear {
-            if !model.addressOpensNewTab, let url = model.currentPage?.url {
-                text = url.absoluteString
-                // After the field takes focus (focusing puts the caret at the end): all of it selected.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    if !model.addressOpensNewTab, text == url.absoluteString { selection = TextSelection(range: text.startIndex..<text.endIndex) }
-                }
-            } else { text = "" }
-            panelDrag = 0
-            highlighted = 0
-            agentMode = false
-            failure = nil
-            focused = !model.isDrawerPresented
-        }
+        .onAppear { begin() }
+        .onChange(of: model.padCommandBar) { _, on in if on { begin() } else { focused = false } }
         .onChange(of: text) { _, new in
             if settingCompletion { settingCompletion = false; return }
             highlighted = 0; failure = nil
@@ -341,7 +336,7 @@ struct AddressEntryView: View {
 
     /// Something is on screen (a page, an agent, a tool): the field comes up as a panel over it rather than a screen of
     /// its own, so what was open stays where it was under it (Arc's).
-    private var inPanel: Bool { model.route != nil }
+    private var inPanel: Bool { model.padLayout ? model.padCommandBar : model.route != nil }
 
     /// Arc's address panel: the field at its top, what it suggests under it, over the page (dimmed above it). A tap above
     /// it or a swipe down puts it away.
@@ -662,9 +657,26 @@ struct AddressEntryView: View {
     }
 
     private func cancel() {
-        guard model.route != nil else { focused = false; return }
         focused = false
+        if model.padLayout { model.padCommandBar = false; return }
+        guard model.route != nil else { return }
         model.isAddressEntryActive = false
+    }
+
+    /// The field comes up: an address being edited is prefilled and selected, a new tab starts empty, and the keyboard opens.
+    private func begin() {
+            if !model.addressOpensNewTab, let url = model.currentPage?.url {
+                text = url.absoluteString
+                // After the field takes focus (focusing puts the caret at the end): all of it selected.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                    if !model.addressOpensNewTab, text == url.absoluteString { selection = TextSelection(range: text.startIndex..<text.endIndex) }
+                }
+            } else { text = "" }
+            panelDrag = 0
+            highlighted = 0
+            agentMode = false
+            failure = nil
+            focused = !model.isDrawerPresented
     }
 }
 

@@ -615,6 +615,7 @@ struct RowChrome<Leading: View, Trailing: View>: View {
         .background {
             if selected { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.14)) }
         }
+        .contentShape(.hoverEffect, .rect(cornerRadius: 10))
         .hoverEffect(.highlight)
     }
 
@@ -902,28 +903,52 @@ struct SpaceSelector: View {
     }
 
     /// The iPad's switcher, as the Mac's sidebar foot: just the Spaces' icons in a row, the open one on a plate.
+    @State private var moreBefore = false
+    @State private var moreAfter = false
+
     private var padRow: some View {
-        HStack(spacing: 4) {
-            ForEach(model.spaceIds, id: \.self) { id in
-                Button {
-                    withAnimation(reduceMotion ? nil : .snappy) { model.selectedSpaceId = id }
-                    Haptics.select()
-                } label: {
-                    icon(id, size: 17)
-                        .frame(width: 40, height: 36)
-                        .background {
-                            if id == model.selectedSpaceId { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.16)) }
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal) {
+                HStack(spacing: 4) {
+                    ForEach(model.spaceIds, id: \.self) { id in
+                        Button {
+                            withAnimation(reduceMotion ? nil : .snappy) { model.selectedSpaceId = id }
+                            Haptics.select()
+                        } label: {
+                            icon(id, size: 17)
+                                .frame(width: 40, height: 36)
+                                .background {
+                                    if id == model.selectedSpaceId { RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.16)) }
+                                }
+                                .contentShape(.rect(cornerRadius: 10))
+                                // The pointer's highlight hugs the 40×36 plate, not the icon with its status dot hanging off a corner.
+                                .contentShape(.hoverEffect, .rect(cornerRadius: 10))
                         }
-                        .contentShape(.rect(cornerRadius: 10))
+                        .buttonStyle(.plain)
+                        .hoverEffect(.highlight)
+                        .id(id)
+                        .accessibilityLabel(model.name(for: id))
+                        .accessibilityAddTraits(id == model.selectedSpaceId ? .isSelected : [])
+                    }
                 }
-                .buttonStyle(.plain)
-                .hoverEffect(.highlight)
-                .accessibilityLabel(model.name(for: id))
-                .accessibilityAddTraits(id == model.selectedSpaceId ? .isSelected : [])
+                .padding(.horizontal, 10)
             }
-            Spacer(minLength: 0)
+            // Ten or more Spaces scroll along the foot (they never widen the sidebar), fading out at the edge that has more.
+            .scrollIndicators(.hidden)
+            .frame(maxWidth: .infinity)
+            .onScrollGeometryChange(for: [Bool].self) { g in
+                [g.contentOffset.x > 1, g.contentOffset.x + g.containerSize.width < g.contentSize.width - 1]
+            } action: { _, edges in moreBefore = edges[0]; moreAfter = edges[1] }
+            .mask {
+                HStack(spacing: 0) {
+                    LinearGradient(colors: [moreBefore ? .clear : .black, .black], startPoint: .leading, endPoint: .trailing).frame(width: 24)
+                    Color.black
+                    LinearGradient(colors: [.black, moreAfter ? .clear : .black], startPoint: .leading, endPoint: .trailing).frame(width: 24)
+                }
+            }
+            .onChange(of: model.selectedSpaceId) { _, id in withAnimation { proxy.scrollTo(id, anchor: .center) } }
+            .onAppear { proxy.scrollTo(model.selectedSpaceId, anchor: .center) }
         }
-        .padding(.horizontal, 10)
         .padding(.vertical, 6)
     }
 

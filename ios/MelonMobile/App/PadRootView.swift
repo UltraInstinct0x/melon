@@ -48,9 +48,9 @@ struct PadRootView: View {
                     PadContent(theme: theme, floating: floating)
                         .padding(.leading, model.padSidebarVisible && !floating ? 0 : Self.gap)
                 }
-                if floating, model.padSidebarVisible {
+                if model.padPeek || (floating && model.padSidebarVisible) {
                     Color.black.opacity(0.28).ignoresSafeArea()
-                        .onTapGesture { withAnimation { model.padSidebarVisible = false } }
+                        .onTapGesture { withAnimation { model.padPeek = false; model.padSidebarVisible = floating ? false : model.padSidebarVisible } }
                         .transition(.opacity)
                         .accessibilityLabel("Close sidebar")
                         .accessibilityAddTraits(.isButton)
@@ -59,22 +59,28 @@ struct PadRootView: View {
                         .padding(Self.gap)
                         .transition(reduceMotion ? .opacity : .move(edge: .leading))
                 }
-                if !model.padSidebarVisible { edgeSwipe }
+                if !model.padSidebarVisible, !model.padPeek { edgeSwipe }
             }
-            .onChange(of: geo.size.width, initial: true) { old, width in
-                let narrow = width < Self.sideBySide
-                guard narrow != floating || old == width else { return }
-                floating = narrow
-                // The sidebar opens with the window wide, and stays out of the way of a narrow one.
-                model.padSidebarVisible = !narrow
+            .onChange(of: geo.size, initial: true) { _, size in
+                // Portrait and landscape each remember whether the sidebar is open; a window too narrow to share its
+                // width floats the sidebar over the page instead.
+                model.padPortrait = size.height > size.width
+                floating = size.width < Self.sideBySide
+                model.padFloating = floating
             }
             .onChange(of: model.route) { _, _ in
-                if floating, model.padSidebarVisible { withAnimation { model.padSidebarVisible = false } }
+                // Choosing a tab from a popover puts the popover away.
+                withAnimation {
+                    model.padPeek = false
+                    if floating, model.padSidebarVisible { model.padSidebarVisible = false }
+                }
             }
             .onChange(of: model.spaceIds, initial: true) { _, ids in
                 if !ids.contains(model.selectedSpaceId), let first = ids.first { model.selectedSpaceId = first }
             }
         }
+        // The keyboard goes over the window rather than squeezing it (pages and tools keep clear of it themselves).
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.42, dampingFraction: 0.88), value: model.padSidebarVisible)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.selectedSpaceId)
     }
@@ -121,7 +127,8 @@ struct PadRootView: View {
                     .onEnded { v in
                         if v.translation.width > 40, abs(v.translation.height) < v.translation.width {
                             Haptics.tap()
-                            withAnimation { model.padSidebarVisible = true }
+                            // A popover over the page: pin it from its own button if it should stay.
+                            withAnimation { model.padPeek = true }
                         }
                     }
             )
@@ -155,7 +162,7 @@ private struct PadSidebar: View {
                 }
                 .buttonStyle(.plain)
                 .hoverEffect(.highlight)
-                .accessibilityLabel("Hide sidebar")
+                .accessibilityLabel(model.padPeek ? "Pin sidebar" : "Hide sidebar")
                 .padding(.trailing, 6)
             }
             .padding(.top, 4)
@@ -190,9 +197,12 @@ private struct PadContent: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
 
+    private let keyboard = KeyboardWatcher.shared
     /// The focused pane's share of the width when split.
     @State private var fraction: CGFloat = 0.5
     @State private var fractionAtDragStart: CGFloat?
+    /// The width the two panes share (their card minus the gap), for turning a drag into a share.
+    @State private var dividerSpan: CGFloat = 800
 
     var body: some View {
         VStack(spacing: 0) {
@@ -201,7 +211,7 @@ private struct PadContent: View {
             ZStack {
                 if model.padSplitOn { splitPanes } else { pane(model.route, focused: true) }
                 // With a page in view the address field is a panel over the panes; with none it is that pane's own screen.
-                if model.route != nil, model.isAddressEntryActive {
+                if model.padCommandBar, model.route != nil {
                     AddressEntryView()
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
                         .zIndex(1)
@@ -218,20 +228,14 @@ private struct PadContent: View {
 
     /// Two cards side by side with a draggable gap between them; the focused one has the Space's accent around it.
     private var splitPanes: some View {
-        GeometryReader { geo in
-            let gap: CGFloat = 12
-            let usable = geo.size.width - gap
-            let focusedW = usable * fraction
-            let left = model.padFocusIsLeft
-            HStack(spacing: 0) {
-                pane(left ? model.route : model.padOther, focused: left)
-                    .frame(width: left ? focusedW : usable - focusedW)
-                divider(usable: usable)
-                    .frame(width: gap)
-                pane(left ? model.padOther : model.route, focused: !left)
-                    .frame(width: left ? usable - focusedW : focusedW)
-            }
+        let left = model.padFocusIsLeft
+        // A layout, not widths worked out from a GeometryReader: the panes always fill exactly the room the card has.
+        return PadSplitLayout(leftShare: left ? fraction : 1 - fraction, gap: 12) {
+            pane(left ? model.route : model.padOther, focused: left)
+            divider(usable: dividerSpan)
+            pane(left ? model.padOther : model.route, focused: !left)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { dividerSpan = max(1, $0 - 12) }
     }
 
     private func divider(usable: CGFloat) -> some View {
@@ -264,8 +268,9 @@ private struct PadContent: View {
                 Color(uiColor: .systemBackground)
                 switch route {
                 case .web(let ref)?: BrowserScreen(ref: ref).id(ref).transition(.opacity)
-                case .tool(let tabId)?: ToolScreen(tabId: tabId).id(tabId).transition(.opacity)
-                case .notes(let spaceId)?: NotesScreen(spaceId: spaceId).id(spaceId).transition(.opacity)
+                // A tool's own text fields (an agent's composer, the terminal) stay above the keyboard, which covers the rest.
+                case .tool(let tabId)?: ToolScreen(tabId: tabId).id(tabId).transition(.opacity).padding(.bottom, keyboard.height)
+                case .notes(let spaceId)?: NotesScreen(spaceId: spaceId).id(spaceId).transition(.opacity).padding(.bottom, keyboard.height)
                 case nil:
                     if focused { AddressEntryView() } else { emptyPane }
                 }
@@ -397,5 +402,45 @@ private struct PadToolbar: View {
         .hoverEffect(.highlight)
         .accessibilityLabel("Address, \(host.isEmpty ? "empty" : host)")
         .accessibilityHint("Double-tap to search or enter an address")
+    }
+}
+
+/// Left pane, divider, right pane: the left takes `leftShare` of the width left after the gap, whatever the width is.
+private struct PadSplitLayout: Layout {
+    var leftShare: CGFloat
+    var gap: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? 600, height: proposal.height ?? 400)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let usable = max(0, bounds.width - gap)
+        let leftW = (usable * leftShare).rounded()
+        let rightW = usable - leftW
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.minY), proposal: ProposedViewSize(width: leftW, height: bounds.height))
+        subviews[1].place(at: CGPoint(x: bounds.minX + leftW, y: bounds.minY), proposal: ProposedViewSize(width: gap, height: bounds.height))
+        subviews[2].place(at: CGPoint(x: bounds.minX + leftW + gap, y: bounds.minY), proposal: ProposedViewSize(width: rightW, height: bounds.height))
+    }
+}
+
+/// How far the on-screen keyboard rises into the window, so a tool can lift its own text field clear of it.
+@MainActor @Observable
+final class KeyboardWatcher {
+    private(set) var height: CGFloat = 0
+    @ObservationIgnored private var token: NSObjectProtocol?
+
+    static let shared = KeyboardWatcher()
+
+    private init() {
+        token = NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main) { [weak self] note in
+            let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect) ?? .zero
+            let screen = UIScreen.main.bounds
+            // A floating or hardware-keyboard bar doesn't reach the window's bottom edge: nothing to lift for.
+            let docked = frame.maxY >= screen.maxY - 1 && frame.width >= screen.width - 1
+            let h = docked ? max(0, screen.maxY - frame.minY) : 0
+            MainActor.assumeIsolated { withAnimation(.easeOut(duration: 0.25)) { self?.height = h } }
+        }
     }
 }

@@ -115,13 +115,31 @@ final class AppModel {
             if let ref = currentRef { touch(ref) }
         }
     }
-    var isAddressEntryActive = true
+    var isAddressEntryActive = true {
+        didSet { if !isAddressEntryActive { padCommandBar = false } }
+    }
+    /// The iPad's command bar (the address field as a panel over the window) is open.
+    var padCommandBar = false
     /// The iPad layout is on (a regular-width window on an iPad): the Spaces drawer is a sidebar beside the page, not a
     /// panel over it. Set by `RootView` from the window's size class, so a narrow Split View window keeps the phone layout.
     var padLayout = false
-    /// The iPad sidebar is showing. Remembered between launches.
-    var padSidebarVisible: Bool = UserDefaults.standard.object(forKey: "pad.sidebar.visible") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(padSidebarVisible, forKey: "pad.sidebar.visible") }
+    /// The window is taller than wide. The sidebar's shown/hidden choice is kept separately for portrait and landscape: it
+    /// can stay pinned open in landscape and out of the way in portrait. Both are remembered between launches.
+    var padPortrait = false
+    /// The window shares no width with the sidebar: it floats over the page.
+    var padFloating = false
+    /// The sidebar is showing as a popover over the page (a swipe in from the left edge), without being pinned.
+    var padPeek = false
+    private var padPinnedLandscape: Bool = UserDefaults.standard.object(forKey: "pad.sidebar.landscape") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(padPinnedLandscape, forKey: "pad.sidebar.landscape") }
+    }
+    private var padPinnedPortrait: Bool = UserDefaults.standard.object(forKey: "pad.sidebar.portrait") as? Bool ?? false {
+        didSet { UserDefaults.standard.set(padPinnedPortrait, forKey: "pad.sidebar.portrait") }
+    }
+    /// The iPad sidebar is showing, for the way the window is held now.
+    var padSidebarVisible: Bool {
+        get { padPortrait ? padPinnedPortrait : padPinnedLandscape }
+        set { if padPortrait { padPinnedPortrait = newValue } else { padPinnedLandscape = newValue } }
     }
     /// The sidebar's width, dragged by its edge. Remembered between launches.
     var padSidebarWidth: CGFloat = {
@@ -250,7 +268,15 @@ final class AppModel {
         if spaceIds.contains(activeSpaceId) { selectedSpaceId = activeSpaceId }
         // On the iPad the Spaces button shows or hides the sidebar (there is no panel to bring up).
         if padLayout {
-            withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) { padSidebarVisible.toggle() }
+            withAnimation(.spring(response: 0.42, dampingFraction: 0.88)) {
+                if padPeek {
+                    // The popover's own button pins it (beside the page when there is room).
+                    padPeek = false
+                    if !padFloating { padSidebarVisible = true }
+                } else {
+                    padSidebarVisible.toggle()
+                }
+            }
             return
         }
         isDrawerPresented = true
@@ -407,6 +433,7 @@ final class AppModel {
     func showSearch(newTab: Bool) {
         addressOpensNewTab = newTab || currentPage == nil
         isAddressEntryActive = true
+        if padLayout { padCommandBar = true }
         addressFocusToken += 1
     }
 
