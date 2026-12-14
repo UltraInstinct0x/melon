@@ -689,7 +689,7 @@ final class BrowserModel: ObservableObject {
 
     @discardableResult
     func newTab(url: URL? = nil, kind: TabKind = .web, activate: Bool = true, incognito: Bool = false, id preferredId: UUID? = nil,
-                restoring history: (urls: [String], titles: [String], index: Int)? = nil) -> UUID {
+                fromLink: Bool = false, restoring history: (urls: [String], titles: [String], index: Int)? = nil) -> UUID {
         // A per-tool origin URL (`melon://terminal/…`) — or a legacy `melon://app/?tool=X` — is ALWAYS a
         // native web-view tool tab, no matter which path opened it (window.open, context menu, session
         // restore, a plain newTab call) — never a regular web tab.
@@ -704,8 +704,11 @@ final class BrowserModel: ObservableObject {
         let id = preferredId.flatMap { p in tabs.contains(where: { $0.id == p }) ? nil : p } ?? UUID()
         let host = makeHost(id: id, spaceId: currentSpaceId, kind: kind, incognito: incognito || isPrivateWindow)
         hosts[id] = host
-        // Insert just after the active tab (Arc/Chrome behavior), else append.
-        if activate, let aid = activeTabId, let ai = tabs.firstIndex(where: { $0.id == aid }) {
+        // Insert just after the active tab (Arc/Chrome behavior), else append. A tab opened from a link, in the background
+        // or not, goes right under the tab it was opened from.
+        if fromLink, let at = linkInsertIndex(for: id) {
+            tabs.insert(host.info, at: at)
+        } else if activate, let aid = activeTabId, let ai = tabs.firstIndex(where: { $0.id == aid }) {
             tabs.insert(host.info, at: ai + 1)
         } else {
             tabs.append(host.info)
@@ -720,6 +723,28 @@ final class BrowserModel: ObservableObject {
         if activate { select(id); A11y.announce("New tab opened") }
         persistSession()
         return id
+    }
+
+    /// Tabs opened from links in a row stay in the order they were opened, right under the tab they came from: (the tab in
+    /// front, the ones opened from it so far).
+    private var linkChain: (anchor: UUID, ids: [UUID]) = (UUID(), [])
+
+    /// Where a tab opened from a link goes, and notes it as opened from the tab in front. Under a Favorite or Pinned tab it
+    /// is the top of the Space's list; past the rest of a split the tab is in.
+    private func linkInsertIndex(for id: UUID) -> Int? {
+        guard let aid = activeTabId, let a = tabs.firstIndex(where: { $0.id == aid }) else { return nil }
+        if linkChain.anchor != aid { linkChain = (aid, []) }
+        linkChain.ids.removeAll { cid in !tabs.contains { $0.id == cid } }
+        let anchor = tabs[a]
+        var i = a + 1
+        if anchor.pinned || anchor.listPinned {
+            i = tabs.firstIndex { $0.spaceId == anchor.spaceId && !$0.pinned && !$0.listPinned } ?? tabs.count
+        } else if let g = anchor.splitId {
+            while i < tabs.count, tabs[i].splitId == g { i += 1 }
+        }
+        while i < tabs.count, linkChain.ids.contains(tabs[i].id) { i += 1 }
+        linkChain.ids.append(id)
+        return i
     }
 
     /// A tab is "hibernated" when its favorite (TabInfo) still exists but its live host was torn down
@@ -834,14 +859,16 @@ final class BrowserModel: ObservableObject {
     /// wrapping the engine view the engine already built (so the tab id stays valid), inserted after the
     /// active tab and focused. (chrome-extension:// URLs take the Little-Melon peek path instead.)
     @discardableResult
-    func adoptEngineViewAsTab(view: NSView, url: String, activate: Bool = true) -> UUID {
+    func adoptEngineViewAsTab(view: NSView, url: String, activate: Bool = true, fromLink: Bool = false) -> UUID {
         let id = UUID()
         let host = TabFactory.makeAdopting(view: view, id: id, spaceId: currentSpaceId, url: url)
         host.onChange = { [weak self] info in self?.apply(info) }
         host.onHover = { [weak self] href in self?.hoveredLink = href }
         host.onViewChange = { [weak self] in self?.refreshContent() }
         hosts[id] = host
-        if let aid = activeTabId, let ai = tabs.firstIndex(where: { $0.id == aid }) {
+        if fromLink, let at = linkInsertIndex(for: id) {
+            tabs.insert(host.info, at: at)
+        } else if let aid = activeTabId, let ai = tabs.firstIndex(where: { $0.id == aid }) {
             tabs.insert(host.info, at: ai + 1)
         } else {
             tabs.append(host.info)

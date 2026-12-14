@@ -2034,7 +2034,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 var w = opener.window
                 while let c = w, !(c.windowController is MainWindowController) { w = c.parent }
                 guard let target = (w?.windowController as? MainWindowController) ?? Self.frontmost else { return }
-                if background { target.browser.adoptEngineViewAsTab(view: view, url: url, activate: false) }
+                if background { target.browser.adoptEngineViewAsTab(view: view, url: url, activate: false, fromLink: true) }
                 // A Claude artifact (a link in an agent's reply, say) opens in a split beside the conversation.
                 else if BrowserModel.isClaudeArtifact(url) { target.browser.splitWithTab(target.browser.adoptEngineViewAsTab(view: view, url: url, activate: false)) }
                 else { target.peekAdoptedEngineTab(view, url) }
@@ -2277,10 +2277,10 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if ["open-tab", "open-bg-tab", "open-peek", "open-window", "opensplit"].contains(action),
            URL(string: url)?.scheme?.lowercased() == "devtools" { return }
         switch action {
-        case "open-tab":      if let u = URL(string: url) { if !openToolURL(u) { browser.newTab(url: u) } }
+        case "open-tab":      if let u = URL(string: url) { if !openToolURL(u) { browser.newTab(url: u, fromLink: true) } }
         case "open-bg-tab":
             // ⌘-click and middle-click open the link in a background tab, as in Arc (⌘⇧-click is "open-tab").
-            if let u = URL(string: url) { if !openToolURL(u, activate: false) { browser.newTab(url: u, activate: false) } }
+            if let u = URL(string: url) { if !openToolURL(u, activate: false) { browser.newTab(url: u, activate: false, fromLink: true) } }
         // A web page opened a NEW browsing context (target=_blank / window.open) — peek it in a Little
         // Melon window (Arc parity) rather than cluttering the tab strip; "Open as Tab" promotes it.
         // EXCEPT a per-tool origin `melon://<tool>/…` URL (an editor/files/… opened via window.open): that
