@@ -1,5 +1,5 @@
 import type { Command, DownloadState, Event, Host, PageState, SessionEntry } from "@melon/bridge";
-import { adoptSynced, emptyTabs, leaves, onScreen, reduce, syncedMoves, type TabsAction, type TabsState } from "@melon/shell-model";
+import { adoptSynced, arrangeEverywhere, emptyTabs, leaves, onScreen, reduce, syncedMoves, type TabsAction, type TabsState } from "@melon/shell-model";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PendingPermission } from "./permissions.js";
 import type { Space } from "./spaces.js";
@@ -82,6 +82,9 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
   /** The profile each page was made in. */
   const madeIn = useRef(new Map<string, string>());
   const moving = useRef<(id: string) => void>(() => {});
+  // Each Space's Chrome profile: favorites of every Space are placed by it (not in a private window, which has none).
+  const profiles = useRef<Record<string, string>>({});
+  profiles.current = IS_PRIVATE ? {} : Object.fromEntries(spaces.map((s) => [s.id, s.profileId]));
   const closed = useRef<Closed[]>(load<Closed[]>(CLOSED_KEY, []));
   // Where each tab closed last stood, so one whose page answers "Stay" to "Leave site?" comes back in its place.
   const lastClosed = useRef(new Map<string, { before?: string; favorite: boolean; pinned: boolean }>());
@@ -101,7 +104,7 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
       if (session) sessions.current[action.to] = session;
       return;
     }
-    setTabs((state) => {
+    const step = (state: TabsState): TabsState => {
       // Another Space is another profile: the page is made again there.
       if (action.type === "move") moving.current(action.id);
       if (action.type === "reopen") {
@@ -135,8 +138,13 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
       // What a tab was last used is kept so the ones left alone can be archived.
       if (action.type === "select" || action.type === "open") return reduce(state, { ...action, at: Date.now() });
       return reduce(state, action);
-    });
+    };
+    setTabs((state) => arrangeEverywhere(step(state), profiles.current));
   }, []);
+  // The Spaces (and so their profiles) load after the tabs, and change.
+  useEffect(() => {
+    setTabs((state) => arrangeEverywhere(state, profiles.current));
+  }, [spaces]);
 
   // Closing an editor tool tab with unsaved changes asks first (macOS TabModel.requestCloseTab: the web pane keeps
   // `window.__melonDirty`). Closes the page itself asks for (page.closed) go straight through `apply`.
@@ -240,7 +248,10 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
     if (WINDOW_ROLE !== "primary" || IS_PRIVATE || !spaces.length) return;
     const known = new Set(spaces.map((s) => s.id));
     const gone = (id: string) => !known.has(id) && seenSpaces.current.has(id);
-    for (const t of tabs.tabs) if (t.space && gone(t.space)) dispatch({ type: "close", id: t.id, force: true });
+    // Favorites of every Space move out of a deleted one instead of closing with it.
+    const deleted = new Set([...tabs.tabs.filter((t) => t.everywhere).flatMap((t) => [t.space, t.filed ?? ""])].filter((id) => id && gone(id)));
+    for (const id of deleted) setTabs((state) => arrangeEverywhere(state, profiles.current, id));
+    for (const t of tabs.tabs) if (t.space && gone(t.space) && !t.everywhere) dispatch({ type: "close", id: t.id, force: true });
     for (const f of tabs.folders) if (f.space && gone(f.space)) dispatch({ type: "folder.delete", id: f.id });
     if (spaces.some((s) => !seenSpaces.current.has(s.id))) {
       for (const s of spaces) seenSpaces.current.add(s.id);

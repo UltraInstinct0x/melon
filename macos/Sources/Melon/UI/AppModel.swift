@@ -4,7 +4,10 @@ import SwiftUI
 /// Space → web-profile mapping (spaceId → profileId), so the engine partitions tabs by PROFILE (shared
 /// cookies/cache/extensions across spaces with the same profileId) instead of by space. Populated from
 /// the Core's spaces list; `EngineWebTab` reads it when creating a WebContents.
-@MainActor enum SpaceProfiles { static var map: [String: String] = [:] }
+@MainActor enum SpaceProfiles { static var map: [String: String] = [:]
+    static let changed = Notification.Name("melonSpaceProfilesChanged")
+    /// A Space (its id, the object) is being deleted: favorites of every Space move out of it.
+    static let deleted = Notification.Name("melonSpaceDeleted") }
 
 /// A running/known agent run surfaced in the Activity panel (§13.1).
 struct AgentRunInfo: Identifiable, Equatable {
@@ -146,7 +149,11 @@ final class AppModel: ObservableObject {
     private func apply(_ list: [Space]) {
         if spaces != list { spaces = list }
         // Refresh the space→profile map so engine tabs partition by the right (possibly shared) profile.
-        SpaceProfiles.map = Dictionary(list.map { ($0.id, $0.profileId) }, uniquingKeysWith: { a, _ in a })
+        let profiles = Dictionary(list.map { ($0.id, $0.profileId) }, uniquingKeysWith: { a, _ in a })
+        if profiles != SpaceProfiles.map {
+            SpaceProfiles.map = profiles
+            NotificationCenter.default.post(name: SpaceProfiles.changed, object: nil)
+        }
         if activeSpaceId == nil || !list.contains(where: { $0.id == activeSpaceId }) {
             // Return to the LAST active Space if it still exists, else the first.
             let saved = AppDefaults.store.string(forKey: "melon.lastActiveSpaceId")
@@ -454,6 +461,7 @@ final class AppModel: ObservableObject {
 
     /// Delete a Space; switches the active Space if the deleted one was active.
     func deleteSpace(_ id: String) {
+        NotificationCenter.default.post(name: SpaceProfiles.deleted, object: id)
         Task {
             _ = await client.tryCall("spaces.delete", params: ["id": id], as: Space?.self)
             await refresh()

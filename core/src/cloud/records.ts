@@ -27,7 +27,7 @@ export interface BrowserRows {
 const MANAGED: Record<keyof BrowserRows, readonly string[]> = {
   spaces: ["name", "icon", "accent", "accent2", "order"],
   folders: ["spaceId", "name", "order", "collapsed", "parentId"],
-  tabs: ["spaceId", "url", "title", "pinned", "order", "folderId", "listPinned", "customTitle", "pinnedURL", "splitId"],
+  tabs: ["spaceId", "url", "title", "pinned", "order", "folderId", "listPinned", "customTitle", "pinnedURL", "splitId", "everywhere"],
   tooltabs: ["spaceId", "kind", "title", "order", "folderId", "listPinned", "pinned", "customTitle", "splitId", "sid", "runId", "path", "params"],
   splits: ["spaceId", "tree", "axisVertical", "fractions"],
 };

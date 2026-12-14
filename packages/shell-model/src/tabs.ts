@@ -3,6 +3,7 @@
  * state, and what the native shell must do follows from comparing the two.
  */
 import { fromSaved, flattened, leaf, leaves, removing, resizing, split, splitInserting, transposed, withinLimits, type PaneEdge, type PaneNode, type SavedPane } from "./panes.js";
+import { favoritesOf, recordSpace, setEverywhere, shareDefinition } from "./everywhere.js";
 import { mergingPositions, orderValues, pinnedChildren, pinnedPlacing, sortedInGroups } from "./order.js";
 
 export interface Tab {
@@ -34,6 +35,14 @@ export interface Tab {
   syncedTitle?: string;
   /** With `syncedUrl`: the tab is on screen, so its page is not moved until it has been off it. */
   held?: boolean;
+  /** A Favorite shown in every Space (everywhere.ts): one page per Chrome profile. */
+  everywhere?: boolean;
+  /** This is another profile's page of the favorite `mirrorOf`; it never syncs. */
+  mirrorOf?: string;
+  /** The Chrome profile this page of an everywhere favorite belongs to. */
+  sharedProfile?: string;
+  /** The Space an everywhere favorite's sync record is filed under. */
+  filed?: string;
 }
 
 /** A named, collapsible group of a Space's pinned tabs. */
@@ -134,6 +143,8 @@ export type TabsAction =
   /** A tab that was on screen when another device moved it is off it now: it shows the synced page's name. */
   | { type: "release"; id: string }
   | { type: "favorite"; id: string; favorite: boolean }
+  /** Shows a tab as a Favorite in every Space, or only in the Space it is in. */
+  | { type: "everywhere"; id: string; on: boolean }
   | { type: "pin"; id: string; pinned: boolean }
   /** Puts a tab before another (or last when `before` is absent), as a Favorite or not. */
   | { type: "reorder"; id: string; before?: string; favorite: boolean; pinned?: boolean }
@@ -207,9 +218,17 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
     case "close": {
       const tab = state.tabs.find((t) => t.id === action.id);
       if (!tab) return state;
+      // Removing a favorite of every Space removes it from all of them.
+      if (tab.everywhere && action.force) {
+        const key = tab.mirrorOf ?? tab.id;
+        const group = state.tabs.filter((t) => t.id === key || t.mirrorOf === key).map((t) => t.id);
+        const plain = { ...state, tabs: state.tabs.map((t) => (group.includes(t.id) ? { ...t, everywhere: undefined, mirrorOf: undefined } : t)) };
+        return group.reduce<TabsState>((s, id) => reduce(s, { type: "close", id, force: true }), plain);
+      }
       const peers = state.tabs.filter((t) => t.space === tab.space && (!t.asleep || t === tab));
       const index = peers.indexOf(tab);
-      const sleeps = tab.pinned && !action.force;
+      // A favorite of every Space is only unloaded: closing it here would take it from every Space.
+      const sleeps = (tab.pinned || tab.everywhere) && !action.force;
       const mate = splitOf(state, tab.id);
       const next = mate ? leaves(mate).find((id) => id !== tab.id) : (peers[index + 1] ?? peers[index - 1])?.id;
       const active = { ...state.active };
@@ -264,10 +283,19 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       return { ...state, tabs: state.tabs.map((t) => (t === tab ? { ...t, held: undefined, title: t.syncedTitle || t.title, syncedTitle: undefined } : t)) };
     }
     case "reorder": {
-      const tab = state.tabs.find((t) => t.id === action.id);
+      let tab = state.tabs.find((t) => t.id === action.id);
       if (!tab || action.before === action.id) return state;
+      let beforeId = action.before;
+      // Favorites of every Space are ordered by their primaries, whichever profile's page was dragged.
+      const primaryOf = (id: string) => state.tabs.find((t) => t.id === id)?.mirrorOf ?? id;
+      if (action.favorite && tab.everywhere) {
+        const primary = primaryOf(tab.id);
+        tab = state.tabs.find((t) => t.id === primary) ?? tab;
+        beforeId = action.before === undefined ? undefined : primaryOf(action.before);
+        if (beforeId === tab.id) return state;
+      }
       const rest = state.tabs.filter((t) => t !== tab);
-      const at = action.before === undefined ? -1 : rest.findIndex((t) => t.id === action.before);
+      const at = beforeId === undefined ? -1 : rest.findIndex((t) => t.id === beforeId);
       const pinned = action.favorite ? false : (action.pinned ?? tab.pinned);
       const moved = { ...tab, favorite: action.favorite || undefined, pinned: pinned || undefined, home: pinned || action.favorite ? (tab.home ?? tab.url) : undefined, asleep: pinned ? tab.asleep : undefined, folder: pinned ? tab.folder : undefined };
       const tabs = at < 0 ? [...rest, moved] : [...rest.slice(0, at), moved, ...rest.slice(at)];
@@ -299,7 +327,7 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
     }
     case "move": {
       const tab = state.tabs.find((t) => t.id === action.id);
-      if (!tab || tab.space === action.space) return state;
+      if (!tab || tab.space === action.space || tab.everywhere) return state;
       const fromActive = state.active[tab.space] === tab.id;
       const peers = state.tabs.filter((t) => t.space === tab.space && t.id !== tab.id);
       const active = { ...state.active, [action.space]: tab.id };
@@ -330,6 +358,8 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       const first = next.tabs.find((t) => t.space === tab.space && t.id !== tab.id && !t.pinned && !t.favorite);
       return tab.pinned || tab.favorite ? reduce(next, { type: "reorder", id: tab.id, before: first?.id, favorite: false, pinned: false }) : next;
     }
+    case "everywhere":
+      return setEverywhere(state, action.id, action.on);
     case "favorite":
       return {
         ...state,
@@ -378,7 +408,7 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
     }
     case "rename": {
       const name = action.name?.trim();
-      return { ...state, tabs: state.tabs.map((t) => (t.id === action.id ? { ...t, name: name || undefined } : t)) };
+      return shareDefinition({ ...state, tabs: state.tabs.map((t) => (t.id === action.id ? { ...t, name: name || undefined } : t)) }, action.id);
     }
     case "folder.set": {
       // Move to Folder: last in it. Remove from Folder: just after the folder it was in (macOS moveToFolder).
@@ -438,7 +468,7 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
     case "unsplit":
       return { ...state, splits: withoutFromSplits(state.splits, action.id) };
     case "home":
-      return { ...state, tabs: state.tabs.map((t) => (t.id === action.id && (t.pinned || t.favorite) ? { ...t, home: action.url } : t)) };
+      return shareDefinition({ ...state, tabs: state.tabs.map((t) => (t.id === action.id && (t.pinned || t.favorite) ? { ...t, home: action.url } : t)) }, action.id);
     case "split.label": {
       const node = splitOf(state, action.id);
       if (!node) return state;
@@ -480,7 +510,7 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       return { ...state, splits: [...splits, action.node] };
     }
     case "header":
-      return { ...state, tabs: state.tabs.map((t) => (t.id === action.id ? { ...t, hideHeader: action.hidden || undefined } : t)) };
+      return shareDefinition({ ...state, tabs: state.tabs.map((t) => (t.id === action.id ? { ...t, hideHeader: action.hidden || undefined } : t)) }, action.id);
     case "split": {
       const tab = state.tabs.find((t) => t.id === action.id);
       const target = state.tabs.find((t) => t.id === action.target);
@@ -526,7 +556,7 @@ export function sidebarOrder(state: TabsState, space = state.space): Tab[] {
     }
   };
   walk(undefined, 0);
-  return [...here.filter((t) => t.favorite), ...out, ...here.filter((t) => !t.favorite && !t.pinned)];
+  return [...favoritesOf(state, space), ...out, ...here.filter((t) => !t.favorite && !t.pinned)];
 }
 
 /** The tab's folder membership alone; a tab in a folder is a pinned one. */
@@ -556,7 +586,7 @@ export function containerItems(state: TabsState, space: string, parent?: string)
 }
 
 /** The sidebar section a tab's row is ordered within (macOS `applySyncedOrder`). */
-const tabGroup = (t: Tab) => `${t.space}|${t.favorite ? "favorites" : t.folder ? `folder:${t.folder}` : t.pinned ? "pinned" : "today"}`;
+const tabGroup = (t: Tab) => `${recordSpace(t)}|${t.favorite ? "favorites" : t.folder ? `folder:${t.folder}` : t.pinned ? "pinned" : "today"}`;
 const folderGroup = (f: Folder) => `${f.space}|${f.parent ?? ""}`;
 
 /**
@@ -566,8 +596,8 @@ const folderGroup = (f: Folder) => `${f.space}|${f.parent ?? ""}`;
  */
 export function localOrders(state: TabsState, agreed: (id: string) => number | undefined): Map<string, number> {
   const groups: string[][] = [];
-  for (const space of new Set([...state.tabs.map((t) => t.space), ...state.folders.map((f) => f.space)])) {
-    groups.push(state.tabs.filter((t) => t.space === space && t.favorite).map((t) => t.id));
+  for (const space of new Set([...state.tabs.map(recordSpace), ...state.folders.map((f) => f.space)])) {
+    groups.push(state.tabs.filter((t) => recordSpace(t) === space && t.favorite && !t.mirrorOf).map((t) => t.id));
     const listed = new Set<string>();
     const walk = (parent: string | undefined, depth: number) => {
       const line = containerItems(state, space, parent).filter((id) => !listed.has(id));
@@ -618,6 +648,8 @@ function applyRemote(state: TabsState, action: Extract<TabsAction, { type: "remo
         return {
           ...old,
           ...n,
+          // A favorite of every Space follows the screen here: the record's Space is where it is filed.
+          ...((n.everywhere ?? old.everywhere) ? { space: old.space, filed: n.space, everywhere: true } : { everywhere: undefined, filed: undefined }),
           url: elsewhere ? old.url : n.url,
           title: reading ? old.title : title,
           syncedUrl: elsewhere ? n.url : undefined,
@@ -632,6 +664,7 @@ function applyRemote(state: TabsState, action: Extract<TabsAction, { type: "remo
       },
     ),
   };
+  for (const t of action.tabs) next = shareDefinition(next, t.id);
   for (const id of action.goneTabs) next = reduce(next, { type: "close", id, force: true });
   // A folder deleted elsewhere holds nothing here either. A tab whose folder hasn't arrived yet keeps its place in it:
   // it shows at the top of the Pinned section until then.

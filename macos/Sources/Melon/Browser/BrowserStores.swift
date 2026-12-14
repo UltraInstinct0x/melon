@@ -105,6 +105,11 @@ struct SavedTab: Codable {
     /// restored asleep shows it rather than its site's default icon. Only small ones are kept (`maxFaviconBytes`).
     var favicon: String? = nil
     static let maxFaviconBytes = 24 * 1024
+    /// A Favorite of every Space, and its page for one profile (EverywhereFavorites).
+    var everywhere: Bool? = nil
+    var mirrorOf: String? = nil
+    var sharedProfile: String? = nil
+    var homeSpaceId: String? = nil
     /// The page's sharper icon candidates (FaviconRanking), so a tab restored asleep shows the same sharp icon (kept on
     /// disk by PageIconImages) as when it was loaded. URLs only, and small data: ones.
     var faviconCandidates: [String]? = nil

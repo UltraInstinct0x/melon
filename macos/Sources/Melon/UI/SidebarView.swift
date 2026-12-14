@@ -174,7 +174,7 @@ struct SidebarView: View {
                             .frame(width: 28, height: 28).contentShape(Rectangle())
                     }
                     .buttonStyle(ChromeButtonStyle(accentHex: spaceAccent))
-                    .help("Hide Sidebar").accessibilityLabel("Hide Sidebar")
+                    .help("Hide Sidebar" + Shortcuts.shared.hint("toggleSidebar")).accessibilityLabel("Hide Sidebar")
                     // Downloads, right beside the toggle (Windows / Linux put it on the toggle's left).
                     SidebarDownloadsButton(browser: browser, accentHex: spaceAccent).background(NoWindowDrag())
                     if chrome.fullScreen && !addressInSidebar { Spacer() }
@@ -1146,6 +1146,8 @@ struct SidebarView: View {
                                                   active: tab.id == browser.activeTabId),
                pin: { Motion.with(.spring(response: 0.3, dampingFraction: 0.86)) { browser.togglePinnedSection(tab.id) } },
                favorite: { browser.togglePin(tab.id) },
+               everywhere: tab.kind == .web && !tab.incognito && !browser.isPrivateWindow
+                   ? ({ browser.setEverywhere(tab.id, !tab.everywhere) } as () -> Void) : nil,
                remove: { browser.requestCloseTab(tab.id, force: true) },
                duplicate: { browser.duplicate(tab.id) },
                reload: browser.awakeTabs.contains(tab.id) ? ({ browser.reload(tab.id) } as () -> Void) : nil,
@@ -1277,13 +1279,16 @@ struct SidebarView: View {
                 browser.renameTab(tab.id, to: name)
             }
         }
+        if tab.kind == .web && !browser.isPrivateWindow {
+            Toggle("Show in All Spaces", isOn: Binding(get: { tab.everywhere }, set: { browser.setEverywhere(tab.id, $0) }))
+        }
         Button("Remove from Favorites") { browser.setPinned(tab.id, false) }
         Button("Move to Pinned") { browser.placeInPinned(tab.id, in: nil, before: nil) }
         Button(tab.muted ? "Unmute Tab" : "Mute Tab") { browser.toggleMute(tab.id) }
         Button(tab.hideHeader ? "Show Address Bar" : "Hide Address Bar") { browser.toggleHeader(tab.id) }
         Button("Duplicate") { browser.duplicate(tab.id) }
         if browser.hasShareableLink(tab.id) { Button("Copy Link") { browser.copyLink(tab.id) } }
-        let others = model.spaces.filter { $0.id != tab.spaceId && browser.canMove(tab.id, toSpace: $0.id) }
+        let others = tab.everywhere ? [] : model.spaces.filter { $0.id != tab.spaceId && browser.canMove(tab.id, toSpace: $0.id) }
         if !others.isEmpty {
             Menu("Move to Space") {
                 ForEach(others, id: \.id) { sp in Button(sp.name) { browser.moveTab(tab.id, toSpace: sp.id, follow: true) } }
@@ -2341,6 +2346,8 @@ private struct TabRow: View {
     var pin: () -> Void
     /// Add to the Favorites grid, or take out of it.
     var favorite: () -> Void = {}
+    /// Make it a Favorite of every Space (nil for tools and private tabs).
+    var everywhere: (() -> Void)? = nil
     /// Delete a Pinned-section tab (closing one only puts it to sleep).
     var remove: () -> Void = {}
     var duplicate: () -> Void
@@ -2681,6 +2688,7 @@ private struct TabRow: View {
             Button("Rename…") { startRename() }
             Button(inPinnedSection ? "Unpin" : "Pin", action: pin)
             Button(tab.pinned ? "Remove from Favorites" : "Add to Favorites", action: favorite)
+            if let everywhere, !tab.everywhere { Button("Add to Favorites in All Spaces", action: everywhere) }
             Button(tab.muted ? "Unmute Tab" : "Mute Tab", action: mute)
             Button(tab.hideHeader ? "Show Address Bar" : "Hide Address Bar", action: toggleHeader)
             Button("Duplicate", action: duplicate)

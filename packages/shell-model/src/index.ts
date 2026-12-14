@@ -4,5 +4,6 @@ export { cleanLink } from "./links.js";
 export * from "./order.js";
 export * from "./frames.js";
 export * from "./tabs.js";
+export * from "./everywhere.js";
 export * from "./address.js";
 export * from "./selection.js";

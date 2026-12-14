@@ -39,6 +39,14 @@ struct TabInfo: Identifiable, Equatable {
     var listPinned: Bool = false
     /// The Space this tab belongs to (tabs are scoped per Space, §1.1). nil = the default Space.
     var spaceId: String?
+    /// A Favorite shown in every Space (EverywhereFavorites): one page per Chrome profile.
+    var everywhere: Bool = false
+    /// This is another profile's page of the favorite `mirrorOf`; it never syncs.
+    var mirrorOf: UUID?
+    /// The Chrome profile this page of an everywhere favorite belongs to.
+    var sharedProfile: String?
+    /// The Space an everywhere favorite's sync record is filed under.
+    var homeSpaceId: String?
     /// Private/incognito tab — uses an off-the-record profile (no history/cookies persisted).
     var incognito: Bool = false
     /// The sidebar folder this tab is grouped under (Arc-style), or nil if ungrouped.
@@ -276,6 +284,23 @@ enum TabFactory {
 /// objects are kept in `hosts`; `tabs` holds value snapshots for SwiftUI.
 @MainActor
 final class BrowserModel: ObservableObject {
+    private var profilesObserver: NSObjectProtocol?
+
+    init() {
+        // Spaces (and so their profiles) load after the window: favorites of every Space are placed then.
+        profilesObserver = NotificationCenter.default.addObserver(forName: SpaceProfiles.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if self?.placeEverywhere() == true { self?.persistSession() } }
+        }
+        deletedObserver = NotificationCenter.default.addObserver(forName: SpaceProfiles.deleted, object: nil, queue: .main) { [weak self] n in
+            let space = n.object as? String
+            MainActor.assumeIsolated { if let space { self?.releaseSpace(space) } }
+        }
+    }
+    private var deletedObserver: NSObjectProtocol?
+    deinit {
+        for o in [profilesObserver, deletedObserver] { if let o { NotificationCenter.default.removeObserver(o) } }
+    }
+
     @Published private(set) var tabs: [TabInfo] = [] {
         // The sidebar asks for tabs by id hundreds of times per redraw: keep the lookups O(1) instead of scanning.
         didSet { tabIndex = Dictionary(tabs.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a }); visibleCache = nil }
@@ -395,6 +420,7 @@ final class BrowserModel: ObservableObject {
                 for i in tabs.indices where tabs[i].spaceId == nil { tabs[i].spaceId = sid }
                 for i in folders.indices where folders[i].spaceId == nil { folders[i].spaceId = sid }
             }
+            placeEverywhere()      // favorites of every Space come along, on this Space's profile
             guard !tabs.isEmpty else { return }
             // Content follows the Space: prefer the tab that was last active in THIS Space, else the
             // current active if it lives here, else this Space's first tab, else the empty state.
@@ -496,10 +522,11 @@ final class BrowserModel: ObservableObject {
         let sid = currentSpaceId
         let list = tabs.filter { $0.spaceId == sid }
         var place: [UUID: (index: Int, count: Int)] = [:]
-        let favorites = list.filter(\.pinned).map(\.id), others = list.filter { !$0.pinned }.map(\.id)
+        let favorites = EverywhereFavorites.gridOrder(list.filter(\.pinned), in: tabs), others = list.filter { !$0.pinned }.map(\.id)
         for (i, id) in favorites.enumerated() { place[id] = (i, favorites.count) }
         for (i, id) in others.enumerated() { place[id] = (i, others.count) }
-        let v = (tabs: list, place: place)
+        let byId = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let v = (tabs: favorites.compactMap { byId[$0] } + list.filter { !$0.pinned }, place: place)
         visibleCache = v
         return v
     }
@@ -666,6 +693,7 @@ final class BrowserModel: ObservableObject {
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         tabs[idx].customTitle = trimmed.isEmpty ? nil : trimmed
+        shareDefinition(of: id)
         persistSession()
         // An agent tab names its conversation: the session takes the name (on every device), and the tab then follows
         // the conversation's title. If the rename doesn't take, the tab keeps its own name.
@@ -1066,6 +1094,13 @@ final class BrowserModel: ObservableObject {
 
     /// removing them. Pass `force: true` (right-click ▸ Remove) to actually delete a pinned favorite.
     func closeTab(_ id: UUID, force: Bool = false) {
+        // Removing a favorite of every Space removes it from all of them.
+        if force, let t = info(id), t.everywhere {
+            let key = t.mirrorOf ?? t.id
+            let group = tabs.filter { $0.id == key || $0.mirrorOf == key }.map(\.id)
+            for i in tabs.indices where group.contains(tabs[i].id) { tabs[i].everywhere = false; tabs[i].mirrorOf = nil }
+            for other in group where other != id { closeTab(other, force: true) }
+        }
         guard let idx = tabs.firstIndex(where: { $0.id == id }) else { return }
         if tabs[idx].pinned && !force {
             // Pinned tabs are ALWAYS LOADED: ⌘W never tears down their host — it just moves focus to a
@@ -1277,8 +1312,12 @@ final class BrowserModel: ObservableObject {
     /// Today and other Spaces keep their order; saved once. Favorites `order` leaves out keep their order after it.
     func setFavoritesOrder(_ order: [UUID]) {
         let sid = currentSpaceId
-        let members = Set(tabs.filter { $0.spaceId == sid && $0.pinned }.map(\.id))
-        let ids = FavoritesOrder.placing(order, in: tabs.map(\.id), members: members)
+        // Favorites of every Space are ordered by their primaries, among themselves; the Space's own among theirs.
+        let shared = order.compactMap { id in info(id).flatMap { $0.everywhere ? $0.mirrorOf ?? $0.id : nil } }
+        let primaries = Set(tabs.filter { $0.everywhere && $0.mirrorOf == nil }.map(\.id))
+        let afterShared = FavoritesOrder.placing(shared, in: tabs.map(\.id), members: primaries)
+        let members = Set(tabs.filter { $0.spaceId == sid && $0.pinned && !$0.everywhere }.map(\.id))
+        let ids = FavoritesOrder.placing(order.filter(members.contains), in: afterShared, members: members)
         guard ids != tabs.map(\.id) else { return }
         let byId = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         tabs = ids.compactMap { byId[$0] }
@@ -2558,6 +2597,7 @@ final class BrowserModel: ObservableObject {
             let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
             tabs[i].customTitle = n.isEmpty ? nil : n
         }
+        shareDefinition(of: id)
         persistSession()
     }
 
@@ -2569,8 +2609,67 @@ final class BrowserModel: ObservableObject {
         tabs[i].pinnedURL = tabs[i].url
         tabs[i].pinnedTitle = tabs[i].title.isEmpty ? nil : tabs[i].title
         tabs[i].pinnedLanding = nil
+        shareDefinition(of: id)
         persistSession()
     }
+
+    // MARK: - Favorites of every Space (EverywhereFavorites)
+
+    /// A Space's Chrome profile.
+    var spaceProfile: (String) -> String = { sid in SpaceProfiles.map[sid].flatMap { $0.isEmpty ? nil : $0 } ?? sid }
+    var knownSpaces: () -> Set<String> = { Set(SpaceProfiles.map.keys) }
+
+    /// Puts each favorite of every Space where it belongs for the Space on screen.
+    @discardableResult
+    func placeEverywhere() -> Bool {
+        guard !isPrivateWindow, !restoring else { return false }
+        let next = EverywhereFavorites.arrange(tabs, space: currentSpaceId, known: knownSpaces().subtracting(releasedSpaces),
+                                               profile: spaceProfile, removed: releasedSpaces)
+        guard next != tabs else { return false }
+        let gone = Set(tabs.map(\.id)).subtracting(next.map(\.id))
+        for id in gone { dropHost(id); tabThumbnails[id] = nil; mru.removeAll { $0 == id } }
+        paneOrder.removeAll { gone.contains($0) }
+        if let a = activeTabId, gone.contains(a) { activeTabId = paneOrder.first }
+        tabs = next
+        return true
+    }
+
+    /// "Show in All Spaces" (`on`), or back to a Favorite of the Space it is in.
+    func setEverywhere(_ id: UUID, _ on: Bool) {
+        guard !isPrivateWindow, let t = info(id), t.kind == .web, !t.incognito, t.everywhere != on else { return }
+        if on {
+            setPinned(id, true)
+            guard let i = tabs.firstIndex(where: { $0.id == id }), let home = tabs[i].spaceId else { return }
+            tabs[i].everywhere = true
+            tabs[i].homeSpaceId = home
+            tabs[i].sharedProfile = spaceProfile(home)
+            tabs[i].splitId = nil
+            if tabs[i].pinnedURL == nil, tabs[i].url.hasPrefix("http") {
+                tabs[i].pinnedURL = tabs[i].url
+                tabs[i].pinnedTitle = tabs[i].title
+            }
+        } else if let i = tabs.firstIndex(where: { $0.id == id }) {
+            tabs[i].everywhere = false
+        }
+        persistSession()
+    }
+
+    /// Name and pinned page are the favorite's, not one page's.
+    private func shareDefinition(of id: UUID) {
+        guard let from = info(id), from.everywhere else { return }
+        let key = from.mirrorOf ?? from.id
+        for i in tabs.indices where tabs[i].id != id && (tabs[i].id == key || tabs[i].mirrorOf == key) {
+            tabs[i].copyDefinition(from: from)
+        }
+    }
+
+    /// Before a Space's tabs are closed with it: favorites of every Space move out.
+    func releaseSpace(_ space: String) {
+        releasedSpaces.insert(space)
+        if placeEverywhere() { persistSession() }
+    }
+    /// Spaces being deleted: nothing is placed in them again, though they may still be listed for a moment.
+    private var releasedSpaces: Set<String> = []
 
     // MARK: - Session restore
 
@@ -2586,6 +2685,7 @@ final class BrowserModel: ObservableObject {
     func persistSession() {
         pruneSidebarSelection()
         guard !restoring else { return }
+        placeEverywhere()
         healSplitGroups()   // drop any split-group id whose partner tab is gone before saving
         keepPinnedURLs()
         let fronts = activeTabsBySpace()
@@ -2608,6 +2708,8 @@ final class BrowserModel: ObservableObject {
                             active: fronts.contains(t.id) ? true : nil,
                             pinnedURL: t.pinnedURL, pinnedTitle: t.pinnedTitle,
                             favicon: t.faviconURL.flatMap { $0.utf8.count <= SavedTab.maxFaviconBytes ? $0 : nil },
+                            everywhere: t.everywhere ? true : nil, mirrorOf: t.mirrorOf?.uuidString,
+                            sharedProfile: t.sharedProfile, homeSpaceId: t.homeSpaceId,
                             faviconCandidates: SavedTab.keptCandidates(t.faviconCandidates))
         }
         session?.save(saved)
@@ -2661,9 +2763,12 @@ final class BrowserModel: ObservableObject {
             n.title = t.keepsHomePage ? (t.pinnedTitle ?? t.title) : t.title
             n.faviconURL = t.faviconURL; n.faviconCandidates = t.faviconCandidates
             n.hideHeader = t.hideHeader
+            n.everywhere = t.everywhere; n.sharedProfile = t.sharedProfile; n.homeSpaceId = t.homeSpaceId
+            n.mirrorOf = t.mirrorOf
             ids[t.id] = n.id
             adopted.append(n)
         }
+        for i in adopted.indices { adopted[i].mirrorOf = adopted[i].mirrorOf.flatMap { ids[$0] } }
         tabs.append(contentsOf: adopted)
         pinnedOrder = other.pinnedOrder.compactMap { ids[$0] }
     }
@@ -2733,6 +2838,11 @@ final class BrowserModel: ObservableObject {
                 tabs[i].spaceId = s.spaceId
                 if s.pinned { tabs[i].pinned = true }
                 if s.listPinned == true { tabs[i].listPinned = true }
+                if s.everywhere == true {
+                    tabs[i].everywhere = true
+                    tabs[i].mirrorOf = s.mirrorOf.flatMap(UUID.init(uuidString:))
+                    tabs[i].sharedProfile = s.sharedProfile; tabs[i].homeSpaceId = s.homeSpaceId
+                }
                 if let c = s.customTitle, !c.isEmpty { tabs[i].customTitle = c }
                 if let f = s.favicon, !f.isEmpty, tabs[i].faviconURL == nil { tabs[i].faviconURL = f }
                 if let c = s.faviconCandidates, !c.isEmpty, tabs[i].faviconCandidates == nil { tabs[i].faviconCandidates = c }
@@ -2764,6 +2874,7 @@ final class BrowserModel: ObservableObject {
         // in Arc. The tab the window opens on stays where it was, as it's on screen again right away.
         for r in restored where r.id != pick { resetToHomePage(r.id) }
         restoring = false                     // re-enable persistence; the split groups are now complete
+        placeEverywhere()
         if let pick { select(pick) }          // reforms the active split (all members kept their splitId)
         persistSession()                      // save the fully-restored state once
         return firstId != nil
@@ -2861,7 +2972,7 @@ final class BrowserModel: ObservableObject {
     /// window goes with it to the other Space. A tool only goes to a Space on its computer (`canMove`) unless `force`
     /// (another device already moved it).
     func moveTab(_ id: UUID, toSpace spaceId: String, force: Bool = false, follow: Bool = false) {
-        guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].spaceId != spaceId else { return }
+        guard let i = tabs.firstIndex(where: { $0.id == id }), tabs[i].spaceId != spaceId, !tabs[i].everywhere else { return }
         guard force || canMove(id, toSpace: spaceId) else { onMoveRefused?([id], spaceId); return }
         let wasShown = paneOrder.contains(id) || activeTabId == id
         let focused = activeTabId == id
@@ -3078,13 +3189,15 @@ extension BrowserModel {
     /// A tab that arrived from another device: added hibernated (no page loads until it's opened), like a
     /// restored pinned tab.
     func insertSyncedTab(id: UUID, url: String, title: String, spaceId: String?, pinned: Bool, folderId: UUID?,
-                         listPinned: Bool = false, customTitle: String? = nil, pinnedURL: String? = nil, pinnedTitle: String? = nil) {
+                         listPinned: Bool = false, customTitle: String? = nil, pinnedURL: String? = nil, pinnedTitle: String? = nil,
+                         everywhere: Bool = false) {
         guard !isPrivateWindow, !tabs.contains(where: { $0.id == id }) else { return }
         var t = TabInfo(id: id)
         t.url = url; t.title = title; t.spaceId = spaceId; t.pinned = pinned; t.customTitle = customTitle
         t.folderId = folderId.flatMap { f in folders.contains(where: { $0.id == f }) ? f : nil }
         t.listPinned = listPinned && t.folderId == nil && !pinned
         if let pinnedURL, !pinnedURL.isEmpty { t.pinnedURL = pinnedURL; t.pinnedTitle = pinnedTitle }
+        if everywhere && pinned { t.everywhere = true; t.homeSpaceId = spaceId }
         tabs.append(t)
         persistSession()
     }
@@ -3172,9 +3285,13 @@ extension BrowserModel {
     /// Apply another device's edit to a tab. The page itself is only navigated when it isn't on screen here.
     /// `url`/`title` nil: the other device didn't change them.
     func updateSyncedTab(id: UUID, url: String?, title: String?, spaceId: String?, pinned: Bool, folderId: UUID?,
-                         listPinned: Bool = false, customTitle: String? = nil, pinnedURL: String? = nil, pinnedTitle: String? = nil) {
+                         listPinned: Bool = false, customTitle: String? = nil, pinnedURL: String? = nil, pinnedTitle: String? = nil,
+                         everywhere: Bool? = nil) {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
-        if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid, force: true) }
+        // A Favorite of every Space follows the screen here: another device's Space for it is where its record is filed.
+        if everywhere ?? tabs[i].everywhere, let sid = spaceId {
+            if tabs[i].everywhere { tabs[i].homeSpaceId = sid }
+        } else if tabs[i].spaceId != spaceId, let sid = spaceId { moveTab(id, toSpace: sid, force: true) }
         guard let j = tabs.firstIndex(where: { $0.id == id }) else { return }
         // Worked on a copy and written back only when something differs: every write publishes the tab list (a
         // sidebar redraw in every window) and saves the session, and records arrive every few seconds.
@@ -3192,8 +3309,13 @@ extension BrowserModel {
             t.pinnedTitle = pinnedTitle
         }
         Self.takeSynced(&t, url: url, title: title, loaded: hosts[id] != nil, onScreen: paneOrder.contains(id))
+        if let everywhere {
+            if everywhere, !t.everywhere, t.pinned { t.everywhere = true; t.homeSpaceId = spaceId ?? t.spaceId }
+            else if !everywhere { t.everywhere = false }
+        }
         guard t != tabs[j] else { return }
         tabs[j] = t
+        shareDefinition(of: id)
         persistSession()
     }
 
@@ -3281,7 +3403,7 @@ extension BrowserModel {
         let tabIds = FavoritesOrder.sortedInGroups(tabs.map(\.id), group: { id in
             let t = tabById[id]!
             let section = t.pinned ? "favorites" : t.folderId.map { "folder:\($0.uuidString)" } ?? (t.listPinned ? "pinned" : "today")
-            return AnyHashable([t.spaceId ?? "", section])
+            return AnyHashable([t.recordSpaceId ?? "", section])
         }, value: { tabOrder[$0] }, tie: { $0.uuidString })
         if tabIds != tabs.map(\.id) { tabs = tabIds.compactMap { tabById[$0] } }
         let folderById = Dictionary(folders.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })

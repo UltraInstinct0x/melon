@@ -588,7 +588,8 @@ final class CloudSync: ObservableObject {
         // A web tab showing something else for now (an error page, a PDF viewer, a blank page while it starts) keeps
         // its record as agreed rather than leaving it out, which would delete it on every device.
         let ts = browser.tabs.filter { t in
-            guard t.spaceId == sid, t.kind == .web, !t.incognito else { return false }
+            // A Favorite of every Space syncs once, under its own Space; its pages for other profiles don't.
+            guard t.recordSpaceId == sid, t.mirrorOf == nil, t.kind == .web, !t.incognito else { return false }
             return isWeb(t.url) || prior("tabs/\(t.id.uuidString)") != nil
         }
         // Tool tabs travel only to clients that know them (the phone opens the same terminal/agent/files live).
@@ -621,7 +622,7 @@ final class CloudSync: ObservableObject {
         // Within a group the `order` values follow the rows; across groups they don't have to (see `groupedOrders`).
         var groups: [[String]] = [], listed = Set<UUID>(waiting.keys)
         var favorites: [String] = []
-        for t in browser.tabs where t.spaceId == sid && t.pinned {
+        for t in browser.tabs where t.recordSpaceId == sid && t.pinned {
             if let k = key(t.id) { favorites.append(k); listed.insert(t.id) }
         }
         groups.append(favorites)
@@ -661,6 +662,7 @@ final class CloudSync: ObservableObject {
             if let p, !own.title, let ti = p["title"] { d["title"] = ti }
             if let f = t.folderId { d["folderId"] = f.uuidString }
             if t.listPinned { d["listPinned"] = true }
+            if t.everywhere { d["everywhere"] = true }
             if let w = waiting[t.id] {
                 // It waits in Today for its folder: the record keeps what it has there, its pinned URL too.
                 for k in ["folderId", "pinnedURL", "pinnedTitle"] { if let v = w[k] { d[k] = v } }
@@ -1084,6 +1086,7 @@ final class CloudSync: ObservableObject {
                                       folderBinding: binding, created: { [weak self] _ in self?.spaceCreated(c.id) })
                 }
             } else if model.spaces.count > 1, model.spaces.contains(where: { $0.id == c.id }) {
+                browser.releaseSpace(c.id)
                 for t in browser.tabs where t.spaceId == c.id { browser.closeTab(t.id, force: true) }
                 model.deleteSpace(c.id)
             }
@@ -1151,7 +1154,7 @@ final class CloudSync: ObservableObject {
         let local = localOrders(browser, agreed: { incoming.contains($0) ? nil : order($0) })
         // A row that changes group in this apply (a folder that arrived takes back its tab) goes by its agreed value.
         func group(_ t: TabInfo) -> String {
-            "\(t.spaceId ?? "")|\(t.pinned)|\(t.listPinned)|\(t.folderId?.uuidString ?? "")"
+            "\(t.recordSpaceId ?? "")|\(t.pinned)|\(t.listPinned)|\(t.folderId?.uuidString ?? "")"
         }
         let groupBefore = Dictionary(browser.tabs.map { ($0.id, group($0)) }, uniquingKeysWith: { a, _ in a })
         let parentBefore = Dictionary(browser.folders.map { ($0.id, "\($0.spaceId ?? "")|\($0.parentId?.uuidString ?? "")") },
@@ -1183,12 +1186,15 @@ final class CloudSync: ObservableObject {
                                             spaceId: d["spaceId"] as? String,
                                             pinned: d["pinned"] as? Bool ?? false, folderId: fid,
                                             listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String,
-                                            pinnedURL: pinnedURL, pinnedTitle: d["pinnedTitle"] as? String)
+                                            pinnedURL: pinnedURL, pinnedTitle: d["pinnedTitle"] as? String,
+                                            // Turned off only when the other device says it did (it was on before).
+                                            everywhere: d["everywhere"] as? Bool == true ? true : was?["everywhere"] as? Bool == true ? false : nil)
                 } else {
                     browser.insertSyncedTab(id: tid, url: url, title: d["title"] as? String ?? url, spaceId: d["spaceId"] as? String,
                                             pinned: d["pinned"] as? Bool ?? false, folderId: fid,
                                             listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String,
-                                            pinnedURL: pinnedURL, pinnedTitle: d["pinnedTitle"] as? String)
+                                            pinnedURL: pinnedURL, pinnedTitle: d["pinnedTitle"] as? String,
+                                            everywhere: d["everywhere"] as? Bool ?? false)
                 }
             } else if browser.info(tid) != nil {
                 browser.closeTab(tid, force: true)
@@ -1272,9 +1278,9 @@ final class CloudSync: ObservableObject {
     static func localOrders(_ browser: BrowserModel, agreed: (String) -> Double?) -> [String: Double] {
         var groups: [[String]] = []
         var spaces: [String?] = []
-        for sid in browser.tabs.map(\.spaceId) + browser.folders.map(\.spaceId) where !spaces.contains(sid) { spaces.append(sid) }
+        for sid in browser.tabs.map(\.recordSpaceId) + browser.folders.map(\.spaceId) where !spaces.contains(sid) { spaces.append(sid) }
         for sid in spaces {
-            groups.append(browser.tabs.filter { $0.spaceId == sid && $0.pinned }.map(rowKey))
+            groups.append(browser.tabs.filter { $0.recordSpaceId == sid && $0.pinned && $0.mirrorOf == nil }.map(rowKey))
             let pool = browser.tabs.filter { $0.spaceId == sid && !$0.pinned }
             let byId = Dictionary(pool.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             let rank = PinnedOrder.rank(browser.pinnedOrder)
@@ -1919,6 +1925,7 @@ final class CloudSync: ObservableObject {
         for k in baseKeys(of: spaceId) { state.base[k] = nil; state.outbox[k] = nil }
         syncOverride[spaceId] = false
         if model.spaces.count > 1 {
+            browser.releaseSpace(spaceId)
             for t in browser.tabs where t.spaceId == spaceId { browser.closeTab(t.id, force: true) }
             model.deleteSpace(spaceId)
         } else {

@@ -1,5 +1,5 @@
 import type { PageState } from "@melon/bridge";
-import { containerItems, isAwayFromHome, leaves, NO_SELECTION, onScreen, prune, select, selectedInOrder, splitHolding, splitLabel, type Folder, type Selection, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
+import { containerItems, isAwayFromHome, leaves, NO_SELECTION, onScreen, prune, select, selectedInOrder, splitHolding, splitLabel, type Folder, type Selection, type Tab, type TabsAction, type TabsState, favoritesOf } from "@melon/shell-model";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { AgentBadgeView, badgeForRun, EMPTY as EMPTY_BADGE, merge as mergeBadges, runOf, useAgentBadges } from "./agentBadges.js";
@@ -177,7 +177,7 @@ export function Sidebar(props: Props) {
   const [inner, setInner] = useState<HTMLElement | null>(null);
   const activeId = tabs.active[tabs.space];
   const here = tabs.tabs.filter((t) => t.space === tabs.space);
-  const favorites = here.filter((t) => t.favorite);
+  const favorites = favoritesOf(tabs);
   const pinned = here.filter((t) => t.pinned && !t.favorite);
 
   // MARK: Width (drag the sidebar's edge, 210…320, remembered)

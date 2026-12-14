@@ -2,7 +2,7 @@
  * The shared (Windows/Linux) shell's side of sync, without React or the bridge: its tabs and Spaces as the records the Core
  * syncs (docs/CLOUD-CORE.md), and what another device's records change here. macOS: Cloud/CloudSync.swift.
  */
-import { containerItems, leaves, sortedInGroups, toSaved, type Folder, type PaneNode, type SavedPane, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
+import { containerItems, leaves, recordSpace, sortedInGroups, toSaved, type Folder, type PaneNode, type SavedPane, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
 import { syncIconData } from "./spaceIcons.js";
 import { applyIncoming, hostedBy, isLocalFolder, legacyFields, locationOf, ownerOf, readLocation, recordBinding, recordHasNoFolder } from "./spaceLocation.js";
 import type { Space, SpacePatch } from "./spaces.js";
@@ -151,8 +151,8 @@ function places(tabs: TabsState): Map<string, number> {
   const out = new Map<string, number>();
   let n = 0;
   const put = (id: string) => void (out.has(id) || out.set(id, ++n));
-  for (const space of new Set([...tabs.tabs.map((t) => t.space), ...tabs.folders.map((f) => f.space)])) {
-    tabs.tabs.filter((t) => t.space === space && t.favorite).forEach((t) => put(t.id));
+  for (const space of new Set([...tabs.tabs.map(recordSpace), ...tabs.folders.map((f) => f.space)])) {
+    tabs.tabs.filter((t) => recordSpace(t) === space && t.favorite && !t.mirrorOf).forEach((t) => put(t.id));
     const walk = (parent: string | undefined, depth: number) => {
       for (const id of containerItems(tabs, space, parent)) {
         if (out.has(id)) continue;
@@ -162,7 +162,7 @@ function places(tabs: TabsState): Map<string, number> {
     };
     walk(undefined, 0);
     tabs.folders.filter((f) => f.space === space).forEach((f) => put(f.id));
-    tabs.tabs.filter((t) => t.space === space).forEach((t) => put(t.id));
+    tabs.tabs.filter((t) => t.space === space && !t.mirrorOf && !t.everywhere).forEach((t) => put(t.id));
   }
   return out;
 }
@@ -183,7 +183,7 @@ export function snapshotOf(tabs: TabsState, spaces: readonly Space[], here: Here
     return kind && kind !== "screenshot" && kind !== "videostudio" && !(space && hasNoFolder(space));
   });
   const placed = (t: Tab) => ({
-    spaceId: t.space,
+    spaceId: recordSpace(t),
     order: at.get(t.id),
     folderId: t.folder,
     listPinned: !!t.pinned && !t.favorite && !t.folder ? true : undefined,
@@ -204,12 +204,14 @@ export function snapshotOf(tabs: TabsState, spaces: readonly Space[], here: Here
     }),
     spaces: rec(spaces, (s) => s.id, (s, order) => spaceRecord(s, order + 1, here)),
     folders: rec(tabs.folders, (f) => f.id, (f) => ({ spaceId: f.space, name: f.name, order: at.get(f.id), collapsed: !!f.collapsed, parentId: f.parent })),
-    tabs: rec(tabs.tabs.filter((t) => !isTool(t)), (t) => t.id, (t) => ({
+    // A favorite of every Space syncs once; its pages for other profiles don't.
+    tabs: rec(tabs.tabs.filter((t) => !isTool(t) && !t.mirrorOf), (t) => t.id, (t) => ({
       ...placed(t),
       url: t.url,
       title: t.title,
       pinned: !!t.favorite,
       pinnedURL: t.pinned || t.favorite ? t.home : undefined,
+      everywhere: t.everywhere || undefined,
     })),
   };
 }
@@ -297,6 +299,9 @@ export function remoteAction({ changes, orders = {}, splitGroups = [] }: Pending
       url,
       title: same("url") && same("title") ? (mine!.syncedTitle ?? mine!.title) : (str(d.title) ?? ""),
       favorite: favorite || undefined,
+      // Turned off only when the other device says it did (it was on before).
+      everywhere: d.everywhere === true ? true : c.previous?.everywhere === true ? false : undefined,
+      filed: d.everywhere === true ? str(d.spaceId) : undefined,
       pinned: pinned || undefined,
       // A record without a pinned address (an older build) keeps this computer's.
       home: favorite || pinned ? (str(d.pinnedURL) ? withoutCommand(str(d.pinnedURL)!) : (mine?.home ?? url)) : undefined,
