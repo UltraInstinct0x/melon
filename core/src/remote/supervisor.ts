@@ -105,6 +105,9 @@ const deadlineFor = (m: string): number =>
 const runKey = (params: any): string | undefined =>
   typeof params?.threadId === "string" ? params.threadId : typeof params?.runId === "string" ? params.runId : undefined;
 
+/** How long one server gets to list its agent runs before the merged list goes without it. */
+const LIST_DEADLINE_MS = 6_000;
+
 export class EnvironmentSupervisor implements RemoteClientHandlers {
   private links = new Map<string, EnvironmentLink>();
   private recs = new Map<string, EnvRecord>();
@@ -1215,7 +1218,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     // Rebuild ownership maps and resynchronise: after a gap (or a Core restart) re-announce agent runs so views refetch.
     try {
       await this.rebuildReverse(envId);
-      const runs = (await client.call<AgentRun[]>("agents.list", {})) ?? [];
+      const runs = (await client.call<AgentRun[]>("agents.list", { own: true })) ?? [];
       for (const r of runs) {
         this.runOwner.set(r.id, envId);
         const local = this.reverse.get(`${envId}:${r.spaceId}`);
@@ -1719,23 +1722,29 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       return { handled: false };
     }
     // Cross-environment listing: agents.list without a Space = this machine's runs + every connected environment's.
-    if (method === "agents.list" && !params?.spaceId) {
+    // `own` marks another computer asking for this one's runs: answering with every environment's too could send the
+    // question back to the asker, and both would wait on each other.
+    if (method === "agents.list" && !params?.spaceId && !params?.own) {
       const merged = [...((await local()) as AgentRun[])];
-      for (const [id, l] of this.links) {
-        if (l.state !== "connected" || !l.client) continue;
-        try {
-          for (const r of await l.client.call<AgentRun[]>("agents.list", {})) {
-            const sp = this.reverse.get(`${id}:${r.spaceId}`);
-            if (sp) {
-              this.runOwner.set(r.id, id);
-              this.ctx.runtime.runSpaces.set(r.id, sp);
-              merged.push({ ...r, spaceId: sp as never });
+      // All at once, and briefly: a server that stopped answering held the whole list back for a minute, and the phone
+      // and the other computers showed no conversations at all.
+      await Promise.all(
+        [...this.links].map(async ([id, l]) => {
+          if (l.state !== "connected" || !l.client) return;
+          try {
+            for (const r of await l.client.call<AgentRun[]>("agents.list", { own: true }, { deadlineMs: LIST_DEADLINE_MS })) {
+              const sp = this.reverse.get(`${id}:${r.spaceId}`);
+              if (sp) {
+                this.runOwner.set(r.id, id);
+                this.ctx.runtime.runSpaces.set(r.id, sp);
+                merged.push({ ...r, spaceId: sp as never });
+              }
             }
+          } catch {
+            /* an unreachable environment simply contributes nothing */
           }
-        } catch {
-          /* an unreachable environment simply contributes nothing */
-        }
-      }
+        }),
+      );
       return { handled: true, result: merged };
     }
 
@@ -1887,7 +1896,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
           if (!l || l.halted || l.state === "disconnected") return null;
           try {
             const c = await l.ready(15_000);
-            const runs = await c.call<AgentRun[]>("agents.list", {}, { deadlineMs: 15_000 });
+            const runs = await c.call<AgentRun[]>("agents.list", { own: true }, { deadlineMs: 15_000 });
             for (const r of runs) {
               this.runOwner.set(r.id, envId);
               const sp = this.reverse.get(`${envId}:${r.spaceId}`);
