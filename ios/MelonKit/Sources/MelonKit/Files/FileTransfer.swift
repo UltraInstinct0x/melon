@@ -82,17 +82,19 @@ public final class FileDownloader: Sendable {
         }
     }
 
-    /// Download the whole file to `destination` (replaced). `progress` gets the bytes received so far.
-    public func download(_ file: RemoteFile, to destination: URL, progress: @escaping @Sendable (Int64) -> Void = { _ in }) async throws {
+    /// Download the whole file to `destination` (replaced). `progress` gets the bytes received so far. It comes in
+    /// through `part` (a temporary file beside it by default); `wrote` says which bytes of that file are there.
+    public func download(_ file: RemoteFile, to destination: URL, progress: @escaping @Sendable (Int64) -> Void = { _ in },
+                         part: URL? = nil, wrote: @escaping @Sendable (Range<Int64>) -> Void = { _ in }) async throws {
         let fm = FileManager.default
         try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let tmp = destination.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).part")
+        let tmp = part ?? destination.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).part")
         guard fm.createFile(atPath: tmp.path, contents: nil) else { throw CocoaError(.fileWriteUnknown) }
         do {
             if file.size > 0 {
                 if RangeSupport.shared.get(session.environmentId) != false {
                     do {
-                        try await downloadRanges(file, to: tmp, progress: progress)
+                        try await downloadRanges(file, to: tmp, wrote: wrote, progress: progress)
                         RangeSupport.shared.set(session.environmentId, true)
                     } catch where Self.isMissingMethod(error) {
                         RangeSupport.shared.set(session.environmentId, false)
@@ -118,7 +120,8 @@ public final class FileDownloader: Sendable {
         progress(Int64(data.count))
     }
 
-    private func downloadRanges(_ file: RemoteFile, to url: URL, progress: @Sendable (Int64) -> Void) async throws {
+    private func downloadRanges(_ file: RemoteFile, to url: URL, wrote: @Sendable (Range<Int64>) -> Void,
+                                progress: @Sendable (Int64) -> Void) async throws {
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         let size = file.size
@@ -137,6 +140,7 @@ public final class FileDownloader: Sendable {
         let first = take()!
         let (head, _) = try await readRange(file, offset: first.0, length: first.1)
         try write(handle, head, at: first.0)
+        wrote(first.0..<first.0 + Int64(head.count))
         received += Int64(head.count)
         progress(received)
         if Int64(head.count) < first.1 {
@@ -157,6 +161,7 @@ public final class FileDownloader: Sendable {
                 inFlight -= 1
                 try Task.checkCancellation()
                 try write(handle, data, at: off)
+                wrote(off..<off + Int64(data.count))
                 received += Int64(data.count)
                 progress(received)
                 if Int64(data.count) < len {
@@ -197,6 +202,123 @@ public final class FileDownloader: Sendable {
     public static func isMissingMethod(_ error: Error) -> Bool {
         guard case MelonKitError.server(let code, let message) = error else { return false }
         return message.hasPrefix("no handler for method") || (code == "not_found" && message.contains("fs.readRange"))
+    }
+}
+
+/// Downloads under way, by `FileCache` key, so a preview, Save and Share of one file fetch it once: asking for a file
+/// that is already coming joins it, with its progress. It stops when nobody is waiting for it any more.
+public final class SharedDownloads: @unchecked Sendable {
+    public static let shared = SharedDownloads()
+
+    private struct Waiter {
+        let continuation: CheckedContinuation<Void, Error>
+        let progress: @Sendable (Int64) -> Void
+    }
+
+    /// (Its changing parts are only touched with `lock` held.)
+    private final class Job: @unchecked Sendable {
+        let part: URL
+        var task: Task<Void, Never>?
+        var waiters: [UUID: Waiter] = [:]
+        var received: Int64 = 0
+        /// The bytes of `part` that have arrived.
+        var written = IndexSet()
+        init(part: URL) { self.part = part }
+    }
+
+    private let lock = NSLock()
+    private var jobs: [String: Job] = [:]
+
+    public init() {}
+
+    public func isActive(_ key: String) -> Bool { lock.withLock { jobs[key] != nil } }
+
+    /// Bytes already received by a download under way (for a player streaming the same file); nil when not all there.
+    public func read(key: String, offset: Int64, length: Int64) -> Data? {
+        guard offset >= 0, length > 0 else { return nil }
+        let part: URL? = lock.withLock {
+            guard let j = jobs[key], j.written.contains(integersIn: Int(offset)..<Int(offset + length)) else { return nil }
+            return j.part
+        }
+        guard let part, let h = try? FileHandle(forReadingFrom: part) else { return nil }
+        defer { try? h.close() }
+        guard (try? h.seek(toOffset: UInt64(offset))) != nil, let d = try? h.read(upToCount: Int(length)),
+              d.count == Int(length) else { return nil }
+        return d
+    }
+
+    /// Download `file` to `destination`, or wait for the download of `key` that is already doing so.
+    public func download(_ file: RemoteFile, key: String, to destination: URL, using downloader: FileDownloader,
+                         progress: @escaping @Sendable (Int64) -> Void = { _ in }) async throws {
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                lock.lock()
+                if Task.isCancelled {
+                    lock.unlock()
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                let job: Job
+                if let running = jobs[key] {
+                    job = running
+                } else {
+                    job = Job(part: destination.deletingLastPathComponent().appending(path: ".\(UUID().uuidString).part"))
+                    jobs[key] = job
+                    job.task = Task {
+                        let result: Result<Void, Error>
+                        do {
+                            try await downloader.download(file, to: destination, progress: { self.report($0, of: job) },
+                                                          part: job.part, wrote: { self.wrote($0, to: job) })
+                            result = .success(())
+                        } catch {
+                            result = .failure(error)
+                        }
+                        self.finish(job, key: key, result)
+                    }
+                }
+                job.waiters[id] = Waiter(continuation: continuation, progress: progress)
+                let received = job.received
+                lock.unlock()
+                progress(received)
+            }
+        } onCancel: {
+            leave(key: key, id: id)
+        }
+    }
+
+    private func wrote(_ range: Range<Int64>, to job: Job) {
+        guard !range.isEmpty else { return }
+        lock.withLock { job.written.insert(integersIn: Int(range.lowerBound)..<Int(range.upperBound)) }
+    }
+
+    private func report(_ received: Int64, of job: Job) {
+        let listeners = lock.withLock {
+            job.received = received
+            return job.waiters.values.map(\.progress)
+        }
+        listeners.forEach { $0(received) }
+    }
+
+    private func finish(_ job: Job, key: String, _ result: Result<Void, Error>) {
+        let waiters = lock.withLock {
+            if jobs[key] === job { jobs[key] = nil }
+            let w = Array(job.waiters.values)
+            job.waiters.removeAll()
+            return w
+        }
+        waiters.forEach { $0.continuation.resume(with: result) }
+    }
+
+    private func leave(key: String, id: UUID) {
+        let (waiter, stop): (Waiter?, Task<Void, Never>?) = lock.withLock {
+            guard let job = jobs[key], let w = job.waiters.removeValue(forKey: id) else { return (nil, nil) }
+            guard job.waiters.isEmpty else { return (w, nil) }
+            jobs[key] = nil
+            return (w, job.task)
+        }
+        stop?.cancel()
+        waiter?.continuation.resume(throwing: CancellationError())
     }
 }
 
@@ -277,7 +399,7 @@ public struct FileCache: Sendable {
             }
         }
         var total = live.reduce(0) { $0 + $1.bytes }
-        for e in live.sorted(by: { $0.used < $1.used }) where total > maxBytes && e.key != keep {
+        for e in live.sorted(by: { $0.used < $1.used }) where total > maxBytes && e.key != keep && !SharedDownloads.shared.isActive(e.key) {
             try? fm.removeItem(at: directory.appending(path: e.key))
             total -= e.bytes
         }

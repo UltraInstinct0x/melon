@@ -515,11 +515,16 @@ final class SyncService: SyncImpl {
 
     // MARK: Phone-side web-tab edits
 
-    func openWebTab(spaceId: String, url: String, title: String, store: SyncedSpacesStore) -> SyncedTab? {
+    func openWebTab(spaceId: String, url: String, title: String, listPinned: Bool, store: SyncedSpacesStore) -> SyncedTab? {
         guard canWriteTabs(in: spaceId, store: store) else { return nil }
         let id = UUID().uuidString
-        let data: JSON = ["spaceId": .string(spaceId), "url": .string(url), "title": .string(title), "pinned": false,
+        var data: JSON = ["spaceId": .string(spaceId), "url": .string(url), "title": .string(title), "pinned": false,
                           "order": .number(nextTodayOrder(in: spaceId))]
+        if listPinned {
+            data[set: "listPinned"] = .bool(true)
+            data[set: "pinnedURL"] = .string(url)
+            data[set: "pinnedTitle"] = .string(title)
+        }
         write("tabs/\(id)", data)
         return SyncMapper.webTab(id: id, data: data)
     }
@@ -565,6 +570,33 @@ final class SyncService: SyncImpl {
         if d["url"]?.string == url && d["title"]?.string == title { return }
         d[set: "url"] = .string(url)
         d[set: "title"] = .string(title)
+        write(key, d)
+    }
+
+    /// Rows moved by hand: each record keeps everything else it says (the desktop re-sorts by `order` alone).
+    func reorder(spaceId: String, _ changes: [SidebarMove.Change], store: SyncedSpacesStore) {
+        guard canWriteTabs(in: spaceId, store: store) else { return }
+        for change in changes {
+            let keys = change.isFolder ? ["folders/\(change.id)"] : ["tabs/\(change.id)", "tooltabs/\(change.id)"]
+            for key in keys {
+                guard var d = cache.records[key]?.data, d["spaceId"]?.string == spaceId else { continue }
+                d[set: "order"] = .number(change.order)
+                write(key, d)
+            }
+        }
+    }
+
+    func setEverywhere(id: String, _ on: Bool, store: SyncedSpacesStore) {
+        let key = "tabs/\(id)"
+        guard active, var d = cache.records[key]?.data, let sid = d["spaceId"]?.string,
+              canWriteTabs(in: sid, store: store) else { return }
+        d[set: "everywhere"] = .bool(on)
+        if on {
+            d[set: "pinned"] = .bool(true)
+            d[set: "listPinned"] = .bool(false)
+            d[set: "folderId"] = nil
+            if d["pinnedURL"]?.string == nil, let url = d["url"] { d[set: "pinnedURL"] = url }
+        }
         write(key, d)
     }
 

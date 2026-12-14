@@ -53,9 +53,10 @@ struct FileEditorView: View {
     @State private var openPath: String?
     @State private var suggestions: [String]?
     @State private var suggestion: String?
-    /// A Markdown file shows its source instead of the rendered document (the preview is the default; editing shows
-    /// the source either way).
+    /// A Markdown file shows its source instead of the rendered document while being read (the preview is the default).
     @State private var markdownSource = false
+    /// …and the rendered document of the unsaved text instead of the source while being edited.
+    @State private var markdownEditPreview = false
     @AppStorage("files.wrapLines") private var wraps = true
     @AppStorage("files.lineNumbers") private var lineNumbers = true
 
@@ -65,7 +66,7 @@ struct FileEditorView: View {
     private var name: String { (shownPath as NSString).lastPathComponent }
     private var language: SyntaxLanguage { if case .text(let l) = kind { l } else { .plain } }
     private var isMarkdown: Bool { language == .markdown }
-    private var showsMarkdownPreview: Bool { isMarkdown && !markdownSource && !editing }
+    private var showsMarkdownPreview: Bool { isMarkdown && (editing ? markdownEditPreview : !markdownSource) }
 
     var body: some View {
         Group {
@@ -74,12 +75,20 @@ struct FileEditorView: View {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             case .failed(let why):
                 StateView(symbol: "doc.questionmark", title: "Can't Open File", message: why, actionTitle: "Try Again") { Task { await load() } }
-            case .text where showsMarkdownPreview:
-                MarkdownPreview(source: content, ctx: ctx, path: shownPath)
             case .text:
-                CodeEditorView(content: content, contentID: contentID, language: language, editable: editing, wraps: wraps,
-                               lineNumbers: lineNumbers, controller: controller)
-                    .ignoresSafeArea(.container, edges: .bottom)
+                ZStack {
+                    // While editing, the editor stays under the preview: it holds the unsaved text, its undo and caret.
+                    if editing || !showsMarkdownPreview {
+                        CodeEditorView(content: content, contentID: contentID, language: language, editable: editing, wraps: wraps,
+                                       lineNumbers: lineNumbers, controller: controller)
+                            .ignoresSafeArea(.container, edges: .bottom)
+                            .opacity(showsMarkdownPreview ? 0 : 1)
+                            .accessibilityHidden(showsMarkdownPreview)
+                    }
+                    if showsMarkdownPreview {
+                        MarkdownPreview(source: editing ? controller.text : content, ctx: ctx, path: shownPath)
+                    }
+                }
             case .confirm:
                 StateView(symbol: FileTypes.symbol(forPath: shownPath, isDirectory: false), title: name,
                           message: "\(bytes(file?.size ?? 0)). Melon copies it from \(ctx.computer) to show it on this phone.",
@@ -139,14 +148,19 @@ struct FileEditorView: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         if phase == .text {
-            if isMarkdown && !editing {
+            if isMarkdown {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
-                        markdownSource.toggle()
+                        if editing {
+                            if !markdownEditPreview { controller.endEditing() }
+                            markdownEditPreview.toggle()
+                        } else {
+                            markdownSource.toggle()
+                        }
                     } label: {
-                        Image(systemName: markdownSource ? "doc.richtext" : "doc.plaintext")
+                        Image(systemName: showsMarkdownPreview ? "doc.plaintext" : "doc.richtext")
                     }
-                    .accessibilityLabel(markdownSource ? "Show Preview" : "Show Source")
+                    .accessibilityLabel(showsMarkdownPreview ? "Show Source" : "Show Preview")
                 }
             }
             ToolbarItem(placement: .primaryAction) {
@@ -156,6 +170,7 @@ struct FileEditorView: View {
                 } else {
                     Button("Edit") {
                         let fromPreview = showsMarkdownPreview
+                        markdownEditPreview = false
                         editing = true
                         // From a Markdown preview the editor appears first: focus it once it's there.
                         if fromPreview {
@@ -184,6 +199,8 @@ struct FileEditorView: View {
                         Button("Revert Changes", systemImage: "arrow.uturn.backward", role: .destructive) {
                             editing = false
                             contentID += 1
+                            // Previewing, the editor is gone before it can reload: nothing is unsaved any more.
+                            controller.markSaved()
                         }
                     }
                 } label: {
@@ -336,7 +353,7 @@ struct FileEditorView: View {
                     }
                 }
                 defer { watcher.cancel() }
-                try await FileDownloader(session: session).download(f, to: dest) { progress.set($0) }
+                try await SharedDownloads.shared.download(f, key: key, to: dest, using: FileDownloader(session: session)) { progress.set($0) }
                 Task.detached(priority: .background) { cache.prune(keep: key) }
                 await show(dest)
             } catch is CancellationError {
@@ -409,7 +426,8 @@ struct FileEditorView: View {
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let url = dir.appending(path: name.isEmpty ? "file.txt" : name)
-            try Data(controller.text.utf8).write(to: url)
+            // Reading a rendered Markdown file there is no editor view to ask.
+            try Data((editing ? controller.text : content).utf8).write(to: url)
             return url
         } catch {
             message = error.localizedDescription

@@ -106,13 +106,13 @@ struct SettingsView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .confirmationDialog("Clear cookies and website data for This Phone?", isPresented: $confirmClearData, titleVisibility: .visible) {
+            .confirmationDialog("Clear cookies and website data for \(ThisDevice.spaceName)?", isPresented: $confirmClearData, titleVisibility: .visible) {
                 Button("Clear", role: .destructive) {
                     let store = WKWebsiteDataStore.default()
                     store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast) {}
                 }
             } message: {
-                Text("You'll be signed out of websites on This Phone. Synced Spaces keep their own website data.")
+                Text("You'll be signed out of websites on \(ThisDevice.spaceName). Synced Spaces keep their own website data.")
             }
         }
     }
@@ -286,7 +286,7 @@ struct DeleteAccountView: View {
             } header: {
                 Text("What is deleted")
             } footer: {
-                Text("This can't be undone. Tabs on This Phone, your servers themselves and files on your computers stay as they are.")
+                Text("This can't be undone. Tabs on \(ThisDevice.spaceName), your servers themselves and files on your computers stay as they are.")
             }
             Section {
                 TextField(email, text: $typed)

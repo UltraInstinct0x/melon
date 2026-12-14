@@ -44,7 +44,7 @@ struct TabCarousel<Leading: View>: View {
                         ContentUnavailableView(isPrivate ? "No Private Tabs" : "No Open Tabs",
                                                systemImage: isPrivate ? "eye.slash" : "square.on.square",
                                                description: Text(isPrivate ? "Pages you open here aren't saved, synced or added to history."
-                                                                           : "Pages you open on this phone show up here, newest first."))
+                                                                           : "Pages you open on this \(ThisDevice.noun) show up here, newest first."))
                             .frame(maxWidth: .infinity, minHeight: geo.size.height * 0.6)
                             .transition(.opacity)
                     } else {
@@ -369,6 +369,15 @@ struct PhoneTabMenu: View {
         if let url = URL(string: tab.url) {
             ShareLink(item: url)
             Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
+        }
+        if URL(string: tab.url)?.scheme?.hasPrefix("http") == true, !model.moveTargets.isEmpty {
+            Menu {
+                ForEach(model.moveTargets) { space in
+                    Button(space.name) { model.movePhoneTab(id: tab.id, to: space.id) }
+                }
+            } label: {
+                Label("Move to Space", systemImage: "arrow.right.square")
+            }
         }
         Button("Archive", systemImage: "archivebox") {
             if model.currentRef == ref { model.close(ref) }

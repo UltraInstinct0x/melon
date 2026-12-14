@@ -116,7 +116,7 @@ struct BottomToolbar: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityLabel(tabCountLabel)
             .accessibilityAction { model.showDrawer() }
-            .accessibilityAction(named: "New Tab on This Phone") { model.quickPhoneTab() }
+            .accessibilityAction(named: "New Tab on \(ThisDevice.spaceName)") { model.quickPhoneTab() }
             .background(Button("") { model.showDrawer() }.keyboardShortcut("\\", modifiers: [.command, .shift]).opacity(0).accessibilityHidden(true))
     }
 

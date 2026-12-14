@@ -79,7 +79,7 @@ struct AgentResumeSections: View {
     }
 
     private func runDetail(_ r: AgentRun) -> String {
-        let who = r.adapter == "codex" ? "Codex" : r.adapter == "claude" ? "Claude Code" : r.adapter.capitalized
+        let who = agentProviderName(r.adapter)
         switch r.state {
         case "thinking", "running": return "\(who) · Working"
         case "waiting": return "\(who) · Needs you"
@@ -256,6 +256,12 @@ private struct ProviderGlyph: View {
             .foregroundStyle(provider == "codex" ? Color.primary : Color.orange)
             .frame(width: 22, height: 22)
             .background(.quaternary, in: .rect(cornerRadius: 6, style: .continuous))
-            .accessibilityLabel(provider == "codex" ? "Codex" : "Claude Code")
+            .accessibilityLabel(agentProviderName(provider))
     }
+}
+
+/// An agent provider as people know it (the web pane's PLATFORM_NAMES).
+func agentProviderName(_ id: String) -> String {
+    ["claude": "Claude Code", "codex": "Codex", "cursor": "Grok Build", "antigravity": "Antigravity",
+     "opencode": "OpenCode"][id] ?? id.capitalized
 }

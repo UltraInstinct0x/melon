@@ -1,0 +1,11 @@
+import UIKit
+
+/// The device's own Space (its tabs never leave it) is named after the device: "This iPad" on an iPad.
+@MainActor
+enum ThisDevice {
+    static let isPad = UIDevice.current.userInterfaceIdiom == .pad
+    static var spaceName: String { isPad ? "This iPad" : "This Phone" }
+    /// "phone" or "iPad", for sentences.
+    static var noun: String { isPad ? "iPad" : "phone" }
+    static var symbol: String { isPad ? "ipad" : "iphone" }
+}

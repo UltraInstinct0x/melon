@@ -152,7 +152,15 @@ public final class SyncedSpacesStore {
     public init() {}
 
     public func tabs(in spaceId: String) -> [SyncedTab] {
-        tabs.filter { $0.spaceId == spaceId }.sorted { $0.order < $1.order }
+        EverywhereFavorites.tabs(in: spaceId, all: tabs, spaces: spaces).sorted { $0.order < $1.order }
+    }
+    /// A tab by id, also another profile's page of a favorite shown in every Space.
+    public func tab(id: String) -> SyncedTab? {
+        let primary = EverywhereFavorites.primaryId(id)
+        guard let tab = tabs.first(where: { $0.id == primary }) else { return nil }
+        guard primary != id else { return tab }
+        let space = String(id.dropFirst(primary.count + 1))
+        return tab.isEverywhere ? EverywhereFavorites.copy(tab, in: space) : nil
     }
     public func folders(in spaceId: String) -> [SyncedFolder] {
         folders.filter { $0.spaceId == spaceId }.sorted { $0.order < $1.order }
@@ -170,7 +178,12 @@ public final class SyncedSpacesStore {
 
     /// Tabs opened, navigated and closed on the phone in a synced Space: they sync to every device like any other
     /// device's (the phone is just another device). Split layouts are never written from the phone.
-    public func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab? { impl?.openWebTab(spaceId: spaceId, url: url, title: title, store: self) }
+    /// `listPinned`: at the bottom of the Space's Pinned section (with this address as its pinned page), not of Today.
+    public func openWebTab(spaceId: String, url: String, title: String, listPinned: Bool = false) -> SyncedTab? {
+        impl?.openWebTab(spaceId: spaceId, url: url, title: title, listPinned: listPinned, store: self)
+    }
+    /// Rows moved by hand in a Space's sidebar (`SidebarMove.changes`): only their `order` is written.
+    public func reorder(spaceId: String, _ changes: [SidebarMove.Change]) { impl?.reorder(spaceId: spaceId, changes, store: self) }
     public func updateWebTab(id: String, url: String, title: String) { impl?.updateWebTab(id: id, url: url, title: title, store: self) }
     /// A tool tab the phone opened (a terminal, an agent's run, Files…): a `tooltabs` record the Space's owner computer
     /// opens too, on the same live session (terminal `sid`, agent `runId`). Nil when the Space can't take it (not
@@ -180,7 +193,9 @@ public final class SyncedSpacesStore {
         impl?.openToolTab(spaceId: spaceId, kind: kind, sid: sid, runId: runId, path: path, title: title, store: self)
     }
     /// Closes a web or tool tab here and on the Space's other devices.
-    public func closeTab(id: String) { impl?.closeTab(id: id, store: self) }
+    /// "Show in All Spaces" on a web tab: it becomes a Favorite of every Space, or (off) stays one of its own only.
+    public func setEverywhere(id: String, _ on: Bool) { impl?.setEverywhere(id: EverywhereFavorites.primaryId(id), on, store: self) }
+    public func closeTab(id: String) { impl?.closeTab(id: EverywhereFavorites.primaryId(id), store: self) }
 
     /// Switch a synced Space's "Available on all my devices" (docs/ACCOUNT-ACCESS.md). Written into its encrypted record;
     /// turning it off also narrows the server's account access, signing out the devices that were let in that way.
@@ -190,11 +205,13 @@ public final class SyncedSpacesStore {
 @MainActor protocol SyncImpl: AnyObject {
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool, store: SyncedSpacesStore)
     func refresh(store: SyncedSpacesStore) async
-    func openWebTab(spaceId: String, url: String, title: String, store: SyncedSpacesStore) -> SyncedTab?
+    func openWebTab(spaceId: String, url: String, title: String, listPinned: Bool, store: SyncedSpacesStore) -> SyncedTab?
+    func reorder(spaceId: String, _ changes: [SidebarMove.Change], store: SyncedSpacesStore)
     func updateWebTab(id: String, url: String, title: String, store: SyncedSpacesStore)
     func openToolTab(spaceId: String, kind: ToolKind, sid: String?, runId: String?, path: String?, title: String,
                      store: SyncedSpacesStore) -> SyncedTab?
     func closeTab(id: String, store: SyncedSpacesStore)
+    func setEverywhere(id: String, _ on: Bool, store: SyncedSpacesStore)
 }
 
 // MARK: - End-to-end encrypted sync (vault v1, docs/SYNC-E2E.md)

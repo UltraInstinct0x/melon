@@ -73,7 +73,8 @@ final class FileActions {
             }
         }
         defer { watcher.cancel() }
-        try await FileDownloader(session: ctx.session).download(f, to: dest) { relay.set($0) }
+        // The preview may be fetching this very file: then this waits for it.
+        try await SharedDownloads.shared.download(f, key: key, to: dest, using: FileDownloader(session: ctx.session)) { relay.set($0) }
         Task.detached(priority: .background) { FileCaches.previews.prune(keep: key) }
         return dest
     }

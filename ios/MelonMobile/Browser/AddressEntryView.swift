@@ -146,7 +146,7 @@ enum SuggestionEngine {
         // Open tabs: This Phone, then the selected Space.
         for tab in model.phone.sortedTabs where matches(tab.title, tab.url) {
             add(Suggestion(id: "tab-\(tab.id)", kind: .switchTo(.phone(tab.id)), title: tab.title.isEmpty ? tab.url : tab.title,
-                           subtitle: "Switch to tab · This Phone", symbol: "square.on.square", url: URL(string: tab.url)))
+                           subtitle: "Switch to tab · \(ThisDevice.spaceName)", symbol: "square.on.square", url: URL(string: tab.url)))
         }
         for space in model.directory.spaces {
             for tab in model.directory.tabs(in: space.id) {
@@ -158,7 +158,7 @@ enum SuggestionEngine {
                           model.shownTitle(tab).lowercased().contains(q) || kind.title.lowercased().hasPrefix(q) {
                     // The Space's open tools: its terminals, agents and files.
                     add(Suggestion(id: "stab-\(tab.id)", kind: .syncedTab(tab.id), title: model.shownTitle(tab),
-                                   subtitle: "Switch to \(kind.title) · \(tab.isPhoneOnly ? "Opened on this phone" : space.name)", symbol: kind.symbol))
+                                   subtitle: "Switch to \(kind.title) · \(tab.isPhoneOnly ? "Opened on this \(ThisDevice.noun)" : space.name)", symbol: kind.symbol))
                 }
             }
         }
@@ -317,10 +317,10 @@ struct AddressEntryView: View {
             ForEach(terminals) { t in
                 Button("Open “\(model.shownTitle(t))”") { openTerminals = []; model.open(synced: t) }
             }
-            Button("New Terminal on This Phone") { openTerminals = []; model.openNewTool(.terminal, in: model.selectedSpaceId) }
+            Button("New Terminal on \(ThisDevice.spaceName)") { openTerminals = []; model.openNewTool(.terminal, in: model.selectedSpaceId) }
             Button("Cancel", role: .cancel) { openTerminals = [] }
         } message: { _ in
-            Text("This Space already has a terminal open. Pick it up, or start a new one that only this phone lists.")
+            Text("This Space already has a terminal open. Pick it up, or start a new one that only this \(ThisDevice.noun) lists.")
         }
         .onChange(of: model.selectedSpaceId) { agentMode = false }
         .onChange(of: model.addressFocusToken) {
@@ -700,7 +700,7 @@ private struct StartContent: View {
 
     /// "Claude Code · Needs you · Website".
     private func agentDetail(_ a: AgentThreadSummary) -> String {
-        let who = a.provider == "codex" ? "Codex" : "Claude Code"
+        let who = agentProviderName(a.provider)
         let state = AgentStatusDot.label(a.status) ?? (a.lastTurnStatus == "failed" ? "Failed" : "Idle")
         return [who, state, model.name(for: a.spaceId)].joined(separator: " · ")
     }

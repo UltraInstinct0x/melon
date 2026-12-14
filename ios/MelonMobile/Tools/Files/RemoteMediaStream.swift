@@ -12,6 +12,7 @@ nonisolated final class RemoteMediaStream: NSObject, AVAssetResourceLoaderDelega
     let file: RemoteFile
     let asset: AVURLAsset
     private let downloader: FileDownloader
+    private let key: String
     private let queue = DispatchQueue(label: "melon.media-stream")
     private let pieces: PieceCache
     /// The loading requests being answered, by object, so a cancel stops its reads.
@@ -20,6 +21,7 @@ nonisolated final class RemoteMediaStream: NSObject, AVAssetResourceLoaderDelega
     init(file: RemoteFile, session: RemoteSession) {
         self.file = file
         downloader = FileDownloader(session: session)
+        key = FileCache.key(environmentId: session.environmentId, file: file)
         pieces = PieceCache(maxPieces: 48)
         // A scheme of our own makes AVFoundation ask this delegate for the bytes; the file name keeps its extension.
         var c = URLComponents()
@@ -89,9 +91,17 @@ nonisolated final class RemoteMediaStream: NSObject, AVAssetResourceLoaderDelega
     }
 
     private func piece(_ index: Int64) async throws -> Data {
-        try await pieces.get(index) { [downloader, file] in
+        try await pieces.get(index) { [downloader, file, key] in
             let offset = index * Self.pieceSize
-            return try await downloader.range(file, offset: offset, length: min(Self.pieceSize, file.size - offset))
+            let length = min(Self.pieceSize, file.size - offset)
+            // Bytes a Save or Share of this file already brought (or is bringing) aren't asked for twice.
+            if let there = SharedDownloads.shared.read(key: key, offset: offset, length: length) { return there }
+            if let copy = FileCaches.previews.lookup(key: key, name: file.name), let h = try? FileHandle(forReadingFrom: copy) {
+                defer { try? h.close() }
+                try h.seek(toOffset: UInt64(offset))
+                if let d = try h.read(upToCount: Int(length)), d.count == Int(length) { return d }
+            }
+            return try await downloader.range(file, offset: offset, length: length)
         }
     }
 }

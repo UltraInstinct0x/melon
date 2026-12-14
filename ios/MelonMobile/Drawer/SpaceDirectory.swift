@@ -17,11 +17,16 @@ protocol SpaceDirectory: AnyObject {
     func place(of space: SyncedSpace) -> SpacePlace
     func tab(id: String) -> SyncedTab?
 
-    func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab?
+    /// `listPinned`: into the Space's Pinned section instead of Today.
+    func openWebTab(spaceId: String, url: String, title: String, listPinned: Bool) -> SyncedTab?
+    /// Rows moved by hand in a Space's sidebar (`SidebarMove.changes`).
+    func reorder(spaceId: String, _ changes: [SidebarMove.Change])
     func updateWebTab(id: String, url: String, title: String)
     /// A tool tab opened on the phone in a synced Space, synced like any device's tab (nil: keep it on the phone).
     func openToolTab(spaceId: String, kind: ToolKind, sid: String?, runId: String?, title: String) -> SyncedTab?
     func closeTab(id: String)
+    /// "Show in All Spaces" on a web tab.
+    func setEverywhere(id: String, _ on: Bool)
     func refresh() async
     /// "Available on all my devices" (docs/ACCOUNT-ACCESS.md), written into the Space's encrypted record.
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool)
@@ -35,6 +40,9 @@ protocol SpaceDirectory: AnyObject {
 
 extension SpaceDirectory {
     func space(id: String) -> SyncedSpace? { spaces.first { $0.id == id } }
+    func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab? {
+        openWebTab(spaceId: spaceId, url: url, title: title, listPinned: false)
+    }
     /// The place of a Space by id ("your computer" when it isn't a synced Space).
     func place(ofSpace spaceId: String) -> SpacePlace { space(id: spaceId).map { place(of: $0) } ?? .computer(nil) }
 }
@@ -54,14 +62,18 @@ final class LiveSpaceDirectory: SpaceDirectory {
     func leaves(of split: SplitLayout) -> [SyncedTab] { services.spaces.leaves(of: split) }
     func ownerName(of space: SyncedSpace) -> String? { services.spaces.ownerName(of: space) }
     func place(of space: SyncedSpace) -> SpacePlace { services.environments.place(of: space, ownerName: ownerName(of: space)) }
-    func tab(id: String) -> SyncedTab? { services.spaces.tabs.first { $0.id == id } }
+    func tab(id: String) -> SyncedTab? { services.spaces.tab(id: id) }
 
-    func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab? { services.spaces.openWebTab(spaceId: spaceId, url: url, title: title) }
+    func openWebTab(spaceId: String, url: String, title: String, listPinned: Bool) -> SyncedTab? {
+        services.spaces.openWebTab(spaceId: spaceId, url: url, title: title, listPinned: listPinned)
+    }
+    func reorder(spaceId: String, _ changes: [SidebarMove.Change]) { services.spaces.reorder(spaceId: spaceId, changes) }
     func updateWebTab(id: String, url: String, title: String) { services.spaces.updateWebTab(id: id, url: url, title: title) }
     func openToolTab(spaceId: String, kind: ToolKind, sid: String?, runId: String?, title: String) -> SyncedTab? {
         services.spaces.openToolTab(spaceId: spaceId, kind: kind, sid: sid, runId: runId, title: title)
     }
     func closeTab(id: String) { services.spaces.closeTab(id: id) }
+    func setEverywhere(id: String, _ on: Bool) { services.spaces.setEverywhere(id: id, on) }
     func refresh() async { await services.spaces.refresh() }
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool) { services.spaces.setAvailableOnAllDevices(spaceId: spaceId, on) }
 
@@ -147,7 +159,9 @@ final class DemoSpaceDirectory: SpaceDirectory {
         statuses = ["melon": .connected(route: .direct), "web": .connected(route: .tunnel)]
     }
 
-    func tabs(in spaceId: String) -> [SyncedTab] { allTabs.filter { $0.spaceId == spaceId }.sorted { $0.order < $1.order } }
+    func tabs(in spaceId: String) -> [SyncedTab] {
+        EverywhereFavorites.tabs(in: spaceId, all: allTabs, spaces: spaces).sorted { $0.order < $1.order }
+    }
     func folders(in spaceId: String) -> [SyncedFolder] { allFolders.filter { $0.spaceId == spaceId }.sorted { $0.order < $1.order } }
     func split(of tab: SyncedTab) -> SplitLayout? { tab.splitId.flatMap { splits[$0] } }
     func leaves(of split: SplitLayout) -> [SyncedTab] { split.tree.leaves.compactMap { id in allTabs.first { $0.id == id } } }
@@ -155,12 +169,26 @@ final class DemoSpaceDirectory: SpaceDirectory {
     func place(of space: SyncedSpace) -> SpacePlace {
         SpacePlace.of(space, ownerName: ownerName(of: space), serverName: space.serverId == "ms2_devbox" ? "devbox" : nil)
     }
-    func tab(id: String) -> SyncedTab? { allTabs.first { $0.id == id } }
+    func tab(id: String) -> SyncedTab? {
+        let primary = EverywhereFavorites.primaryId(id)
+        guard let tab = allTabs.first(where: { $0.id == primary }) else { return nil }
+        guard primary != id else { return tab }
+        var copy = tab
+        copy.id = id; copy.spaceId = String(id.dropFirst(primary.count + 1))
+        return copy
+    }
 
-    func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab? {
-        let t = SyncedTab(id: UUID().uuidString, spaceId: spaceId, content: .web(url: url), title: title, order: (allTabs.map(\.order).max() ?? 0) + 1)
+    func openWebTab(spaceId: String, url: String, title: String, listPinned: Bool) -> SyncedTab? {
+        let t = SyncedTab(id: UUID().uuidString, spaceId: spaceId, content: .web(url: url), title: title, listPinned: listPinned,
+                          order: (allTabs.map(\.order).max() ?? 0) + 1)
         allTabs.append(t)
         return t
+    }
+    func reorder(spaceId: String, _ changes: [SidebarMove.Change]) {
+        for c in changes {
+            if c.isFolder { if let i = allFolders.firstIndex(where: { $0.id == c.id }) { allFolders[i].order = c.order } }
+            else if let i = allTabs.firstIndex(where: { $0.id == c.id }) { allTabs[i].order = c.order }
+        }
     }
     func updateWebTab(id: String, url: String, title: String) {
         guard let i = allTabs.firstIndex(where: { $0.id == id }) else { return }
@@ -172,7 +200,12 @@ final class DemoSpaceDirectory: SpaceDirectory {
         allTabs.append(t)
         return t
     }
-    func closeTab(id: String) { allTabs.removeAll { $0.id == id } }
+    func closeTab(id: String) { allTabs.removeAll { $0.id == EverywhereFavorites.primaryId(id) } }
+    func setEverywhere(id: String, _ on: Bool) {
+        guard let i = allTabs.firstIndex(where: { $0.id == EverywhereFavorites.primaryId(id) }) else { return }
+        allTabs[i].everywhere = on
+        if on { allTabs[i].pinned = true; allTabs[i].listPinned = false; allTabs[i].folderId = nil }
+    }
     func refresh() async {}
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool) {
         guard let i = spaces.firstIndex(where: { $0.id == spaceId }) else { return }

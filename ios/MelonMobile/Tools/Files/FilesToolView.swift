@@ -61,6 +61,9 @@ private struct FolderView: View {
     @State private var naming: Naming?
     @State private var name = ""
     @State private var deleting: FsEntry?
+    /// Items being deleted right now (a big folder takes a while).
+    @State private var removing: Set<String> = []
+    @State private var reloadPending = false
 
     /// The name being typed: a new folder, or an item being renamed.
     enum Naming: Identifiable {
@@ -81,12 +84,18 @@ private struct FolderView: View {
             ForEach(searching ? [] : listed) { e in
                 row(e) {
                     HStack(spacing: 12) {
-                        Image(systemName: FileTypes.symbol(forPath: e.name, isDirectory: e.isDirectory))
-                            .foregroundStyle(e.isDirectory ? Color.accentColor : .secondary)
-                            .frame(width: 22)
+                        if removing.contains(e.path) {
+                            ProgressView().frame(width: 22)
+                        } else {
+                            Image(systemName: FileTypes.symbol(forPath: e.name, isDirectory: e.isDirectory))
+                                .foregroundStyle(e.isDirectory ? Color.accentColor : .secondary)
+                                .frame(width: 22)
+                        }
                         VStack(alignment: .leading, spacing: 1) {
                             Text(e.name).lineLimit(1)
-                            if !e.isDirectory, let size = e.size {
+                            if removing.contains(e.path) {
+                                Text("Deleting…").font(.caption).foregroundStyle(.secondary)
+                            } else if !e.isDirectory, let size = e.size {
                                 Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
                                     .font(.caption).foregroundStyle(.secondary)
                             }
@@ -102,6 +111,7 @@ private struct FolderView: View {
                 .swipeActions {
                     Button("Delete", systemImage: "trash", role: .destructive) { deleting = e }
                 }
+                .disabled(removing.contains(e.path))
             }
         }
         .overlay {
@@ -358,13 +368,16 @@ private struct FolderView: View {
     }
 
     private func delete(_ e: FsEntry) async {
+        guard removing.insert(e.path).inserted else { return }
+        defer { removing.remove(e.path) }
         do {
             _ = try await ctx.session.call("fs.delete", ["spaceId": .string(ctx.spaceId), "path": .string(e.path)])
             entries?.removeAll { $0.path == e.path }
             if searching { found?.hits.removeAll { $0.path == e.path }; searchAgain() }
             await load()
         } catch {
-            actions.message = error.localizedDescription
+            actions.message = "Couldn't delete \(e.name): \(error.localizedDescription)"
+            await load() // part of a folder may be gone
         }
     }
 
@@ -404,7 +417,15 @@ private struct FolderView: View {
             guard e.name == "fs.changed", e.payload["spaceId"]?.string == ctx.spaceId,
                   let path = e.payload["event"]?["path"]?.string else { continue }
             let parent = (path as NSString).deletingLastPathComponent
-            if parent == dir || (dir.isEmpty && parent == ".") { await load() }
+            // Several changes close together (a build, a checkout) are one reload.
+            if parent == dir || (dir.isEmpty && parent == "."), !reloadPending {
+                reloadPending = true
+                Task {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    reloadPending = false
+                    await load()
+                }
+            }
         }
     }
 }

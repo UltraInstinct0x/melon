@@ -219,7 +219,7 @@ final class AppModel {
 
     func name(for spaceId: String) -> String {
         switch spaceId {
-        case Self.phoneSpaceId: "This Phone"
+        case Self.phoneSpaceId: ThisDevice.spaceName
         case Self.privateSpaceId: "Private"
         default: directory.space(id: spaceId)?.name ?? "Space"
         }
@@ -511,6 +511,34 @@ final class AppModel {
                 goHome()
             }
         }
+    }
+
+    /// The synced Spaces a tab of this device can move into (not kept copies, which take no edits).
+    var moveTargets: [SyncedSpace] { directory.spaces.filter { !$0.isDetached } }
+
+    /// A This Phone tab becomes a synced tab of a Space (every device gets it; a pinned one lands in its Pinned section)
+    /// and leaves this device's list. It loads there with the Space's own cookies, so its back history doesn't follow.
+    func movePhoneTab(id: String, to spaceId: String) {
+        guard let tab = phone.tabs.first(where: { $0.id == id }), let url = URL(string: tab.url),
+              url.scheme == "http" || url.scheme == "https" else { return }
+        let old = TabRef.phone(id)
+        let title = self.title(for: old)
+        // Sync unavailable: the tab stays where it is.
+        guard let moved = directory.openWebTab(spaceId: spaceId, url: tab.url, title: title.isEmpty ? (url.host() ?? "") : title,
+                                               listPinned: tab.pinned) else { return }
+        let new = TabRef.synced(moved.id)
+        // The page on screen stays the same address, now as the Space's tab (the drawer stays where it is).
+        if currentRef == old {
+            route = .web(new)
+            page(for: new).loadIfNeeded(url)
+        }
+        if padOther == .web(old) { padOther = .web(new) }
+        phone.closeTab(id: id)
+        snapshots.remove(id)
+        pages.removeValue(forKey: old)
+        openers.removeValue(forKey: old)
+        lru.removeAll { $0 == old }
+        Haptics.success()
     }
 
     /// Closes a This Phone or private tab and keeps it (with its picture) so the drawer can offer Undo.

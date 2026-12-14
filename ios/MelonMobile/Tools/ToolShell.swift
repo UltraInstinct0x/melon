@@ -36,7 +36,7 @@ struct SpacesToolbarButton: ToolbarContent {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel("Spaces and tabs")
                 .accessibilityAction { model.showDrawer() }
-                .accessibilityAction(named: "New Tab on This Phone") { model.quickPhoneTab() }
+                .accessibilityAction(named: "New Tab on \(ThisDevice.spaceName)") { model.quickPhoneTab() }
             }
         }
     }

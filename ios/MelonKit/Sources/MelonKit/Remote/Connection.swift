@@ -994,7 +994,9 @@ actor ConnectionCore {
     /// Call a method; also returns the stream-frame mark taken when the answer arrived. A call the link dropped under is
     /// sent again on the next link when that is safe (`safeToResend`), so a link replaced after the app comes back, or
     /// after the network changed, doesn't surface as "connection lost" in whatever view asked.
-    func callMarked(_ method: String, _ params: JSON, deadline: TimeInterval = 60) async throws -> (JSON, Int) {
+    func callMarked(_ method: String, _ params: JSON, deadline: TimeInterval? = nil) async throws -> (JSON, Int) {
+        // Removing or copying a big folder takes far longer than any other call.
+        let deadline = deadline ?? (method == "fs.delete" || method == "fs.copy" ? 30 * 60 : 60)
         let resend = Self.safeToResend(method, params)
         var lost = 0
         while true {

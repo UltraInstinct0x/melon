@@ -79,6 +79,8 @@ public struct SyncedSpace: Identifiable, Hashable, Codable, Sendable {
     }
     /// Optional in storage so a Space encoded by an older build still decodes.
     var accountAccess: Bool?
+    /// "Own profile": its own cookies and logins, apart from the shared one.
+    public var ownProfile: Bool?
     /// The Melon Server (`ms2_…`) the Space runs on, from its encrypted record (or its share).
     public var serverId: String?
     /// The Space runs on a remote server (an SSH host / Melon Server environment), not in a folder of its owner computer.
@@ -222,6 +224,11 @@ public struct SyncedTab: Identifiable, Hashable, Codable, Sendable {
     public var customTitle: String?
     /// Favorites grid on the desktop.
     public var pinned: Bool
+    /// A Favorite shown in every Space (EverywhereFavorites). Optional so tabs cached before it existed still load.
+    public var everywhere: Bool?
+    public var isEverywhere: Bool { everywhere == true && pinned }
+    /// Shown here from another Space: it isn't reordered among this Space's rows.
+    public var foreign: Bool?
     /// The Space's Pinned section.
     public var listPinned: Bool
     public var folderId: String?

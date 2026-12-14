@@ -63,6 +63,7 @@ enum SyncMapper {
                               availableOnAllDevices: accountAccess(d), serverId: serverId, onRemoteServer: remote,
                               hostLabel: SpacePlace.displayName(nonEmpty(d["ssh"])), serverName: SpacePlace.displayName(nonEmpty(d["serverName"])))
         out.folderPath = nonEmpty(d["folderPath"])
+        out.ownProfile = d["ownProfile"]?.bool
         if out.icon?.hasPrefix("img:") == true { out.iconImage = nonEmpty(d["iconImage"]) }
         // A location someone chose (on any device) speaks for the Space over the older fields, which an older build may
         // have rewritten: the device whose server hosts it, or the SSH server.
@@ -161,10 +162,12 @@ enum SyncMapper {
 
     static func webTab(id: String, data d: JSON) -> SyncedTab? {
         guard let sid = d["spaceId"]?.string, let url = d["url"]?.string else { return nil }
-        return SyncedTab(id: id, spaceId: sid, content: .web(url: url), title: d["title"]?.string ?? "",
-                         customTitle: nonEmpty(d["customTitle"]), pinned: d["pinned"]?.bool ?? false,
-                         listPinned: d["listPinned"]?.bool ?? false, folderId: nonEmpty(d["folderId"]),
-                         splitId: nonEmpty(d["splitId"]), order: d["order"]?.number ?? 0, pinnedURL: nonEmpty(d["pinnedURL"]))
+        var tab = SyncedTab(id: id, spaceId: sid, content: .web(url: url), title: d["title"]?.string ?? "",
+                            customTitle: nonEmpty(d["customTitle"]), pinned: d["pinned"]?.bool ?? false,
+                            listPinned: d["listPinned"]?.bool ?? false, folderId: nonEmpty(d["folderId"]),
+                            splitId: nonEmpty(d["splitId"]), order: d["order"]?.number ?? 0, pinnedURL: nonEmpty(d["pinnedURL"]))
+        tab.everywhere = d["everywhere"]?.bool
+        return tab
     }
 
     static func toolTab(id: String, data d: JSON) -> SyncedTab? {

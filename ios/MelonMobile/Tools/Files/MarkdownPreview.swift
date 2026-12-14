@@ -28,7 +28,9 @@ struct MarkdownPreview: View {
             .padding(.horizontal, 20)
             .padding(.top, 16)
             .padding(.bottom, 40)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // A readable line length on an iPad, centered.
+            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity)
         }
         .textSelection(.enabled)
         .accessibilityIdentifier("markdown-preview")

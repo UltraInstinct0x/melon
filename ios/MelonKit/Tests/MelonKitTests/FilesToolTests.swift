@@ -406,6 +406,51 @@ private final class FakeFiles: RemoteSession, @unchecked Sendable {
         #expect(try Data(contentsOf: dest) == data)
     }
 
+    @Test func askingAgainForAFileOnItsWayJoinsIt() async throws {
+        let data = sample(1_000_003)
+        let core = FakeFiles(bytes: data)
+        let dl = FileDownloader(session: core, chunkSize: 64 * 1024, parallel: 4)
+        let shared = SharedDownloads()
+        let f = RemoteFile(spaceId: "s", path: "v.mov", size: Int64(data.count), mtime: 1)
+        let dest = tmpDir().appending(path: "v.mov")
+        let second = Counter()
+        let preview = Task { try await shared.download(f, key: "k", to: dest, using: dl) }
+        let save = Task { try await shared.download(f, key: "k", to: dest, using: dl) { second.set($0) } }
+        // Bytes already in can be read while it runs.
+        while shared.isActive("k") == false { await Task.yield() }
+        var early: Data?
+        while early == nil, shared.isActive("k") { early = shared.read(key: "k", offset: 0, length: 1000); await Task.yield() }
+        try await preview.value
+        try await save.value
+        #expect(early == nil || early == data.prefix(1000))
+        #expect(try Data(contentsOf: dest) == data)
+        #expect(second.value == Int64(data.count))
+        #expect(core.calls.filter { $0 == "fs.readRange" }.count == 16) // one download's worth
+        #expect(!shared.isActive("k"))
+    }
+
+    @Test func aDownloadStopsOnlyWhenNobodyWaitsForIt() async throws {
+        let data = sample(2_000_000)
+        let core = FakeFiles(bytes: data)
+        let dl = FileDownloader(session: core, chunkSize: 32 * 1024, parallel: 1)
+        let shared = SharedDownloads()
+        let f = RemoteFile(spaceId: "s", path: "v.mov", size: Int64(data.count), mtime: 1)
+        let dir = tmpDir()
+        let dest = dir.appending(path: "v.mov")
+        let one = Task { try await shared.download(f, key: "k", to: dest, using: dl) }
+        let two = Task { try await shared.download(f, key: "k", to: dest, using: dl) }
+        try await Task.sleep(for: .milliseconds(30))
+        one.cancel()
+        await #expect(throws: CancellationError.self) { try await one.value }
+        #expect(shared.isActive("k"))
+        two.cancel()
+        await #expect(throws: CancellationError.self) { try await two.value }
+        #expect(!shared.isActive("k"))
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!FileManager.default.fileExists(atPath: dest.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path).isEmpty)
+    }
+
     @Test func olderCoreFallsBackToWholeFile() async throws {
         let data = sample(50_000)
         let core = FakeFiles(bytes: data, ranges: false)

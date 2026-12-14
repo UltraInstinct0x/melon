@@ -41,7 +41,17 @@ final class PhoneToolDirectory: SpaceDirectory {
     func place(of space: SyncedSpace) -> SpacePlace { base.place(of: space) }
     func tab(id: String) -> SyncedTab? { local.first { $0.id == id } ?? base.tab(id: id) }
 
-    func openWebTab(spaceId: String, url: String, title: String) -> SyncedTab? { base.openWebTab(spaceId: spaceId, url: url, title: title) }
+    func openWebTab(spaceId: String, url: String, title: String, listPinned: Bool) -> SyncedTab? {
+        base.openWebTab(spaceId: spaceId, url: url, title: title, listPinned: listPinned)
+    }
+    /// The phone's own tool tabs keep their place here; everything else is the synced Space's.
+    func reorder(spaceId: String, _ changes: [SidebarMove.Change]) {
+        var synced: [SidebarMove.Change] = []
+        for c in changes {
+            if let i = local.firstIndex(where: { $0.id == c.id }) { local[i].order = c.order } else { synced.append(c) }
+        }
+        if !synced.isEmpty { base.reorder(spaceId: spaceId, synced) }
+    }
     func updateWebTab(id: String, url: String, title: String) { base.updateWebTab(id: id, url: url, title: title) }
     func openToolTab(spaceId: String, kind: ToolKind, sid: String?, runId: String?, title: String) -> SyncedTab? {
         base.openToolTab(spaceId: spaceId, kind: kind, sid: sid, runId: runId, title: title)
@@ -49,6 +59,7 @@ final class PhoneToolDirectory: SpaceDirectory {
     func closeTab(id: String) {
         if local.contains(where: { $0.id == id }) { local.removeAll { $0.id == id } } else { base.closeTab(id: id) }
     }
+    func setEverywhere(id: String, _ on: Bool) { base.setEverywhere(id: id, on) }
     func refresh() async { await base.refresh() }
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool) { base.setAvailableOnAllDevices(spaceId: spaceId, on) }
 

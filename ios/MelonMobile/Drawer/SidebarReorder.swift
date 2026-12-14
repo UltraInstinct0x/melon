@@ -1,0 +1,177 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import MelonKit
+
+/// Long-press and drag to reorder a synced Space's rows (Favorites, the Pinned section and its folders, Today). A row
+/// only moves among its own group; the new place is written as `order` values (`SidebarMove`), so the computers follow.
+@Observable @MainActor
+final class SidebarDragState {
+    struct Row: Equatable {
+        var spaceId: String
+        var group: SidebarMove.Group
+        var id: String
+    }
+    /// Where the dragged row would land: before or after this row.
+    struct Mark: Equatable {
+        var row: Row
+        var after: Bool
+    }
+    /// The row picked up last (kept after a cancelled drag; the next one replaces it).
+    @ObservationIgnored var dragged: Row?
+    var mark: Mark?
+}
+
+extension AppModel {
+    /// Moves a sidebar row before (or after) another of its group.
+    func moveRow(_ moving: String, to target: String, after: Bool, group: SidebarMove.Group, spaceId: String) {
+        let rows = DrawerSections.build(directory: directory, spaceId: spaceId).rows(in: group)
+        let changes = SidebarMove.changes(rows: rows, moving: moving, target: target, after: after)
+        guard !changes.isEmpty else { return }
+        withAnimation(.snappy) { directory.reorder(spaceId: spaceId, changes) }
+        Haptics.success()
+    }
+}
+
+extension View {
+    /// The row can be picked up, and other rows of its group dropped before or after it. `draggable` false: a drop
+    /// place only (a folder). `horizontal`: the group is laid out sideways (the Favorites grid). Without a `state`
+    /// (the strip outside a sidebar) nothing moves.
+    @ViewBuilder
+    func sidebarReorder(_ state: SidebarDragState?, id: String, group: SidebarMove.Group, spaceId: String,
+                        draggable: Bool = true, horizontal: Bool = false) -> some View {
+        if let state {
+            modifier(SidebarReorderModifier(state: state, row: .init(spaceId: spaceId, group: group, id: id),
+                                            draggable: draggable, horizontal: horizontal))
+        } else {
+            self
+        }
+    }
+}
+
+/// Only Melon's own rows are accepted, never text or links dragged in from elsewhere.
+private let sidebarRowType = UTType(importedAs: "surf.melon.sidebar-row")
+
+private struct SidebarReorderModifier: ViewModifier {
+    let state: SidebarDragState
+    let row: SidebarDragState.Row
+    let draggable: Bool
+    let horizontal: Bool
+    @Environment(AppModel.self) private var model
+    @Environment(\.sidebarFolders) private var folders
+    @State private var size = CGSize.zero
+
+    /// A kept copy of a Space takes no edits.
+    private var editable: Bool { model.directory.space(id: row.spaceId)?.isDetached == false }
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+            .environment(\.sidebarDragItem, dragItem)
+            // Only a folder's row isn't draggable: what it holds is inside it.
+            .environment(\.sidebarFolders, draggable ? folders : [row] + folders)
+            .onDrop(of: [sidebarRowType], delegate: RowDrop(state: state, row: row, folders: folders, size: size, horizontal: horizontal,
+                                                          model: model))
+            .overlay(alignment: edge) {
+                if state.mark?.row == row {
+                    Capsule()
+                        .fill(model.theme(for: row.spaceId).accent)
+                        .frame(width: horizontal ? 3 : nil, height: horizontal ? nil : 3)
+                        .offset(x: horizontal ? nudge * 5 : 0, y: horizontal ? 0 : nudge * 1.5)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .accessibilityActions {
+                if draggable && editable {
+                    Button("Move Up") { step(-1) }
+                    Button("Move Down") { step(1) }
+                }
+            }
+    }
+
+    private func pickUp() -> NSItemProvider {
+        state.dragged = row
+        let item = NSItemProvider()
+        let data = Data(row.id.utf8)
+        item.registerDataRepresentation(forTypeIdentifier: sidebarRowType.identifier, visibility: .ownProcess) { done in
+            done(data, nil)
+            return nil
+        }
+        return item
+    }
+
+    private var dragItem: (@MainActor () -> NSItemProvider)? {
+        guard draggable && editable else { return nil }
+        return { pickUp() }
+    }
+
+    private var after: Bool { state.mark?.after == true }
+    private var nudge: CGFloat { after ? 1 : -1 }
+    private var edge: Alignment { horizontal ? (after ? .trailing : .leading) : (after ? .bottom : .top) }
+
+    private func step(_ offset: Int) {
+        let rows = DrawerSections.build(directory: model.directory, spaceId: row.spaceId).rows(in: row.group)
+        guard let i = rows.firstIndex(where: { $0.id == row.id }), rows.indices.contains(i + offset) else { return }
+        model.moveRow(row.id, to: rows[i + offset].id, after: offset > 0, group: row.group, spaceId: row.spaceId)
+    }
+}
+
+extension EnvironmentValues {
+    /// Picks up the row this view draws (set by `sidebarReorder`).
+    @Entry fileprivate var sidebarDragItem: (@MainActor () -> NSItemProvider)? = nil
+    /// The folder rows this view sits inside, innermost first.
+    @Entry fileprivate var sidebarFolders: [SidebarDragState.Row] = []
+}
+
+extension View {
+    /// Where the drag starts: the row's own button, before its `contextMenu`. The system only turns a long press that
+    /// opened a menu into a drag when both sit on the same view.
+    func sidebarDragSource() -> some View { modifier(SidebarDragSource()) }
+}
+
+private struct SidebarDragSource: ViewModifier {
+    @Environment(\.sidebarDragItem) private var item
+    func body(content: Content) -> some View {
+        if let item { content.onDrag { item() } } else { content }
+    }
+}
+
+private struct RowDrop: DropDelegate {
+    let state: SidebarDragState
+    let row: SidebarDragState.Row
+    let folders: [SidebarDragState.Row]
+    let size: CGSize
+    let horizontal: Bool
+    let model: AppModel
+
+    /// Where the dragged row would land from here: beside this row when they share a group, or after the folder around
+    /// this row when the dragged one is from that folder's group.
+    private func landing(_ info: DropInfo) -> SidebarDragState.Mark? {
+        guard info.hasItemsConforming(to: [sidebarRowType]), let d = state.dragged, d.spaceId == row.spaceId else { return nil }
+        if d.group == row.group {
+            let after = horizontal ? info.location.x > size.width / 2 : info.location.y > size.height / 2
+            return d.id == row.id ? nil : .init(row: row, after: after)
+        }
+        guard let folder = folders.first(where: { $0.group == d.group }) else { return nil }
+        return .init(row: folder, after: true)
+    }
+
+    func validateDrop(info: DropInfo) -> Bool { landing(info) != nil }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        guard let mark = landing(info) else { return nil }
+        if state.mark != mark { state.mark = mark }
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) {
+        if let marked = state.mark?.row, marked == row || folders.contains(marked) { state.mark = nil }
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        defer { state.mark = nil; state.dragged = nil }
+        guard let mark = landing(info), let d = state.dragged else { return false }
+        model.moveRow(d.id, to: mark.row.id, after: mark.after, group: mark.row.group, spaceId: mark.row.spaceId)
+        return true
+    }
+}

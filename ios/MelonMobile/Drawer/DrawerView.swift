@@ -182,6 +182,7 @@ struct SpacePage: View {
     let spaceId: String
     @Environment(AppModel.self) private var model
     @State private var splitPicker: String?
+    @State private var drag = SidebarDragState()
 
     var body: some View {
         switch spaceId {
@@ -338,15 +339,15 @@ struct SpacePage: View {
     @ViewBuilder private var syncedContent: some View {
         let s = DrawerSections.build(directory: model.directory, spaceId: spaceId)
         if !s.favorites.isEmpty {
-            SyncedFavoritesStrip(tabs: s.favorites)
+            SyncedFavoritesStrip(tabs: s.favorites, reorder: drag)
         }
         if !s.pinned.isEmpty {
             DrawerSection(title: "Pinned") {
-                rows(s.pinned, depth: 0)
+                rows(s.pinned, depth: 0, group: .pinned(folderId: nil))
             }
         }
         DrawerSection(title: "Tabs") {
-            rows(s.tabs, depth: 0)
+            rows(s.tabs, depth: 0, group: .today)
             NewTabRow(spaceId: spaceId)
         }
     }
@@ -358,22 +359,28 @@ struct SpacePage: View {
         withAnimation(.snappy) { model.folds.toggle(f) }
     }
 
-    private func rows(_ rows: [DrawerSections.Row], depth: Int) -> AnyView {
+    private func rows(_ rows: [DrawerSections.Row], depth: Int, group: SidebarMove.Group) -> AnyView {
         AnyView(ForEach(rows) { row in
             switch row {
             case .tab(let tab):
                 SyncedTabRow(tab: tab)
+                    .sidebarReorder(drag, id: row.id, group: group, spaceId: spaceId)
                     .padding(.leading, CGFloat(depth) * 16)
             case .split(let layout, let leaves):
                 SplitRow(layout: layout, leaves: leaves, isPresented: Binding(
                     get: { splitPicker == layout.id }, set: { splitPicker = $0 ? layout.id : nil }))
+                    .sidebarReorder(drag, id: row.id, group: group, spaceId: spaceId)
                     .padding(.leading, CGFloat(depth) * 16)
             case .folder(let folder, let children):
-                FolderRow(folder: folder, collapsed: isCollapsed(folder), count: children.count) { toggle(folder) }
-                    .padding(.leading, CGFloat(depth) * 16)
-                if !isCollapsed(folder) {
-                    self.rows(children, depth: depth + 1)
+                // One block with its contents, so a row dropped after a folder lands below all of it.
+                VStack(alignment: .leading, spacing: 2) {
+                    FolderRow(folder: folder, collapsed: isCollapsed(folder), count: children.count) { toggle(folder) }
+                        .padding(.leading, CGFloat(depth) * 16)
+                    if !isCollapsed(folder) {
+                        self.rows(children, depth: depth + 1, group: .pinned(folderId: folder.id))
+                    }
                 }
+                .sidebarReorder(drag, id: row.id, group: group, spaceId: spaceId, draggable: false)
             }
         })
     }
@@ -425,7 +432,7 @@ struct SpaceHeader: View {
 
     private var subtitle: String? {
         guard let space = model.directory.space(id: spaceId) else {
-            return spaceId == AppModel.privateSpaceId ? "Not saved or synced" : "On this phone only"
+            return spaceId == AppModel.privateSpaceId ? "Not saved or synced" : "On this \(ThisDevice.noun) only"
         }
         return model.directory.place(of: space).title
     }
@@ -664,16 +671,18 @@ private struct SyncedTabRow: View {
             }
         }
         .buttonStyle(.plain)
+        .sidebarDragSource()
         .contextMenu {
             if let url = tab.webURL {
                 ShareLink(item: url)
                 Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
+                EverywhereToggle(tab: tab)
                 Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(.synced(tab.id)) }
             } else {
                 Button("Close Tab", systemImage: "xmark", role: .destructive) { closeTool() }
             }
         }
-        .accessibilityHint(tab.isPhoneOnly ? "Opened on this phone, not synced" : "")
+        .accessibilityHint(tab.isPhoneOnly ? "Opened on this \(ThisDevice.noun), not synced" : "")
     }
 
     /// A tool tab: a synced one closes on every device, like a web tab; one kept on the phone closes here only.
@@ -690,7 +699,7 @@ private struct SyncedTabRow: View {
     private var subtitle: String? {
         if let url = tab.webURL, HostLocalURL.isHostLocal(url) { return URLInput.display(url) }
         // Phone-only tool tabs sit with the synced ones: say so, or a phone Terminal reads as a duplicate of the Mac's.
-        if tab.isPhoneOnly { return "Opened on this phone" }
+        if tab.isPhoneOnly { return "Opened on this \(ThisDevice.noun)" }
         return nil
     }
 }
@@ -717,6 +726,7 @@ private struct SplitRow: View {
             }
         }
         .buttonStyle(.plain)
+        .sidebarDragSource()
         .accessibilityLabel("Split view: \(leaves.map(model.shownTitle).joined(separator: ", "))")
         .accessibilityHint("Choose which view to open")
         .popover(isPresented: $isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
@@ -865,6 +875,7 @@ private struct PinnedChips: View {
 
 struct SyncedFavoritesStrip: View {
     var tabs: [SyncedTab]
+    var reorder: SidebarDragState? = nil
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -877,7 +888,23 @@ struct SyncedFavoritesStrip: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(model.shownTitle(tab))
+                .sidebarDragSource()
+                .contextMenu { EverywhereToggle(tab: tab) }
+                .sidebarReorder(tab.foreign == true ? nil : reorder, id: "tab-\(tab.id)", group: .favorites, spaceId: tab.spaceId, horizontal: true)
             }
+        }
+    }
+}
+
+/// "Show in All Spaces": a web tab as a Favorite of every Space, and back.
+private struct EverywhereToggle: View {
+    var tab: SyncedTab
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        Button(tab.isEverywhere ? "Show in This Space Only" : "Add to Favorites in All Spaces",
+               systemImage: tab.isEverywhere ? "star.slash" : "star") {
+            model.directory.setEverywhere(id: tab.id, !tab.isEverywhere)
         }
     }
 }
@@ -1039,7 +1066,7 @@ struct SpaceSelector: View {
 
     @ViewBuilder private func icon(_ id: String, size: CGFloat) -> some View {
         switch id {
-        case AppModel.phoneSpaceId: Image(systemName: "iphone").font(.system(size: size, weight: .semibold)).frame(width: size * 1.4, height: size * 1.4)
+        case AppModel.phoneSpaceId: Image(systemName: ThisDevice.symbol).font(.system(size: size, weight: .semibold)).frame(width: size * 1.4, height: size * 1.4)
         case AppModel.privateSpaceId: Image(systemName: "eye.slash").font(.system(size: size, weight: .semibold)).frame(width: size * 1.4, height: size * 1.4)
         default:
             let s = model.directory.space(id: id)
@@ -1158,7 +1185,7 @@ struct PadSpaceHeader: View {
             } label: {
                 HStack(spacing: 8) {
                     switch spaceId {
-                    case AppModel.phoneSpaceId: Image(systemName: "iphone").frame(width: 22)
+                    case AppModel.phoneSpaceId: Image(systemName: ThisDevice.symbol).frame(width: 22)
                     case AppModel.privateSpaceId: Image(systemName: "eye.slash").frame(width: 22)
                     default:
                         let s = model.directory.space(id: spaceId)
