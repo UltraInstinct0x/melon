@@ -244,14 +244,17 @@ export const remoteMkdir = (host: string, root: string, path: string): Promise<u
 export const remoteRename = (host: string, root: string, from: string, to: string): Promise<unknown> =>
   sshExec(host, `cd ${rootArg(root)} && mv -- ${q(from)} ${q(to)}`);
 
+/** Removing or copying a big folder takes far longer than a read: the default minute cut it off. */
+const TREE_TIMEOUT_MS = 30 * 60_000;
+
 export const remoteDelete = (host: string, root: string, path: string): Promise<unknown> =>
-  sshExec(host, `cd ${rootArg(root)} && rm -rf -- ${q(path)}`, undefined, { idempotent: true });
+  sshExec(host, `cd ${rootArg(root)} && rm -rf -- ${q(path)}`, undefined, { idempotent: true, timeoutMs: TREE_TIMEOUT_MS });
 
 export const remoteMove = (host: string, root: string, from: string, to: string): Promise<unknown> =>
   sshExec(host, `cd ${rootArg(root)} && mkdir -p -- "$(dirname -- ${q(to)})" && mv -- ${q(from)} ${q(to)}`);
 
 export const remoteCopy = (host: string, root: string, from: string, to: string): Promise<unknown> =>
-  sshExec(host, `cd ${rootArg(root)} && mkdir -p -- "$(dirname -- ${q(to)})" && cp -R -- ${q(from)} ${q(to)}`);
+  sshExec(host, `cd ${rootArg(root)} && mkdir -p -- "$(dirname -- ${q(to)})" && cp -R -- ${q(from)} ${q(to)}`, undefined, { timeoutMs: TREE_TIMEOUT_MS });
 
 /// Upload bytes (base64) to a remote path — decode on the host so binary files survive.
 export const remoteUpload = (host: string, root: string, path: string, base64: string): Promise<unknown> =>

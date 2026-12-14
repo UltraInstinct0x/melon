@@ -95,7 +95,10 @@ interface RemoteTerm {
 const dimLine = (s: string): string => `\r\n\x1b[90m${s}\x1b[0m\r\n`;
 
 const deadlineFor = (m: string): number =>
-  /^(agents\.(start|wait)|git\.(push|pull|prCreate|prList)|fs\.(archiveBase64|archiveStart|upload))/.test(m)
+  // Removing or copying a big folder takes as long as it takes (the server holds a deadline at an hour at most).
+  /^fs\.(delete|copy)$/.test(m)
+    ? 30 * 60_000
+    : /^(agents\.(start|wait)|git\.(push|pull|prCreate|prList)|fs\.(archiveBase64|archiveStart|upload))/.test(m)
     ? 180_000
     : /^(search\.|git\.)/.test(m)
       ? 90_000

@@ -23,14 +23,16 @@ import {
   remoteResolve,
   remoteStat,
 } from "./remote-fs.js";
-import { basename, dirname, join, relative } from "node:path";
-import { revealCommands, zipCommands } from "../platform.js";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
+import { revealCommands, wirePath, zipCommands } from "../platform.js";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import chokidar, { type FSWatcher } from "chokidar";
-import type { FsEntry, Space } from "@melon/types";
+import type { FsEntry, FsWatchEvent, Space } from "@melon/types";
 import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
+import { coalesceFsEvents, isBigTree, removePath } from "./fs-delete.js";
 import { logUnlessMissing } from "../log.js";
 
 /** Folder archives made for a download (fs.archiveStart), by id, until fs.archiveDone or an hour has passed. */
@@ -53,9 +55,29 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
   /** SSH Space uploads in pieces, held until the final piece (by Space and path). */
   const watchers = new Map<string, FSWatcher>();
   const roots = new Map<string, string>();
+  const watched = new Map<string, Space>();
+  /** Spaces whose watcher is off while a big folder is being removed under it (by how many removals). */
+  const paused = new Map<string, number>();
+  const removing = new Map<string, Promise<void>>();
+
+  // Events are told in batches, so a burst can be summed up (coalesceFsEvents).
+  const queued = new Map<string, FsWatchEvent[]>();
+  let flushTimer: ReturnType<typeof setTimeout> | null = null;
+  function flushEvents(): void {
+    flushTimer = null;
+    for (const [spaceId, events] of queued)
+      for (const event of coalesceFsEvents(events)) ctx.bus.emit("fs.changed", { spaceId: spaceId as Space["id"], event });
+    queued.clear();
+  }
+  function tell(spaceId: string, event: FsWatchEvent): void {
+    const list = queued.get(spaceId);
+    if (list) list.push(event);
+    else queued.set(spaceId, [event]);
+    flushTimer ??= setTimeout(flushEvents, 80);
+  }
 
   function ensureWatcher(space: Space): void {
-    if (!space.folder || watchers.has(space.id)) return;
+    if (!space.folder || watchers.has(space.id) || paused.has(space.id)) return;
     const root = space.folder.path;
     const watcher = chokidar.watch(root, {
       ignored: /(^|[/\\])(\.git|node_modules|dist|build|\.DS_Store)([/\\]|$)/,
@@ -65,17 +87,13 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       // A symlink pointing back up the tree (a loop) or out of the Space is not followed.
       followSymlinks: false,
     });
-    const rel = (p: string) => relative(root, p);
+    const rel = (p: string) => wirePath(relative(root, p));
     watcher
-      .on("add", (p) =>
-        ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "add", path: rel(p), kind: "file" } }),
-      )
-      .on("addDir", (p) =>
-        ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "add", path: rel(p), kind: "dir" } }),
-      )
-      .on("change", (p) => ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "change", path: rel(p) } }))
-      .on("unlink", (p) => ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "unlink", path: rel(p) } }))
-      .on("unlinkDir", (p) => ctx.bus.emit("fs.changed", { spaceId: space.id, event: { t: "unlink", path: rel(p) } }))
+      .on("add", (p) => tell(space.id, { t: "add", path: rel(p), kind: "file" }))
+      .on("addDir", (p) => tell(space.id, { t: "add", path: rel(p), kind: "dir" }))
+      .on("change", (p) => tell(space.id, { t: "change", path: rel(p) }))
+      .on("unlink", (p) => tell(space.id, { t: "unlink", path: rel(p) }))
+      .on("unlinkDir", (p) => tell(space.id, { t: "unlink", path: rel(p) }))
       // Without a listener, an "error" event throws and ends the process (a symlink loop's ELOOP took the
       // Melon Server down whenever a folder was opened). Log it, a few times at most; too many and the watcher stops.
       .on("error", (e) => {
@@ -88,10 +106,52 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     let errors = 0;
     watchers.set(space.id, watcher);
     roots.set(space.id, root);
+    watched.set(space.id, space);
+  }
+
+  const under = (dir: string, p: string): boolean => {
+    const r = relative(dir, p);
+    return r === "" || (r !== ".." && !r.startsWith(`..${sep}`) && !isAbsolute(r));
+  };
+
+  /** Delete on this machine. A big folder goes with the watchers over it off: they would report every file in it,
+   *  and every tool (and connected device) would hear each one. One "removed" event is sent instead. */
+  async function removeHere(space: Space, abs: string): Promise<void> {
+    if (!(await isBigTree(abs))) return removePath(abs);
+    // Every Space watched there (also one another removal has off right now), and the one asking.
+    const hit = new Map<string, string>();
+    for (const [id, s] of watched) {
+      const root = s.folder!.path!;
+      if (under(root, abs) || under(abs, root)) hit.set(id, root);
+    }
+    if (!hit.has(space.id)) hit.set(space.id, ctx.spaceRoot(space));
+    const closing: Promise<void>[] = [];
+    for (const id of hit.keys()) {
+      paused.set(id, (paused.get(id) ?? 0) + 1);
+      const w = watchers.get(id);
+      watchers.delete(id);
+      roots.delete(id);
+      if (w) closing.push(w.close().catch((e) => logUnlessMissing("fs", "closing a watcher failed", e)));
+    }
+    try {
+      await Promise.all(closing);
+      await removePath(abs);
+    } finally {
+      for (const [id, root] of hit) {
+        const left = (paused.get(id) ?? 1) - 1;
+        if (left > 0) paused.set(id, left);
+        else paused.delete(id);
+        // Told even when the removal failed halfway: part of it is gone.
+        if (under(root, abs)) tell(id, { t: "unlink", path: wirePath(relative(root, abs)) || "." });
+        const back = watched.get(id); // gone if the Space was removed or moved meanwhile
+        if (back && left <= 0 && existsSync(root)) ensureWatcher(back);
+      }
+    }
   }
 
   let unsubscribe: (() => void) | null = null;
   const dropWatcher = (spaceId: string) => {
+    watched.delete(spaceId);
     const w = watchers.get(spaceId);
     if (!w) return;
     watchers.delete(spaceId);
@@ -107,7 +167,7 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
         if (event === "space.removed") dropWatcher((payload as { id: string }).id);
         else if (event === "space.updated") {
           const space = (payload as { space: Space }).space;
-          if (watchers.has(space.id) && roots.get(space.id) !== space.folder?.path) dropWatcher(space.id);
+          if (watched.has(space.id) && watched.get(space.id)!.folder?.path !== space.folder?.path) dropWatcher(space.id);
         }
       });
     },
@@ -299,7 +359,14 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
           await remoteDelete(space.folder.ssh, space.folder.path ?? "~", path);
           return;
         }
-        await rm(ctx.resolveInSpace(space, path), { recursive: true, force: true });
+        const abs = ctx.resolveInSpace(space, path);
+        // A second request for the same folder waits for the one already running.
+        let run = removing.get(abs);
+        if (!run) {
+          run = removeHere(space, abs).finally(() => removing.delete(abs));
+          removing.set(abs, run);
+        }
+        await run;
       },
       "fs.copy": async ({ spaceId, from, to }) => {
         const space = await ctx.requireSpace(spaceId);
@@ -394,6 +461,7 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     },
     async dispose() {
       unsubscribe?.();
+      if (flushTimer) clearTimeout(flushTimer);
       await Promise.all([...watchers.values()].map((w) => w.close()));
       watchers.clear();
     },
