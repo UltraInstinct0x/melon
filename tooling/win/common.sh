@@ -4,7 +4,10 @@ WIN_TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$WIN_TOOLS/../.." && pwd)"
 # Machine settings, never committed: MELON_WIN_HOST (user@address), MELON_WIN_KEY, MELON_WIN_ROOT (the Windows
 # checkout on this Mac), MELON_WIN_REMOTE (a folder on the test machine).
+# The caller's MELON_WIN_ARCH / MELON_WIN_OUT win over a machine file that pins them (a build for the other architecture).
+_arch="${MELON_WIN_ARCH:-}"; _out="${MELON_WIN_OUT:-}"
 [ -f "$WIN_TOOLS/vm.env" ] && . "$WIN_TOOLS/vm.env"
+[ -z "$_arch" ] || MELON_WIN_ARCH="$_arch"; [ -z "$_out" ] || MELON_WIN_OUT="$_out"
 WIN_ROOT="${MELON_WIN_ROOT:-$(dirname "$REPO")/chromium-win}"
 SRC="$WIN_ROOT/src"
 # The target CPU of build, stage and dev: x64 or arm64.

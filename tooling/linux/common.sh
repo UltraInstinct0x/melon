@@ -4,7 +4,10 @@ LIN_TOOLS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$LIN_TOOLS/../.." && pwd)"
 # Machine settings, never committed: MELON_LINUX_HOST (user@address; an IPv6 link-local address needs %interface),
 # MELON_LINUX_PASSWORD or MELON_LINUX_KEY, MELON_LINUX_ROOT (the checkout on this Mac), MELON_LINUX_REMOTE (a folder on the VM).
+# The caller's MELON_LINUX_ARCH / MELON_LINUX_OUT win over a machine file that pins them (a build for the other architecture).
+_arch="${MELON_LINUX_ARCH:-}"; _out="${MELON_LINUX_OUT:-}"
 [ -f "$LIN_TOOLS/vm.env" ] && . "$LIN_TOOLS/vm.env"
+[ -z "$_arch" ] || MELON_LINUX_ARCH="$_arch"; [ -z "$_out" ] || MELON_LINUX_OUT="$_out"
 LIN_ROOT="${MELON_LINUX_ROOT:-/Volumes/ExternalSSD/chromium-linux}"
 SRC="$LIN_ROOT/src"
 ARCH="${MELON_LINUX_ARCH:-arm64}"
