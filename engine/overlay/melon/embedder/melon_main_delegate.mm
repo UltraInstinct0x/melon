@@ -25,6 +25,7 @@
 #include "base/run_loop.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "components/crash/core/common/objc_zombie.h"
 #include "content/public/browser/browser_main_runner.h"
 #include "content/public/common/content_paths.h"
 
@@ -99,7 +100,12 @@ std::optional<int> MelonMainDelegate::BasicStartupComplete() {
   // Melon framework layout. (Chrome's SetUpBundleOverrides() in ChromeMain is bypassed because
   // Melon calls content::ContentMain directly rather than ChromeMain.)
   ApplyMelonBundleOverrides();
-  return ChromeMainDelegate::BasicStartupComplete();
+  const std::optional<int> result = ChromeMainDelegate::BasicStartupComplete();
+  // Chrome turns every freed NSObject into a zombie (memset, a 20-frame backtrace and a lock per dealloc, 10,000
+  // held back). Its browser process frees few; Melon's is an AppKit/SwiftUI app that frees them by the thousand
+  // whenever the window redraws, so a large tree going away stalled the main thread for seconds.
+  ObjcEvilDoers::ZombieDisable();
+  return result;
 }
 
 void MelonMainDelegate::PreSandboxStartup() {

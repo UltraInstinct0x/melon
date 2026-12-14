@@ -67,6 +67,9 @@ source_set("melon_embedder") {
     "//base",
     "//url",
 
+    # ObjcEvilDoers::ZombieDisable (MelonMainDelegate turns Chrome's NSZombies off).
+    "//components/crash/core/common",
+
     # content:: WebContents, NavigationController, WebContentsObserver, ContentMainRunner.
     "//content/public/app",
     "//content/public/browser",
