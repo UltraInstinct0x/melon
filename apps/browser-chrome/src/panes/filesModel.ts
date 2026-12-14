@@ -550,7 +550,8 @@ export async function readFileBlob(
   path: string,
   o: { mime?: string; limit?: number; onProgress?: (done: number, total: number) => void; signal?: { aborted: boolean } } = {},
 ): Promise<{ blob: Blob; size: number; head: string }> {
-  const parts: Uint8Array<ArrayBuffer>[] = [];
+  // Each piece becomes a Blob at once: the bytes leave the page's memory as they arrive (big ones go to disk).
+  const parts: Blob[] = [];
   let offset = 0;
   let size = Infinity;
   let head = "";
@@ -562,7 +563,7 @@ export async function readFileBlob(
     if (!head) head = r.dataBase64;
     const bytes = fromBase64(r.dataBase64);
     if (!bytes.length) break;
-    parts.push(bytes);
+    parts.push(new Blob([bytes]));
     offset += bytes.length;
     o.onProgress?.(offset, size);
   }

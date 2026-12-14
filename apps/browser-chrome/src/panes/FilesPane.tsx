@@ -39,7 +39,6 @@ import {
   cleanRelPath,
   clampQuickLook,
   aboveRoot,
-  readFileBlob,
   saveBlob,
   absolutePath,
   copyPaths,
@@ -87,6 +86,7 @@ import {
 import { Banner, ConfirmSheet, PathBar, PopItem, Popover, PromptSheet, RenameInput, Thumb } from "./filesUi.js";
 import { copyImageBlob, PreviewModal, QuickLook } from "./filesQuickLook.js";
 import { classifyByExt } from "./filePreview.js";
+import { fileStore } from "./fileStore.js";
 
 const DRAG_ONE = "application/x-melon-path";
 const DRAG_MANY = "application/x-melon-paths";
@@ -212,6 +212,8 @@ function Highlighted({ parts }: { parts: TextPart[] }): ReactNode {
 type Sheet = { t: "delete"; paths: string[] } | { t: "move"; path: string } | { t: "moveMany"; paths: string[] };
 type Creating = { kind: "file" | "dir"; parent: string };
 
+const percent = (done: number, total: number): number => (total > 0 ? Math.min(100, Math.floor((done / total) * 100)) : 0);
+
 /** Files whose opening previews them instead of opening the Editor. */
 const PREVIEWED = new Set<string>(["image", "video", "audio", "pdf", "markdown", "svg"]);
 
@@ -331,7 +333,14 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const [creating, setCreating] = useState<Creating | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [banner, setBanner] = useState<{ text: string; retry?: () => void } | null>(null);
-  const [downloading, setDownloading] = useState<Set<string>>(new Set());
+  // Paths being downloaded, with how far along (percent; null while that isn't known, as for an archive).
+  const [downloading, setDownloading] = useState<Map<string, number | null>>(new Map());
+  const downloadingRef = useRef(new Set<string>()); // one download of a path at a time, however many clicks
+  const [deleting, setDeleting] = useState<Set<string>>(new Set());
+  const deletingRef = useRef(deleting);
+  deletingRef.current = deleting;
+  /** Being deleted right now, itself or with a folder above it. */
+  const isGoing = (p: string) => deletingRef.current.size > 0 && [...deletingRef.current].some((d) => p === d || isInside(p, d));
   const [uploading, setUploading] = useState<{ done: number; total: number; sent?: number; size?: number } | null>(null);
   const [drop, setDrop] = useState<{ dir: string; external: boolean } | null>(null);
   const [plusAnchor, setPlusAnchor] = useState<HTMLElement | null>(null);
@@ -533,15 +542,22 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   cursorRef.current = cursor;
   useCoreEvent("fs.changed", (p) => {
     if (p.spaceId !== spaceId) return;
-    const changed = (p.event as { path?: string }).path ?? "";
+    const { t, path: changed = "" } = p.event as { t?: string; path?: string };
     changedDirs.current.add(parentOf(changed));
-    if (changed === cursorRef.current) setQlReload((n) => n + 1);
-    if (changedTimer.current) clearTimeout(changedTimer.current);
-    changedTimer.current = setTimeout(() => {
+    // A folder that went away takes the ones shown inside it with it.
+    if (t === "unlink") {
+      fileStore(client).invalidate(spaceId!, changed);
+      for (const d of [navRef.current, ...expandedRef.current]) if (d === changed || isInside(d, changed)) changedDirs.current.add(d);
+    }
+    // ("<folder>/.": many things in that folder changed at once.)
+    if (changed === cursorRef.current || changed === `${parentOf(cursorRef.current ?? "")}/.`) setQlReload((n) => n + 1);
+    // Not restarted by each event: a long run of changes still refreshes a few times a second.
+    changedTimer.current ??= setTimeout(() => {
+      changedTimer.current = null;
       const dirs = [...changedDirs.current];
       changedDirs.current.clear();
       reloadDirs(dirs);
-    }, 150);
+    }, 250);
   });
 
   // ── Git decorations: the status of the repository this folder is in (the Space folder's, one nested
@@ -703,6 +719,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   }, []);
   const activate = useCallback(
     (e: FsEntry, ev?: OpenModifiers) => {
+      if (isGoing(e.path)) return;
       if (e.kind === "dir") goTo(e.path);
       else if (!ev?.metaKey && !ev?.ctrlKey && !ev?.altKey && PREVIEWED.has(classifyByExt(e.path))) openPreview(e);
       else openEditor(e.path, ev);
@@ -725,23 +742,45 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   // Download a file OR a whole folder to this machine, local or remote: the Core reads or archives the bytes and
   // the browser saves them. Folders come back as .zip (local) or .tar.gz (remote), named by the Core. Archiving
   // can take a while over SSH, hence the per-row spinner.
+  const markDownload = useCallback((paths: string[], pct: number | null) => {
+    setDownloading((m) => {
+      if (paths.every((p) => m.get(p) === pct)) return m;
+      const n = new Map(m);
+      for (const p of paths) n.set(p, pct);
+      return n;
+    });
+  }, []);
+  const unmarkDownload = useCallback((paths: string[]) => {
+    setDownloading((m) => {
+      const n = new Map(m);
+      for (const p of paths) n.delete(p);
+      return n;
+    });
+  }, []);
+  /** An archive's pieces, each kept as a Blob at once so the page never holds the whole thing. */
+  const readArchive = async (a: { id: string; size: number }, paths: string[]): Promise<Blob[]> => {
+    const parts: Blob[] = [];
+    for (let off = 0; off < a.size; ) {
+      const r = await client.call("fs.archiveRange", { spaceId: spaceId!, id: a.id, offset: off, length: READ_CHUNK });
+      const bytes = fromBase64(r.dataBase64);
+      if (!bytes.length) break;
+      parts.push(new Blob([bytes]));
+      off += bytes.length;
+      markDownload(paths, percent(off, a.size));
+    }
+    return parts;
+  };
   const download = useCallback(
     async (e: FsEntry) => {
-      if (!spaceId) return;
-      setDownloading((s) => new Set(s).add(e.path));
+      if (!spaceId || downloadingRef.current.has(e.path)) return;
+      downloadingRef.current.add(e.path);
+      markDownload([e.path], null);
       try {
         if (e.kind === "dir") {
           // Archived into a file on its machine, then read in pieces: any size of folder (one message has a limit).
           const a = await client.call("fs.archiveStart", { spaceId, path: e.path });
           try {
-            const parts: Uint8Array<ArrayBuffer>[] = [];
-            for (let off = 0; off < a.size; ) {
-              const r = await client.call("fs.archiveRange", { spaceId, id: a.id, offset: off, length: READ_CHUNK });
-              const bytes = fromBase64(r.dataBase64);
-              if (!bytes.length) break;
-              parts.push(bytes);
-              off += bytes.length;
-            }
+            const parts = await readArchive(a, [e.path]);
             // The Core names the archive after the path, which is just "." at the root.
             const name = e.path === "." ? `${rootLabel}${a.filename.endsWith(".tar.gz") ? ".tar.gz" : ".zip"}` : a.filename;
             saveBlob(new Blob(parts, { type: a.filename.endsWith(".zip") ? "application/zip" : "application/gzip" }), name);
@@ -749,18 +788,15 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             void client.call("fs.archiveDone", { spaceId, id: a.id }).catch(() => {});
           }
         } else {
-          // In pieces: any size, from a Space on this Mac or on a server.
-          const r = await readFileBlob(client, spaceId, e.path);
+          // The preview's read of this file is the same one: what's there is used, what's under way is joined.
+          const r = await fileStore(client).get(spaceId, e.path, { onProgress: (done, total) => markDownload([e.path], percent(done, total)) });
           saveBlob(r.blob, e.name);
         }
       } catch (err) {
         setBanner({ text: `Couldn't download ${e.name}: ${errorText(err)}`, retry: () => void download(e) });
       } finally {
-        setDownloading((s) => {
-          const n = new Set(s);
-          n.delete(e.path);
-          return n;
-        });
+        downloadingRef.current.delete(e.path);
+        unmarkDownload([e.path]);
       }
     },
     [client, spaceId, rootLabel],
@@ -793,23 +829,19 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         for (const k of kids) await write(sub, k);
         return;
       }
-      const r = await readFileBlob(client, spaceId, e.path);
+      const r = await fileStore(client).get(spaceId, e.path);
       const fh = await into.getFileHandle(e.name, { create: true });
       const w = await fh.createWritable();
       await w.write(r.blob);
       await w.close();
     };
-    setDownloading((s) => new Set([...s, ...entries.map((e) => e.path)]));
+    markDownload(entries.map((e) => e.path), null);
     try {
       for (const e of entries) await write(dest, e);
     } catch (err) {
       setBanner({ text: `Couldn't download to ${dest.name}: ${errorText(err)}`, retry: () => void downloadToFolder(entries) });
     } finally {
-      setDownloading((s) => {
-        const n = new Set(s);
-        for (const e of entries) n.delete(e.path);
-        return n;
-      });
+      unmarkDownload(entries.map((e) => e.path));
     }
   };
 
@@ -818,18 +850,11 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     if (!spaceId || !entries.length) return;
     if (entries.length === 1 && entries[0]!.kind === "dir") return download(entries[0]!);
     const paths = entries.map((e) => e.path);
-    setDownloading((s) => new Set([...s, ...paths]));
+    markDownload(paths, null);
     try {
       const a = await client.call("fs.archiveStart", { spaceId, paths, name: entries.length === 1 ? entries[0]!.name : rootLabelOf(dir) });
       try {
-        const parts: Uint8Array<ArrayBuffer>[] = [];
-        for (let off = 0; off < a.size; ) {
-          const r = await client.call("fs.archiveRange", { spaceId, id: a.id, offset: off, length: READ_CHUNK });
-          const bytes = fromBase64(r.dataBase64);
-          if (!bytes.length) break;
-          parts.push(bytes);
-          off += bytes.length;
-        }
+        const parts = await readArchive(a, paths);
         saveBlob(new Blob(parts, { type: a.filename.endsWith(".zip") ? "application/zip" : "application/gzip" }), a.filename);
       } finally {
         void client.call("fs.archiveDone", { spaceId, id: a.id }).catch(() => {});
@@ -837,11 +862,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     } catch (err) {
       setBanner({ text: `Couldn't make the archive: ${errorText(err)}`, retry: () => void downloadArchive(entries) });
     } finally {
-      setDownloading((s) => {
-        const n = new Set(s);
-        for (const p of paths) n.delete(p);
-        return n;
-      });
+      unmarkDownload(paths);
     }
   };
   /** A folder's name for an archive of things in it ("." is the Space's folder). */
@@ -1036,29 +1057,59 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     const gone = new Set(list);
     const lastAt = Math.max(...list.map((p) => paths.indexOf(p)));
     const next = paths.slice(lastAt + 1).find((p) => !gone.has(p) && !list.some((d) => isInside(p, d)));
-    const touched = new Set<string>();
-    for (const p of topLevelPaths(list)) {
-      touched.add(parentOf(p));
-      try {
-        await client.call("fs.delete", { spaceId, path: p });
-      } catch (e) {
-        setBanner({ text: `Couldn't delete ${baseName(p)}: ${errorText(e)}` });
-      }
-    }
+    const targets = topLevelPaths(list);
+    const touched = new Set<string>(targets.map(parentOf));
+    // A big folder takes a while: its rows stay, dimmed and spinning, and the rest of the list works as usual.
+    setDeleting((s) => new Set([...s, ...targets]));
     if (next) selectOnly(next);
     else clearSelection();
+    const failed: { path: string; error: string }[] = [];
+    for (const p of targets) {
+      try {
+        await client.call("fs.delete", { spaceId, path: p });
+        fileStore(client).invalidate(spaceId, p);
+        // Nothing under it is open or listed any more.
+        const under = (d: string) => d === p || isInside(d, p);
+        setExpanded((s) => new Set([...s].filter((d) => !under(d))));
+        setTree((t) => Object.fromEntries(Object.entries(t).filter(([d]) => !under(d))));
+        if (under(navRef.current)) goTo(parentOf(p));
+      } catch (e) {
+        failed.push({ path: p, error: errorText(e) });
+      }
+      // Listed again before the dimming ends, so a deleted row doesn't flash back.
+      // (The parent even when it isn't the folder shown: its kept listing would show the row again on the way back.)
+      await Promise.all([...new Set([parentOf(p), navRef.current])].map(fetchDir));
+      setDeleting((s) => {
+        const n = new Set(s);
+        n.delete(p);
+        return n;
+      });
+    }
+    if (failed.length) {
+      const f = failed[0]!;
+      setBanner({
+        text:
+          failed.length === 1
+            ? `Couldn't delete ${baseName(f.path)}: ${f.error}`
+            : `Couldn't delete ${failed.length} items. ${baseName(f.path)}: ${f.error}`,
+        retry: () => void confirmDelete(failed.map((x) => x.path)),
+      });
+    }
     if (searching) {
-      setFound((f) => f && { ...f, hits: f.hits.filter((h) => !gone.has(h.path)) });
+      const removed = targets.filter((p) => !failed.some((f) => f.path === p));
+      setFound((f) => f && { ...f, hits: f.hits.filter((h) => !removed.some((d) => h.path === d || isInside(h.path, d))) });
       setSearchRun((n) => n + 1);
     }
     reloadDirs(touched);
   };
   const askDelete = (list: string[]) => {
-    if (list.length) setSheet({ t: "delete", paths: list });
+    const wanted = list.filter((p) => !isGoing(p));
+    if (wanted.length) setSheet({ t: "delete", paths: wanted });
   };
 
   // ── Context menus: real NSMenus through the engine ──
   const showContextMenu = async (e: FsEntry, x: number, y: number) => {
+    if (isGoing(e.path)) return; // nothing to do with a thing that is on its way out
     const isFile = e.kind === "file";
     const multi = sel.size > 1 && sel.has(e.path);
     const items: MenuItem[] = [
@@ -1566,6 +1617,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       </div>
     );
 
+  const busyTitle = (p: string) => (downloading.get(p) != null ? `Downloading ${downloading.get(p)}%` : "Downloading");
   const renderRow = (row: TreeRow): ReactNode => {
     if (row.t === "loading") {
       return (
@@ -1595,7 +1647,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           "mln-listrow fx-row",
           on ? "is-on" : "",
           cursor === e.path ? "is-cursor" : "",
-          ignored.has(e.path) ? "is-dim" : "",
+          ignored.has(e.path) || isGoing(e.path) ? "is-dim" : "",
           row.depth > 0 ? "is-child" : "",
           isLeaving(e.path) ? "is-leaving" : "",
           drop?.dir === e.path ? "is-drop" : "",
@@ -1627,7 +1679,13 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             ) : (
               <span className="fx-disc-gap" />
             ))}
-          {downloading.has(e.path) ? <span className="fx-spin" title="Downloading" /> : <FileTypeIcon entry={e} />}
+          {isGoing(e.path) ? (
+            <span className="fx-spin" title="Deleting" />
+          ) : downloading.has(e.path) ? (
+            <span className="fx-spin" title={busyTitle(e.path)} />
+          ) : (
+            <FileTypeIcon entry={e} />
+          )}
           {renaming === e.path ? (
             <RenameInput
               name={e.name}
@@ -1658,7 +1716,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         <div className="fx-c fx-c-mod" title={e.mtime ? new Date(e.mtime).toLocaleString() : undefined}>
           {formatModified(e.mtime)}
         </div>
-        <div className="fx-c fx-c-size">{isDir ? "" : formatBytes(e.size)}</div>
+        <div className="fx-c fx-c-size">
+          {downloading.get(e.path) != null ? `${downloading.get(e.path)}%` : isDir ? "" : formatBytes(e.size)}
+        </div>
         <div className="fx-c fx-c-act">
           <button
             className="fx-act fx-act-wide"
@@ -1718,7 +1778,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
           "fx-tile",
           sel.has(e.path) ? "is-on" : "",
           cursor === e.path ? "is-cursor" : "",
-          ignored.has(e.path) ? "is-dim" : "",
+          ignored.has(e.path) || isGoing(e.path) ? "is-dim" : "",
           drop?.dir === e.path ? "is-drop" : "",
         ].join(" ")}
         title={e.name}
@@ -1731,9 +1791,9 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         onContextMenu={(ev) => onRowContextMenu(e, ev)}
       >
         <span className="fx-tile-pic">
-          {downloading.has(e.path) ? (
+          {isGoing(e.path) || downloading.has(e.path) ? (
             <span className="fx-thumb">
-              <span className="fx-spin" title="Downloading" />
+              <span className="fx-spin" title={isGoing(e.path) ? "Deleting" : busyTitle(e.path)} />
             </span>
           ) : (
             <Thumb spaceId={spaceId} entry={e} />
@@ -2155,6 +2215,12 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
               </span>
             </div>
           )}
+          {deleting.size > 0 && !uploading && (
+            <div className="mln-toast" role="status">
+              <span className="fx-spin" />
+              Deleting {deleting.size === 1 ? `“${baseName([...deleting][0]!)}”` : `${deleting.size} items`}…
+            </div>
+          )}
           {uploading && (
             <div className="mln-toast">
               <span className="fx-spin" />
@@ -2184,6 +2250,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             onOpen={(e, ev) => (e.kind === "dir" ? goTo(e.path) : openEditor(e.path, ev))}
             onReveal={reveal}
             onDownload={(e) => void download(e)}
+            downloadPercent={qlEntry ? downloading.get(qlEntry.path) : undefined}
             onContextMenu={(e, x, y, img) => void showPreviewMenu(e, x, y, img)}
           />
         )}
@@ -2206,6 +2273,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
               openEditor(e.path);
             }}
             onDownload={(e) => void download(e)}
+            downloadPercent={downloading.get(previewAt.files[previewAt.index]?.path ?? "")}
             onContextMenu={(e, x, y, img) => void showPreviewMenu(e, x, y, img)}
           />
         )}

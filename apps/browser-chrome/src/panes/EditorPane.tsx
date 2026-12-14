@@ -353,7 +353,9 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
     [client, spaceId, path, kind],
   );
   useCoreEvent("fs.changed", (p) => {
-    if (p.spaceId === spaceId && (p.event as { path?: string }).path === path) void checkDisk(true);
+    const changed = (p.event as { path?: string }).path;
+    // ("<folder>/.": many things in that folder changed at once, this file maybe among them.)
+    if (p.spaceId === spaceId && (changed === path || (path && changed === `${parentOf(path)}/.`))) void checkDisk(true);
   });
   useEffect(() => {
     const onFocus = () => void checkDisk(false);

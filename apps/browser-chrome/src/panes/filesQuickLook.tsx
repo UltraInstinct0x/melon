@@ -19,7 +19,8 @@ import {
 } from "./filePreview.js";
 import type { FileKind } from "./filePreview.js";
 import { FileTypeIcon, Ico } from "./filesIcons.js";
-import { clampQuickLook, errorText, formatBytes, formatModified, fsStat, kindLabel, readFileBlob } from "./filesModel.js";
+import { clampQuickLook, errorText, formatBytes, formatModified, fsStat, kindLabel } from "./filesModel.js";
+import { fileStore } from "./fileStore.js";
 import { languageForPath } from "./util.js";
 import { applyMelonTheme, watchMelonTheme } from "./editorTheme.js";
 
@@ -80,11 +81,15 @@ function usePreview(spaceId: SpaceId, entry: FsEntry | null, reloadKey: number) 
   const entryKind = entry?.kind;
   const knownSize = entry?.size;
   const knownMtime = entry?.mtime;
+  const shownPath = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     if (!path) return;
     let alive = true;
-    setPreview({ t: "loading" });
+    const stop = new AbortController();
+    // The same file asked for again (it may have changed) stays on screen until the answer: a video keeps playing.
+    if (shownPath.current !== path) setPreview({ t: "loading" });
+    shownPath.current = path;
     setLoadProgress(null);
     setStat({ size: knownSize, mtime: knownMtime });
     const timer = setTimeout(() => {
@@ -115,18 +120,15 @@ function usePreview(spaceId: SpaceId, entry: FsEntry | null, reloadKey: number) 
             if ((size ?? 0) > MEDIA_MAX_BYTES)
               return setPreview({ t: "none", reason: "This file is too large to preview." });
             const startedAt = Date.now();
-            const r = await readFileBlob(client, spaceId, path, {
-              signal: { get aborted() { return !alive; } },
+            const r = await fileStore(client).get(spaceId, path, {
+              signal: stop.signal,
               onProgress: (done, total) => alive && setLoadProgress({ done, total, startedAt }),
             });
             if (!alive) return;
-            setPreview({
-              t: "media",
-              kind,
-              mime: imageMimeFromBase64(r.head) ?? mimeForExt(path),
-              blob: r.blob,
-              size: r.size,
-            });
+            const mime = imageMimeFromBase64(r.head) ?? mimeForExt(path);
+            setPreview((was) =>
+              was.t === "media" && was.blob === r.blob ? was : { t: "media", kind, mime, blob: r.blob, size: r.size },
+            );
             return;
           }
           if ((size ?? 0) > TEXT_MAX_BYTES)
@@ -142,6 +144,7 @@ function usePreview(spaceId: SpaceId, entry: FsEntry | null, reloadKey: number) 
     }, 120);
     return () => {
       alive = false;
+      stop.abort();
       clearTimeout(timer);
     };
   }, [client, spaceId, path, entryKind, knownSize, knownMtime, reloadKey]);
@@ -149,6 +152,9 @@ function usePreview(spaceId: SpaceId, entry: FsEntry | null, reloadKey: number) 
   return { preview, stat, loadProgress };
 }
 
+
+const downloadLabel = (pct: number | null | undefined): string =>
+  pct === undefined ? "Download" : pct === null ? "Downloading…" : `Downloading ${pct}%`;
 
 /** The preview itself (image, media, Markdown, code…), shared by the Quick Look panel and the preview window. */
 function PreviewStage({
@@ -233,6 +239,8 @@ export interface QuickLookProps {
   onOpen: (e: FsEntry, ev?: { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean; button?: number }) => void;
   onReveal: (e: FsEntry) => void;
   onDownload: (e: FsEntry) => void;
+  /** Set while the shown file is downloading (null: how far isn't known). */
+  downloadPercent?: number | null;
   /** Right-click on the preview (`image` is the shown image, for Copy Image). */
   onContextMenu?: (entry: FsEntry, x: number, y: number, image: Blob | null) => void;
 }
@@ -350,8 +358,8 @@ export function QuickLook(p: QuickLookProps): ReactNode {
               Open
             </button>
             {p.remote ? (
-              <button className="mln-btn" onClick={() => p.onDownload(entry)}>
-                Download
+              <button className="mln-btn" disabled={p.downloadPercent !== undefined} onClick={() => p.onDownload(entry)}>
+                {downloadLabel(p.downloadPercent)}
               </button>
             ) : (
               <button className="mln-btn" onClick={() => p.onReveal(entry)}>
@@ -377,6 +385,7 @@ export function PreviewModal(p: {
   onClose: () => void;
   onOpen: (e: FsEntry) => void;
   onDownload: (e: FsEntry) => void;
+  downloadPercent?: number | null;
   onContextMenu?: (entry: FsEntry, x: number, y: number, image: Blob | null) => void;
 }): ReactNode {
   const entry = p.files[p.index] ?? null;
@@ -406,7 +415,9 @@ export function PreviewModal(p: {
           <span className="fx-pv-name" title={entry.path}>{entry.name}</span>
           {n > 1 && <span className="fx-pv-count">{p.index + 1} of {n}</span>}
           <span className="fx-pv-spacer" />
-          <button className="mln-btn" onClick={() => p.onDownload(entry)} title="Download">Download</button>
+          <button className="mln-btn" disabled={p.downloadPercent !== undefined} onClick={() => p.onDownload(entry)} title="Download">
+            {downloadLabel(p.downloadPercent)}
+          </button>
           <button className="mln-btn mln-btn--primary" onClick={() => p.onOpen(entry)} title="Open in Editor (⌘↩)">Open</button>
           <button className="mln-icon-btn" onClick={p.onClose} title="Close (Esc)" aria-label="Close"><Ico name="close" /></button>
         </header>
