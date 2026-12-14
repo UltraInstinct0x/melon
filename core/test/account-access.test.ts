@@ -374,6 +374,30 @@ test("end to end: the server's own Core applies the setting; a fresh device with
     await until(() => !runtime.authority.accountAccess()?.spaces.includes(A.id), 5000, "A to leave account access");
     assert.ok(rowOf(sup2.deviceIdentity.publicKey).revokedAt);
 
+    // Its owner switches it back on. The copy, still "off" because it hasn't heard, applies its Spaces again (another
+    // Space on that server changes): it doesn't take A out a second time.
+    const access = runtime.authority.accountAccess();
+    runtime.authority.setAccountAccess(
+      { epoch: keyring.epoch, accessPub: accountAccessKey(keyring, sid())!.publicKey, spaces: [...(access?.spaces ?? []), A.id, B.id] },
+      { kind: "local" },
+    );
+    const other = (await router2.dispatch("spaces.create", {
+      name: "B",
+      folder: { path: B.folder!.path, environmentId: sid(), remoteSpaceId: B.id },
+      sync: { enabled: true, origin: "remote", accountAccess: true },
+    } as never)) as Space;
+    await writeFile(join(B.folder!.path, "b.txt"), "in B\n");
+    await router2.dispatch("fs.read", { spaceId: other.id, path: "b.txt" } as never);
+    await router2.dispatch("spaces.update", { id: other.id, patch: { name: "B2" } } as never);
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.ok(runtime.authority.accountAccess()?.spaces.includes(A.id), "a copy's old switch-off isn't sent again");
+
+    // Switched on and off again on the copy: that is a new switch-off, and it is sent.
+    await router2.dispatch("spaces.update", { id: copy.id, patch: { sync: { enabled: true, origin: "remote", accountAccess: true } } } as never);
+    await new Promise((r) => setTimeout(r, 1500));
+    await router2.dispatch("spaces.update", { id: copy.id, patch: { sync: { enabled: true, origin: "remote", accountAccess: false } } } as never);
+    await until(() => !runtime.authority.accountAccess()?.spaces.includes(A.id), 8000, "A to leave account access again");
+
     // Removing a device from the account: the server's own Core revokes its key on its server.
     const r = await serverSup.accountDeviceRemoved(sup2.deviceIdentity.publicKey);
     assert.deepEqual(r.pending, []);

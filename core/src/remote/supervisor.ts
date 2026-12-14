@@ -416,7 +416,26 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     this.accessTimer.unref?.();
   }
 
+  /**
+   * A copy says "off" to a server once per switch-off, not on every connection: a copy that hasn't heard yet that its
+   * owner switched the Space back on would take it out again each time it connected. Here: forget what was sent for
+   * every Space that is no longer switched off, so switching it off again is sent again.
+   */
+  private async forgetSentOffs(): Promise<void> {
+    if (![...this.recs.values()].some((r) => r.accessOff?.length)) return;
+    const off = new Set((await this.ctx.store.listSpaces()).filter((s) => s.sync?.accountAccess === false).map((s) => s.id as string));
+    let changed = false;
+    for (const r of this.recs.values()) {
+      const kept = (r.accessOff ?? []).filter((id) => off.has(id));
+      if (kept.length === (r.accessOff?.length ?? 0)) continue;
+      r.accessOff = kept;
+      changed = true;
+    }
+    if (changed) this.save();
+  }
+
   private async applyAccountAccessAll(): Promise<void> {
+    await this.forgetSentOffs().catch((e) => logDebug("supervisor", "account access (sent)", e));
     await this.applyLocalAccountAccess().catch((e) => logDebug("supervisor", "account access (this Mac)", e));
     for (const [id, l] of this.links) if (l.state === "connected" && l.client) await this.applyAccountAccess(id, l.client).catch((e) => logDebug("supervisor", `account access on ${this.recs.get(id)?.name}`, e));
     // A Space shared, moved or switched to "all my devices" may change whether (and how) a server is linked.
@@ -426,9 +445,11 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   }
 
   /** Which of a server's Spaces should be in account access (`on`) and which must not (`off`), as this device sees it. */
-  private async accessPlan(server: string, client?: EnvironmentClient, credential = false): Promise<{ on: Set<string>; off: Set<string> }> {
+  private async accessPlan(server: string, client?: EnvironmentClient, credential = false): Promise<{ on: Set<string>; off: Set<string>; sending: string[] }> {
     const on = new Set<string>();
     const off = new Set<string>();
+    /** Copies whose "off" this plan sends (`EnvRecord.accessOff` once the server has it). */
+    const sending: string[] = [];
     const present = new Set<string>();
     for (const sp of await this.ctx.store.listSpaces()) {
       const f = sp.folder;
@@ -444,8 +465,11 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       this.accessSeen.set(sp.id, { server, remoteId: rid });
       if (copy) {
         // A copy speaks for the account only when someone switched it off explicitly (its owner, through the record).
-        if (sp.sync?.enabled !== false && sp.sync?.accountAccess === false) off.add(rid);
-        else if (want && credential) on.add(rid);
+        if (sp.sync?.enabled !== false && sp.sync?.accountAccess === false) {
+          if (this.recs.get(server)?.accessOff?.includes(sp.id)) continue;
+          off.add(rid);
+          sending.push(sp.id);
+        } else if (want && credential) on.add(rid);
         continue;
       }
       (want ? on : off).add(rid);
@@ -463,7 +487,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       this.accessSeen.delete(sid);
     }
     for (const x of on) off.delete(x);
-    return { on, off };
+    return { on, off, sending };
   }
 
   private static nextSpaces(cur: AccountAccessInfo | null, plan: { on: Set<string>; off: Set<string> }): string[] {
@@ -515,6 +539,7 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   private async applyAccountAccess(envId: string, c: EnvironmentClient): Promise<void> {
     const rec = this.recs.get(envId);
     if (!rec?.serverId || c.closed) return;
+    await this.forgetSentOffs();
     let g: { access: AccountAccessInfo | null; caller: { basis: DeviceBasis; credential: boolean } };
     try {
       g = await c.call("account.access.get", {}, { deadlineMs: 15_000 });
@@ -526,21 +551,30 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     // Nothing to do without the account's key, unless account access is on there and may need narrowing.
     if (!cur && !this.accountKeyFor(rec.serverId)) return;
     const plan = await this.accessPlan(envId, c, g.caller.credential && !!this.accountKeyFor(rec.serverId));
+    /** The server has this plan's copy "off"s now (also when it listed none of them). */
+    const sent = (): void => {
+      if (!plan.sending.length) return;
+      rec.accessOff = [...new Set([...(rec.accessOff ?? []), ...plan.sending])];
+      this.save();
+    };
     if (g.caller.credential) {
       const key = this.accountKeyFor(rec.serverId);
       const next = EnvironmentSupervisor.nextSpaces(cur, plan);
       if (!next.length) {
         if (cur) await c.call("account.access.clear", {});
+        sent();
         return;
       }
       if (!key || (cur && cur.epoch > key.epoch)) {
         const narrowed = cur ? next.filter((x) => cur.spaces.includes(x)) : [];
         if (cur && !EnvironmentSupervisor.sameSet(narrowed, cur.spaces))
           await c.call("account.access.set", { epoch: cur.epoch, accessPub: cur.accessPub, spaces: narrowed });
+        sent();
         return;
       }
       if (!cur || cur.epoch !== key.epoch || cur.accessPub !== key.publicKey || !EnvironmentSupervisor.sameSet(next, cur.spaces))
         await c.call("account.access.set", { epoch: key.epoch, accessPub: key.publicKey, spaces: next });
+      sent();
       // The account's devices reach the server through its tunnel: make sure remote access is on there (the grant flow
       // turned it on when approving a phone; account access never did, so a phone fell back to waiting for this Mac).
       const ra = await c.call<{ settings: { tunnel?: boolean; direct?: boolean } }>("remote.access", {}, { deadlineMs: 15_000 }).catch(() => null);
@@ -550,10 +584,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       }
       return;
     }
-    if (!cur) return;
-    const next = cur.spaces.filter((x) => !plan.off.has(x));
-    if (next.length === cur.spaces.length) return;
-    await c.call("account.access.remove", { spaces: cur.spaces.filter((x) => plan.off.has(x)) });
+    const listed = cur?.spaces.filter((x) => plan.off.has(x)) ?? [];
+    // Recorded first: taking out its last Space signs this device out, which can cut the reply off.
+    sent();
+    if (listed.length) await c.call("account.access.remove", { spaces: listed });
   }
 
   /**

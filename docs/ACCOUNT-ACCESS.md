@@ -139,7 +139,9 @@ enrolled that way doesn't hold SSH credentials.
   it (`account.access.get` → compare → `set`), and on vault rotation. It never removes Spaces it doesn't know (another
   credential holder may have added them). Any other device only takes Spaces out (`account.access.remove`), and only for
   Spaces explicitly switched off. Both run on every connection, which is how a change made while the server was
-  unreachable is applied on first contact. On vault rotation the remover also revokes the removed device's row on every
+  unreachable is applied on first contact. A copy (a device that doesn't own the Space) sends a switch-off to a server
+  once, not on every connection: one that hasn't heard yet that the Space was switched back on must not take it out
+  again. On vault rotation the remover also revokes the removed device's row on every
   server it can manage (`devices` permission), queued per server while unreachable; elsewhere the new epoch keeps it out.
 * Grants (MELON-MOBILE.md) stay for Spaces with account access off (local Spaces shared on purpose).
 * **A folder on another device** (REMOTE-PROTOCOL.md §7.1, location `device`): the hosting Mac's own server is the

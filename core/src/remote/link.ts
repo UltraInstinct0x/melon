@@ -46,6 +46,8 @@ export { isPermanentFailure } from "./failures.js";
 import { REMOTE_PROTOCOL_VERSION } from "@melon/rpc-protocol";
 
 export interface EnvRecord {
+  /** Copies whose "Available on all my devices: off" this server already got (local Space ids). Not sent again. */
+  accessOff?: string[];
   /** The record's key (the server's legacy environment id; Spaces refer to it). */
   environmentId: string;
   name: string;
