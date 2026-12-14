@@ -178,6 +178,15 @@ struct TerminalToolView: View {
         _controller = State(initialValue: TerminalController(ctx: ctx))
     }
 
+    private let keyboardWatcher = KeyboardWatcher.shared
+
+    /// Room for the key row when it is up on its own (hardware keyboard, iPad).
+    private var accessoryLift: CGFloat {
+        guard UIDevice.current.userInterfaceIdiom == .pad, keyboardShown, keyboardWatcher.height < 1,
+              (TerminalSurfaceView.KeyboardMode(rawValue: keyboardMode) ?? .system) == .system else { return 0 }
+        return 54
+    }
+
     /// The user's pinch size, else a size that reads well on a phone.
     private var fontSize: CGFloat { storedFontSize > 0 ? CGFloat(storedFontSize) : 12 }
 
@@ -190,6 +199,9 @@ struct TerminalToolView: View {
                 storedFontSize = Double(size)
             }
             .ignoresSafeArea(.container, edges: .bottom)
+            // With a hardware keyboard the key row floats above the bottom edge without a keyboard frame to lift for, so
+            // the last lines would sit under it.
+            .padding(.bottom, accessoryLift)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { viewport = $0 }
             overlay
         }

@@ -69,10 +69,12 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
     private var lineHeight: CGFloat = 15
     private var font = UIFont.monospacedSystemFont(ofSize: 12, weight: .regular)
     private var boldFont = UIFont.monospacedSystemFont(ofSize: 12, weight: .bold)
-    private var ctrlLatched = false { didSet { accessory.ctrlOn = ctrlLatched; terminalKeyboard.ctrlOn = ctrlLatched } }
-    private var altLatched = false { didSet { accessory.altOn = altLatched; terminalKeyboard.altOn = altLatched } }
-    private lazy var accessory = TerminalAccessoryBar { [weak self] key in self?.accessoryKey(key) }
-    private lazy var terminalKeyboard = TerminalKeyboardView { [weak self] key in self?.accessoryKey(key) }
+    private var ctrlLatched = false { didSet { accessory?.ctrlOn = ctrlLatched; terminalKeyboard?.ctrlOn = ctrlLatched } }
+    private var altLatched = false { didSet { accessory?.altOn = altLatched; terminalKeyboard?.altOn = altLatched } }
+    /// Made once, in `init`, not on first use: building a keyboard makes UIKit ask for `inputView` again, which re-entered a
+    /// lazy getter until the stack ran out.
+    private var accessory: TerminalAccessoryBar?
+    private var terminalKeyboard: TerminalKeyboardView?
     private var pinchStart: CGFloat = 12
     // Selection
     private(set) var selection: TerminalSelection? { didSet { if oldValue != selection { selectionChanged() } } }
@@ -127,6 +129,8 @@ final class TerminalSurfaceView: UIView, UIKeyInput, UIScrollViewDelegate, UIGes
         accessibilityTraits = [.allowsDirectInteraction, .updatesFrequently]
         accessibilityLabel = "Terminal"
         updateFont()
+        accessory = TerminalAccessoryBar { [weak self] key in self?.accessoryKey(key) }
+        terminalKeyboard = TerminalKeyboardView { [weak self] key in self?.accessoryKey(key) }
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: Self, _) in self.canvas.setNeedsDisplay() }
     }
 
@@ -800,7 +804,9 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
     var altOn = false { didSet { setLatched(altButton, altOn) } }
 
     init(onKey: @escaping (TerminalKey) -> Void) {
-        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 48), inputViewStyle: .keyboard)
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let height: CGFloat = pad ? 54 : 48
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: height), inputViewStyle: .keyboard)
         allowsSelfSizing = true
         let scroll = UIScrollView()
         scroll.showsHorizontalScrollIndicator = false
@@ -808,33 +814,57 @@ final class TerminalAccessoryBar: UIInputView, UIInputViewAudioFeedback {
         addSubview(scroll)
         let stack = UIStackView()
         stack.axis = .horizontal
-        stack.spacing = 6
+        stack.spacing = pad ? 4 : 6
         stack.translatesAutoresizingMaskIntoConstraints = false
         scroll.addSubview(stack)
+        let keyHeight: CGFloat = pad ? 42 : 36
         NSLayoutConstraint.activate([
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: topAnchor),
             scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
-            scroll.heightAnchor.constraint(equalToConstant: 48),
+            scroll.heightAnchor.constraint(equalToConstant: height),
             stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 8),
             stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -8),
             stack.centerYAnchor.constraint(equalTo: scroll.centerYAnchor),
-            stack.heightAnchor.constraint(equalToConstant: 36),
+            stack.heightAnchor.constraint(equalToConstant: keyHeight),
         ])
-        let keys: [(String, TerminalKey, String)] = [
-            ("command.square", .terminalKeyboard, "Terminal keyboard"),
-            ("esc", .esc, "Escape"), ("tab", .tab, "Tab"), ("ctrl", .ctrl, "Control"), ("alt", .alt, "Alt"),
-            ("arrow.up", .up, "Up arrow"), ("arrow.down", .down, "Down arrow"), ("arrow.left", .left, "Left arrow"), ("arrow.right", .right, "Right arrow"),
-            ("|", .text("|"), "Pipe"), ("~", .text("~"), "Tilde"), ("/", .text("/"), "Slash"), ("-", .text("-"), "Dash"),
-            ("doc.on.clipboard", .paste, "Paste"), ("keyboard.chevron.compact.down", .hide, "Hide keyboard"),
-        ]
-        for (label, key, a11y) in keys {
-            let b = makeKeyButton(label, key: key, a11y: a11y, onKey: onKey)
-            b.widthAnchor.constraint(greaterThanOrEqualToConstant: 40).isActive = true
-            if key == .ctrl { ctrlButton = b }
-            if key == .alt { altButton = b }
-            stack.addArrangedSubview(b)
+        typealias K = (String, TerminalKey, String)
+        func add(_ keys: [K], width: CGFloat) {
+            for (label, key, a11y) in keys {
+                let b = makeKeyButton(label, key: key, a11y: a11y, fontSize: pad ? 17 : 15, onKey: onKey)
+                b.widthAnchor.constraint(greaterThanOrEqualToConstant: width).isActive = true
+                if key == .ctrl { ctrlButton = b }
+                if key == .alt { altButton = b }
+                stack.addArrangedSubview(b)
+            }
+        }
+        func gap() {
+            // Springs between the groups: on a wide screen the bar spreads across it; narrow, it scrolls.
+            let v = UIView()
+            v.setContentHuggingPriority(.init(1), for: .horizontal)
+            v.widthAnchor.constraint(greaterThanOrEqualToConstant: 8).isActive = true
+            stack.addArrangedSubview(v)
+        }
+        if pad {
+            // Full width: modes and modifiers left, the symbols a shell needs in the middle, arrows, paste and hide right.
+            stack.widthAnchor.constraint(greaterThanOrEqualTo: scroll.frameLayoutGuide.widthAnchor, constant: -16).isActive = true
+            add([("command.square", .terminalKeyboard, "Terminal keyboard"),
+                 ("esc", .esc, "Escape"), ("tab", .tab, "Tab"), ("ctrl", .ctrl, "Control"), ("alt", .alt, "Alt")], width: 44)
+            gap()
+            add([("|", .text("|"), "Pipe"), ("~", .text("~"), "Tilde"), ("/", .text("/"), "Slash"), ("\\", .text("\\"), "Backslash"),
+                 ("-", .text("-"), "Dash"), ("_", .text("_"), "Underscore"), ("$", .text("$"), "Dollar"),
+                 ("[", .text("["), "Open bracket"), ("]", .text("]"), "Close bracket")], width: 34)
+            gap()
+            add([("arrow.left", .left, "Left arrow"), ("arrow.down", .down, "Down arrow"), ("arrow.up", .up, "Up arrow"), ("arrow.right", .right, "Right arrow")], width: 44)
+            gap()
+            add([("doc.on.clipboard", .paste, "Paste"), ("keyboard.chevron.compact.down", .hide, "Hide keyboard")], width: 44)
+        } else {
+            add([("command.square", .terminalKeyboard, "Terminal keyboard"),
+                 ("esc", .esc, "Escape"), ("tab", .tab, "Tab"), ("ctrl", .ctrl, "Control"), ("alt", .alt, "Alt"),
+                 ("arrow.up", .up, "Up arrow"), ("arrow.down", .down, "Down arrow"), ("arrow.left", .left, "Left arrow"), ("arrow.right", .right, "Right arrow"),
+                 ("|", .text("|"), "Pipe"), ("~", .text("~"), "Tilde"), ("/", .text("/"), "Slash"), ("-", .text("-"), "Dash"),
+                 ("doc.on.clipboard", .paste, "Paste"), ("keyboard.chevron.compact.down", .hide, "Hide keyboard")], width: 40)
         }
     }
 
@@ -852,7 +882,8 @@ final class TerminalKeyboardView: UIInputView, UIInputViewAudioFeedback {
     var altOn = false { didSet { setLatched(altButton, altOn) } }
 
     init(onKey: @escaping (TerminalKey) -> Void) {
-        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: 300), inputViewStyle: .keyboard)
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: pad ? 300 : 300), inputViewStyle: .keyboard)
         allowsSelfSizing = true
         typealias K = (String, TerminalKey, String)
         let rows: [[K]] = [
@@ -875,19 +906,68 @@ final class TerminalKeyboardView: UIInputView, UIInputViewAudioFeedback {
              ("PgDn", .pageDown, "Page down"), ("arrow.left", .left, "Left arrow"), ("arrow.down", .down, "Down arrow"),
              ("arrow.up", .up, "Up arrow"), ("arrow.right", .right, "Right arrow")],
         ]
+        // iPad: five rows on a 12-column grid, so every key is the same size and the rows line up, with the arrows,
+        // return and a wide space where the thumbs rest. (key, column span)
+        let padRows: [[(K, Int)]] = [
+            [(("esc", .esc, "Escape"), 1), (("tab", .tab, "Tab"), 1), (("ctrl", .ctrl, "Control"), 1), (("alt", .alt, "Alt"), 1),
+             (("^C", .control("c"), "Control C, interrupt"), 1), (("^D", .control("d"), "Control D, end of input"), 1),
+             (("^Z", .control("z"), "Control Z, suspend"), 1), (("^L", .control("l"), "Control L, clear"), 1),
+             (("^R", .control("r"), "Control R, search history"), 1), (("^A", .control("a"), "Control A, start of line"), 1),
+             (("^E", .control("e"), "Control E, end of line"), 1), (("delete.left", .backspace, "Delete"), 1)],
+            [(("!", .text("!"), "Exclamation mark"), 1), (("@", .text("@"), "At"), 1), (("#", .text("#"), "Hash"), 1), (("$", .text("$"), "Dollar"), 1),
+             (("%", .text("%"), "Percent"), 1), (("^", .text("^"), "Caret"), 1), (("&", .text("&"), "Ampersand"), 1), (("*", .text("*"), "Asterisk"), 1),
+             (("(", .text("("), "Open parenthesis"), 1), ((")", .text(")"), "Close parenthesis"), 1), (("-", .text("-"), "Dash"), 1), (("_", .text("_"), "Underscore"), 1)],
+            [(("`", .text("`"), "Backtick"), 1), (("~", .text("~"), "Tilde"), 1), (("=", .text("="), "Equals"), 1), (("+", .text("+"), "Plus"), 1),
+             (("[", .text("["), "Open bracket"), 1), (("]", .text("]"), "Close bracket"), 1), (("{", .text("{"), "Open brace"), 1), (("}", .text("}"), "Close brace"), 1),
+             (("\\", .text("\\"), "Backslash"), 1), (("|", .text("|"), "Pipe"), 1), ((";", .text(";"), "Semicolon"), 1), ((":", .text(":"), "Colon"), 1)],
+            [(("'", .text("'"), "Quote"), 1), (("\"", .text("\""), "Double quote"), 1), ((",", .text(","), "Comma"), 1), ((".", .text("."), "Period"), 1),
+             (("<", .text("<"), "Less than"), 1), ((">", .text(">"), "Greater than"), 1), (("/", .text("/"), "Slash"), 1), (("?", .text("?"), "Question mark"), 1),
+             (("^U", .control("u"), "Control U, delete line"), 1), (("^W", .control("w"), "Control W, delete word"), 1),
+             (("^K", .control("k"), "Control K, delete to end"), 1), (("return.left", .enter, "Return"), 1)],
+            [(("ABC", .systemKeyboard, "Letters keyboard"), 1), (("Home", .home, "Home"), 1), (("End", .end, "End"), 1),
+             (("PgUp", .pageUp, "Page up"), 1), (("PgDn", .pageDown, "Page down"), 1), (("space", .text(" "), "Space"), 3),
+             (("arrow.left", .left, "Left arrow"), 1), (("arrow.down", .down, "Down arrow"), 1), (("arrow.up", .up, "Up arrow"), 1), (("arrow.right", .right, "Right arrow"), 1)],
+        ]
         let column = UIStackView()
         column.axis = .vertical
-        column.spacing = 6
+        column.spacing = pad ? 7 : 6
         column.distribution = .fillEqually
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
+        let rowCount = pad ? padRows.count : rows.count
+        let keyHeight: CGFloat = pad ? 50 : 38
         NSLayoutConstraint.activate([
-            column.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: 4),
-            column.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: -4),
+            column.leadingAnchor.constraint(equalTo: safeAreaLayoutGuide.leadingAnchor, constant: pad ? 10 : 4),
+            column.trailingAnchor.constraint(equalTo: safeAreaLayoutGuide.trailingAnchor, constant: pad ? -10 : -4),
             column.topAnchor.constraint(equalTo: topAnchor, constant: 8),
             column.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -4),
-            column.heightAnchor.constraint(equalToConstant: 7 * 38 + 6 * 6),
+            column.heightAnchor.constraint(equalToConstant: CGFloat(rowCount) * keyHeight + CGFloat(rowCount - 1) * (pad ? 7 : 6)),
         ])
+        if pad {
+            let spacing: CGFloat = 7
+            for row in padRows {
+                let line = UIStackView()
+                line.axis = .horizontal
+                line.spacing = spacing
+                line.distribution = .fill
+                // In the column first: a constraint to the column needs both views in one hierarchy.
+                column.addArrangedSubview(line)
+                for ((label, key, a11y), span) in row {
+                    let small = label.count > 2 && !label.contains(".")
+                    let prominent: Bool = { if case .text = key { return false } else { return true } }()
+                    let b = makeKeyButton(label == "space" ? "space." : label, key: key, a11y: a11y, prominent: prominent,
+                                          fontSize: small ? 14 : 19, onKey: onKey)
+                    if key == .ctrl { ctrlButton = b }
+                    if key == .alt { altButton = b }
+                    // A key of `span` columns of twelve, whatever the width: every row lines up.
+                    let w = CGFloat(span)
+                    line.addArrangedSubview(b)
+                    b.widthAnchor.constraint(equalTo: column.widthAnchor, multiplier: w / 12,
+                                             constant: (w - 1) * spacing - w * 11 * spacing / 12).isActive = true
+                }
+            }
+            return
+        }
         for row in rows {
             let line = UIStackView()
             line.axis = .horizontal
