@@ -18,7 +18,15 @@ mkdir -p "$OUT/sdk"
 [ -e "$OUT/sdk/xcode_links" ] || cp -a "$ARM/sdk/xcode_links" "$OUT/sdk/xcode_links"
 [ -e "$OUT/metal-toolchain" ] || cp -a "$ARM/metal-toolchain" "$OUT/metal-toolchain"
 # The x86_64 Rust std (the toolchain itself is the arm64 host's).
+# Unpacking replaces third_party/rust-toolchain, which drops the two tools built on top of it: put them back.
+RT="$SRC/third_party/rust-toolchain"
+KEEP=$(mktemp -d)
+[ ! -x "$RT/bin/bindgen" ] || cp "$RT/bin/bindgen" "$KEEP/"
+[ ! -x "$RT/crubit/bin/cc_bindings_from_rs" ] || cp "$RT/crubit/bin/cc_bindings_from_rs" "$KEEP/"
 ( cd "$HM" && ./retrieve_and_unpack_resource.py -p x86_64 )
+[ ! -x "$KEEP/bindgen" ] || cp "$KEEP/bindgen" "$RT/bin/"
+[ ! -x "$KEEP/cc_bindings_from_rs" ] || { mkdir -p "$RT/crubit/bin"; cp "$KEEP/cc_bindings_from_rs" "$RT/crubit/bin/"; }
+rm -rf "$KEEP"
 cd "$SRC"
 "$ARM/gn" gen "out/$OUT_NAME" --fail-on-unused-args
 echo "==> Configured out/$OUT_NAME (x64)"
