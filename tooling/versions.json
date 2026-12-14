@@ -1,14 +1,14 @@
 {
   "products": {
     "desktop": {
-      "version": "1.0.1",
+      "version": "1.0.2",
       "inputs": null,
-      "channel": "stable"
+      "channel": "dev"
     },
     "server": {
-      "version": "0.9.47",
-      "inputs": "e3f2dcf24c28d74533532ec2",
-      "channel": "stable"
+      "version": "1.0.2",
+      "inputs": null,
+      "channel": "dev"
     },
     "ios": {
       "version": "0.9.58",
