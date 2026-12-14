@@ -343,6 +343,10 @@ export class RuntimeRegistry {
         if (ev.t === "turn.settled") this.armIdle(threadId, entry);
         if (ev.t === "exit") break;
         this.hooks.onEvent(threadId, entry.sessionId, ev);
+        // A refused sign-in stays refused in that process: it keeps the login it started with. Closed, the next message
+        // starts one that reads the new login.
+        if (ev.t === "turn.settled" && (ev.failure?.kind === "auth_expired" || ev.failure?.kind === "signed_out") && !entry.runtime.hasBackgroundWork?.())
+          void this.release(threadId);
       }
     } catch (e) {
       logWarn("agents", `runtime ${entry.sessionId} stream failed`, e);

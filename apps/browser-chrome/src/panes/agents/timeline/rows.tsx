@@ -954,7 +954,7 @@ function TimelineRowBody({ row }: { row: TimelineRow }): ReactNode {
     case "notice": {
       const p = row.item.payload;
       return p.failure ? (
-        <FailureCard text={p.text ?? "The turn failed."} failure={p.failure} />
+        <FailureCard text={p.text ?? "The turn failed."} failure={p.failure} rowKey={row.key} />
       ) : (
         <div className="ag-notice">{p.text}</div>
       );

@@ -1138,6 +1138,22 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const v2Active = v2 && !!Object.values(thread.turns).find((t) => t.status === "running" || t.status === "starting" || t.status === "interrupting");
   const state: AgentState = v2 ? v2State(thread) : (current?.state ?? "done");
   const busy = v2 ? v2Active : state === "thinking" || state === "running";
+  // A turn that stopped on the sign-in can be sent again, from its card, once signed in.
+  const retry = useMemo(() => {
+    const at = rows.findLastIndex((r) => r.kind === "notice" && r.item.payload.failure?.action === "signin");
+    const asked = rows.slice(0, at).findLast((r) => r.kind === "user");
+    if (at < 0 || !asked || rows.slice(at).some((r) => r.kind === "user") || busy || !activeRun) return undefined;
+    return {
+      key: rows[at]!.key,
+      run: () => {
+        follow();
+        void (v2
+          ? v2command(client, "agents.dispatch", { threadId: activeRun, text: (asked as { text: string }).text, mode: "auto" })
+          : client.call("agents.sendMessage", { runId: activeRun, text: (asked as { text: string }).text })
+        ).catch((e: unknown) => setAttachError(e instanceof Error ? e.message : String(e)));
+      },
+    };
+  }, [rows, busy, activeRun, v2, client]);
   // The turns that changed files, oldest first: the per-turn Changes panel steps through these.
   const turnDiffs = useMemo<TurnDiff[]>(
     () =>
@@ -2590,7 +2606,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                 <ImportBar status={importStatus(thread.thread)} />
               </div>
             )}
-            <FixContext.Provider value={{ platform: activePlatform, spaceId, recheck }}>
+            <FixContext.Provider value={{ platform: activePlatform, spaceId, recheck, retry }}>
             <Timeline
               rows={rows}
               ctx={timelineCtx}

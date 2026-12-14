@@ -264,11 +264,17 @@ export function QuestionCard(props: {
 
 /** What a failure card needs to offer its fix: the session's provider and Space (a remote Space's terminal runs on
  *  its host, so Sign In / Install / Update happen where the agent runs). */
-export const FixContext = createContext<{ platform?: PlatformInfo; spaceId?: string; recheck?: () => void }>({});
+export const FixContext = createContext<{
+  platform?: PlatformInfo;
+  spaceId?: string;
+  recheck?: () => void;
+  /** The failure the conversation ends on, and sending the message it stopped again. */
+  retry?: { key: string; run: () => void };
+}>({});
 
 /** A turn that ended for a known reason: the plain explanation, the provider's own words, and the one-click fix. */
-export function FailureCard({ text, failure }: { text: string; failure: AgentFailure }): ReactNode {
-  const { platform: pl, spaceId, recheck } = useContext(FixContext);
+export function FailureCard({ text, failure, rowKey }: { text: string; failure: AgentFailure; rowKey?: string }): ReactNode {
+  const { platform: pl, spaceId, recheck, retry } = useContext(FixContext);
   const client = useClient();
   const [busy, setBusy] = useState(false);
   const own = useProviderAction(spaceId, recheck);
@@ -310,6 +316,11 @@ export function FailureCard({ text, failure }: { text: string; failure: AgentFai
         {detail && <div className="ag-fail__detail">{detail}</div>}
         {own.error && <div className="ag-fail__detail">{own.error}</div>}
       </div>
+      {retry && retry.key === rowKey && (
+        <button className="mln-btn mln-btn--ghost ag-fail__btn" title="Once you're signed in, send the same message again" onClick={retry.run}>
+          Send Again
+        </button>
+      )}
       {fix && (
         <button className="mln-btn mln-btn--primary ag-fail__btn" title={fix.title} disabled={busy || Boolean(own.busy)} onClick={fix.run}>
           {busy ? "Connecting…" : own.busy === "install" ? "Installing…" : fix.label}

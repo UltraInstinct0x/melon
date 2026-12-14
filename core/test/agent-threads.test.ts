@@ -672,6 +672,22 @@ test("detection (Codex, real lsof): a child holding the lock file open is found"
 
 // ── the guard ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
+test("a refused sign-in closes the process, so the next message starts one with the new login", async () => {
+  const h = await harness({ monitorExec: undefined });
+  try {
+    const id = newThread(h);
+    send(h, id, "hi", "auto");
+    await until(() => h.fakes.length === 1 && h.fakes[0]!.dispatched.length === 1);
+    h.fakes[0]!.emit({ t: "turn.settled", outcome: "failed", message: "sign in again", failure: { kind: "auth_expired", action: "signin" } });
+    await until(() => h.fakes[0]!.released && !h.svc.registry.has(id) && !thread(h, id).activeTurnId);
+    send(h, id, "hi again", "auto");
+    await until(() => h.fakes.length === 2 && h.fakes[1]!.dispatched.length === 1);
+    assert.equal(h.svc.registry.spawns, 2);
+  } finally {
+    await h.stop();
+  }
+});
+
 test("guard: another app holding a Claude session doesn't stop a send (T3): it resumes from the file; one spawn per session", async () => {
   const fakeHome = await mkdtemp(join(tmpdir(), "melon-athg-"));
   const h = await harness({ fakeHome, monitorExec: undefined });
