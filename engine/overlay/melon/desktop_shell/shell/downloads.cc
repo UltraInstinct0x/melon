@@ -239,11 +239,11 @@ namespace storage = ABI::Windows::Storage;
 namespace collections = ABI::Windows::Foundation::Collections;
 
 // The one file of a share, as the IIterable the data package takes.
-class OneItem : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::WinRtClassicComMix>,
+class OneItem : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::WinRtClassicComMix | Microsoft::WRL::InhibitRoOriginateError>,
                                                     collections::IIterable<storage::IStorageItem*>> {
  public:
   class Iterator
-      : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::WinRtClassicComMix>,
+      : public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::WinRtClassicComMix | Microsoft::WRL::InhibitRoOriginateError>,
                                             collections::IIterator<storage::IStorageItem*>> {
    public:
     explicit Iterator(Microsoft::WRL::ComPtr<storage::IStorageItem> item) : item_(std::move(item)) {}
