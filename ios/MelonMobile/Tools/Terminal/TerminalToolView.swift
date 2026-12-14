@@ -170,6 +170,7 @@ struct TerminalToolView: View {
     @State private var keyboardShown = false
     @AppStorage("terminal.fontSize") private var storedFontSize: Double = 0
     @AppStorage("terminal.keyboardMode") private var keyboardMode: String = TerminalSurfaceView.KeyboardMode.system.rawValue
+    @AppStorage(TerminalKeyboardView.capsActionKey) private var capsAction: String = "caps"
     @State private var viewport: CGSize = .zero
     @State private var runToken = 0
 
@@ -214,6 +215,11 @@ struct TerminalToolView: View {
                         Label("Terminal Keyboard", systemImage: "command.square").tag(TerminalSurfaceView.KeyboardMode.terminal.rawValue)
                     }
                     .pickerStyle(.inline)
+                    Picker("Caps Lock Key", selection: $capsAction) {
+                        Text("Caps Lock").tag("caps")
+                        Text("Control").tag("ctrl")
+                        Text("Escape").tag("esc")
+                    }
                     if keyboardShown {
                         Button("Hide Keyboard", systemImage: "keyboard.chevron.compact.down") { keyboardShown = false }
                     }
