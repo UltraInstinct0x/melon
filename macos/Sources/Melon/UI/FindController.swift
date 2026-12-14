@@ -34,7 +34,9 @@ final class FindController: NSObject, NSWindowDelegate {
         host.frame = NSRect(x: 0, y: 0, width: w, height: h)
         let panel = FindPanel(contentRect: host.frame, styleMask: [.borderless, .nonactivatingPanel],
                               backing: .buffered, defer: false)
-        panel.isFloatingPanel = true; panel.level = .floating
+        panel.isFloatingPanel = true
+        // Over Little Melon too, which floats higher than the bar does.
+        panel.level = NSWindow.Level(rawValue: max(NSWindow.Level.floating.rawValue, parent.level.rawValue))
         panel.backgroundColor = .clear; panel.isOpaque = false; panel.hasShadow = false
         panel.contentView = host; panel.delegate = self
         let a = anchor ?? parent.frame

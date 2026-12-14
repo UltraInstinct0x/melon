@@ -96,9 +96,9 @@ NS_ASSUME_NONNULL_BEGIN
 //   @"undock"       — detach into a separate window (Melon decides how to host it).
 // Pass nil to clear. The handler applies to every open front-end (one global observer). The dock side
 // is derived exactly as chrome's DevToolsWindow does (from the inspected-page bounds the front-end
-// requests). Selector: setDevToolsDockObserver:.
-- (void)setDevToolsDockObserver:(nullable void (^)(NSString* action))handler
-    NS_SWIFT_NAME(setDevToolsDockObserver(_:));
+// requests), with the inspected page's view. Selector: setDevToolsViewDockObserver:.
+- (void)setDevToolsViewDockObserver:(nullable void (^)(NSView* inspectedView, NSString* action))handler
+    NS_SWIFT_NAME(setDevToolsViewDockObserver(_:));
 
 // Context-menu / renderer actions the Swift shell must perform (it owns tabs/windows + the print
 // path). Fired on the main thread with (action, url): action ∈ {open-tab, open-bg-tab, open-window,
@@ -324,6 +324,8 @@ NS_ASSUME_NONNULL_BEGIN
 // forms… keep it). Returns whether it was discarded. It reloads in place when next shown.
 - (BOOL)discardView:(NSView*)view;
 - (BOOL)isViewDiscarded:(NSView*)view;
+// For a problem report: the state of `view`'s page and what each renderer process hosts (no addresses or titles).
+- (NSDictionary<NSString*, id>*)diagnosticsForView:(nullable NSView*)view;
 - (void)goBackIn:(NSView*)view;
 - (void)goForwardIn:(NSView*)view;
 // The session history for `view`, oldest→newest. Each entry: @{ @"title": NSString, @"url": NSString,

@@ -69,6 +69,7 @@
 #include "base/native_library.h"
 #include "base/path_service.h"
 #include "chrome/common/chrome_paths.h"
+#include "chrome/common/chrome_result_codes.h"     // a second copy: ProcessSingleton's exit codes
 #include "components/cdm/common/cdm_manifest.h"
 #include "url/url_constants.h"
 #include "content/public/browser/restore_type.h"
@@ -223,6 +224,8 @@
 #include "third_party/blink/public/mojom/mediastream/media_stream.mojom.h"
 #include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom.h"
 #include "extensions/browser/disable_reason.h"
+#include "extensions/browser/process_map.h"   // -diagnosticsForView:
+#include "net/base/load_states.h"             // -diagnosticsForView:
 #include "extensions/browser/crx_installer.h"
 #include "extensions/browser/extensions_browser_client.h"
 #include "extensions/browser/extension_system.h"
@@ -1612,7 +1615,25 @@ static NSImage* MelonContextMenuImage(NSInteger tag) {
   NSString* committedHost = base::SysUTF8ToNSString(committedURL.host());
   const bool isTool = committedURL.SchemeIs("melon") && [toolHosts containsObject:committedHost];
   const bool isTerminal = isTool && [committedHost isEqualToString:@"terminal"];
-  if (isTool) {
+  if (committedURL.SchemeIs("devtools")) {
+    // DevTools where its front-end gives no menu of its own (a blank area, a text field, selected text): only editing,
+    // copy and search, as Chrome does (ContextMenuContentType). The page's items (View Page Source, Inspect…) would
+    // act on DevTools itself.
+    if (_isEditable) {
+      [menu addItem:[self itemWithTitle:@"Undo" tag:kMelonCtxUndo enabled:(edit & blink::kCanUndo) != 0]];
+      [menu addItem:[self itemWithTitle:@"Redo" tag:kMelonCtxRedo enabled:(edit & blink::kCanRedo) != 0]];
+      [menu addItem:[NSMenuItem separatorItem]];
+      [menu addItem:[self itemWithTitle:@"Cut" tag:kMelonCtxCut enabled:canCut]];
+      [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
+      [menu addItem:[self itemWithTitle:@"Paste" tag:kMelonCtxPaste enabled:canPaste]];
+      [menu addItem:[self itemWithTitle:@"Paste and Match Style" tag:kMelonCtxPasteAndMatchStyle enabled:canPaste]];
+      [menu addItem:[self itemWithTitle:@"Select All" tag:kMelonCtxSelectAll enabled:canSelectAll]];
+    } else if (hasSelection) {
+      [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxCopy enabled:canCopy]];
+    } else {
+      return NO;
+    }
+  } else if (isTool) {
     if (isTerminal) {
       [menu addItem:[self itemWithTitle:@"Copy" tag:kMelonCtxTermCopy enabled:YES keyEquivalent:@"c"]];
       [menu addItem:[self itemWithTitle:@"Paste" tag:kMelonCtxTermPaste enabled:YES keyEquivalent:@"v"]];
@@ -2265,6 +2286,7 @@ static void MelonAddCustomMenuItems(NSMenu* menu,
     } else {
       mi.target = target;
       mi.action = @selector(pick:);
+      mi.representedObject = target;  // `target` is weak on the item: keep it alive as long as the menu
       mi.tag = it->action;
       if (it->type == T::kCheckableOption) {
         mi.state = it->checked ? NSControlStateValueOn : NSControlStateValueOff;
@@ -3032,6 +3054,35 @@ MelonArgv& GetMelonArgv() {
     }
   }
   return *a;
+}
+
+// Bring-up ended without a browser, most often because another Melon already owns this profile (a copy run from a
+// disk image or a second build while the installed one is open). Chromium's ProcessSingleton has then handed our
+// command line to that instance and asked us to leave. Returning to the shell instead runs [NSApp run] with no
+// FeatureList, and -[BrowserCrApplication finishLaunching] traps. So leave here, bringing the owner forward.
+[[noreturn]] void ExitWithoutBrowser(int rc) {
+  NSLog(@"[MelonEngine] no browser process (rc=%d): exiting.", rc);
+  base::FilePath user_data_dir;
+  base::FilePath owner;  // the lock is a symlink to "<host>-<pid>"
+  if (base::PathService::Get(chrome::DIR_USER_DATA, &user_data_dir) &&
+      base::ReadSymbolicLink(user_data_dir.Append("SingletonLock"), &owner)) {
+    const std::string value = owner.value();
+    int pid = 0;
+    if (base::StringToInt(value.substr(value.rfind('-') + 1), &pid) && pid > 0) {
+      [[NSRunningApplication runningApplicationWithProcessIdentifier:pid]
+          activateWithOptions:NSApplicationActivateAllWindows];
+    }
+  }
+  if (rc != CHROME_RESULT_CODE_NORMAL_EXIT_PROCESS_NOTIFIED) {
+    CFUserNotificationDisplayAlert(
+        0, kCFUserNotificationCautionAlertLevel, nullptr, nullptr, nullptr,
+        rc == CHROME_RESULT_CODE_PROFILE_IN_USE ? CFSTR("Melon is already open") : CFSTR("Melon couldn\u2019t start"),
+        rc == CHROME_RESULT_CODE_PROFILE_IN_USE
+            ? CFSTR("Another copy of Melon is using your profile. Quit it, then open Melon again.")
+            : CFSTR("Restart your Mac and open Melon again."),
+        CFSTR("OK"), nullptr, nullptr, nullptr);
+  }
+  _exit(0);
 }
 
 // Idempotent early process setup that BOTH +preInitializeForHostApp and -initializeBrowserProcess
@@ -5655,8 +5706,8 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   std::map<NSView*, std::unique_ptr<melon::MelonDevToolsHost>> _devToolsByInspectedView;
   // Dock-control observer (TASK 1): fired with one of {"close","dock-bottom","dock-right","dock-left",
   // "undock"} when the IN-DEVTOOLS dock/close controls are used. Installed by the Swift shell via
-  // -setDevToolsDockObserver:; relayed from each front-end's MelonDevToolsDelegate.
-  void (^_devToolsDockObserver)(NSString*);
+  // -setDevToolsViewDockObserver:; relayed from each front-end's MelonDevToolsDelegate.
+  void (^_devToolsDockObserver)(NSView*, NSString*);
   // Extension action popup (one at a time): the WebContents hosting the current popup, retained so it
   // outlives the shell's NSPopover. Replaced on each open; released by -dismissExtensionPopup.
   std::unique_ptr<melon::MelonExtPopupGuard> _extPopupGuard;   // declared BEFORE the contents: destroyed after
@@ -5817,9 +5868,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     int rc = runner->Initialize(std::move(params));
     if (rc >= 0) {
       // Early termination during process init (an error). The browser did not come up.
-      NSLog(@"[MelonEngine] initializeBrowserProcess (Mode B): Initialize returned early rc=%d", rc);
-      melon::g_browser_running = false;
-      return;
+      melon::ExitWithoutBrowser(rc);
     }
 
     // Run() routes to MelonMainDelegate::RunProcess(""), which brings the browser fully up via
@@ -5829,6 +5878,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
     rc = runner->Run();
     NSLog(@"[MelonEngine] initializeBrowserProcess (Mode B): ContentMainRunner::Run returned rc=%d "
           @"(browser stays alive on the host run loop)", rc);
+    if (rc != 0) {
+      melon::ExitWithoutBrowser(rc);
+    }
 
     // Persistently bind the external pump's delegate (the SequenceManager ThreadController) to the
     // host CFRunLoop so DoWork() fires from the Swift-owned `[NSApp run]`. AttachOnce() runs ONE
@@ -6717,6 +6769,11 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // front-end's initial dock-side UI state.)
   NSString* side = [dockSide.lowercaseString ?: @"bottom" stringByTrimmingCharactersInSet:
                         [NSCharacterSet whitespaceCharacterSet]];
+  // "window": a window of its own that can't dock (a Little Melon page), leaving the person's dock side as it is.
+  const bool standalone = [side isEqualToString:@"window"];
+  if (standalone) {
+    side = @"undocked";
+  }
   if (![@[ @"bottom", @"right", @"left", @"undocked" ] containsObject:side]) {
     side = @"bottom";
   }
@@ -6727,7 +6784,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // makes the Elements DOM tree populate for a bare embedded page.
   std::string remote_base = "?remoteBase=" + DevToolsUI::GetRemoteBaseURL().spec();
   std::string url_str = std::string("devtools://devtools/bundled/devtools_app.html") + remote_base +
-                        "&targetType=tab&can_dock=true&panel=elements&dockSide=" +
+                        "&targetType=tab&can_dock=" + (standalone ? "false" : "true") + "&panel=elements&dockSide=" +
                         base::SysNSStringToUTF8(side);
   GURL frontend_url = DevToolsUIBindings::SanitizeFrontendURL(GURL(url_str));
 
@@ -6739,7 +6796,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // inspected page into a thin strip inside Melon's (narrower) content card — the "broken docking" look.
   // DevTools reads the side from the profile's devtools.preferences dict, each value stored JSON-encoded
   // (so "bottom" is the 8-char "\"bottom\""). We set it only when unset so a user's later choice sticks.
-  {
+  if (!standalone) {
     ScopedDictPrefUpdate update(profile->GetPrefs(), prefs::kDevToolsPreferences);
     // A front-end made for the pane is docked: a saved "undocked" (left by a DevTools window that was then closed)
     // made it lay out as a separate window inside the pane, leaving the whole card to the page, so DevTools never
@@ -6772,11 +6829,13 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // is gone is a no-op (the callback runs on the UI thread = main thread, where engine teardown also
   // happens, so there is no race).
   __weak MelonEngine* weakSelf = self;
+  __weak NSView* weakInspectedView = inspectedView;  // names the page, so the shell lays out the right pane
   base::RepeatingCallback<void(NSString*)> dock_cb =
       base::BindRepeating(^(NSString* action) {
         MelonEngine* strongSelf = weakSelf;
-        if (strongSelf && strongSelf->_devToolsDockObserver) {
-          strongSelf->_devToolsDockObserver(action);
+        NSView* view = weakInspectedView;
+        if (strongSelf && view && strongSelf->_devToolsDockObserver) {
+          strongSelf->_devToolsDockObserver(view, action);
         }
       });
   bindings->SetDelegate(new melon::MelonDevToolsDelegate(inspected, std::move(dock_cb)));
@@ -6823,7 +6882,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // (⋮ → "Dock side") or the close ✕ are used in any open front-end. The Swift shell uses it to
 // re-lay-out its split (bottom/right/left), undock, or remove the docked DevTools view. Pass nil to
 // clear. Stored on the engine and relayed from each front-end's MelonDevToolsDelegate.
-- (void)setDevToolsDockObserver:(void (^)(NSString* action))handler {
+- (void)setDevToolsViewDockObserver:(void (^)(NSView* inspectedView, NSString* action))handler {
   _devToolsDockObserver = [handler copy];
   NSLog(@"[MelonEngine] DEVTOOLS_DOCKCTL observer %@", handler ? @"installed" : @"cleared");
 }
@@ -7997,6 +8056,70 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   if (wc && wc->GetController().CanGoForward()) {
     wc->GetController().GoForward();
   }
+}
+
+// What a problem report needs to explain a blank page, a load that never ends or a process using the CPU. Kinds,
+// states and process ids only: never an address or a title.
+- (NSDictionary<NSString*, id>*)diagnosticsForView:(NSView*)view {
+  NSMutableDictionary* out = [NSMutableDictionary dictionary];
+  if (content::WebContents* wc = view ? [self contentsForView:view] : nullptr) {
+    content::RenderWidgetHostView* rwhv = wc->GetRenderWidgetHostView();
+    out[@"page"] = @{
+      @"visibility" : @(static_cast<int>(wc->GetVisibility())),  // 0 hidden, 1 occluded, 2 visible
+      @"captured" : @(wc->IsBeingCaptured()),
+      @"loading" : @(wc->IsLoading()),
+      @"waitingForResponse" : @(wc->IsWaitingForResponse()),
+      @"loadState" : @(static_cast<int>(wc->GetLoadState().state)),  // net::LoadState
+      @"discarded" : @(wc->WasDiscarded()),
+      @"crashed" : @(wc->IsCrashed()),
+      @"showing" : @(rwhv && rwhv->IsShowing()),
+      @"hasSurface" : @(rwhv && rwhv->IsSurfaceAvailableForCopy()),
+      @"inWindow" : @(view.window != nil),
+      @"viewHidden" : @(view.hiddenOrHasHiddenAncestor),
+      @"windowOccluded" : @(view.window && !(view.window.occlusionState & NSWindowOcclusionStateVisible)),
+      @"width" : @(view.frame.size.width),
+      @"height" : @(view.frame.size.height),
+    };
+  }
+  NSMutableArray* renderers = [NSMutableArray array];
+  for (auto it = content::RenderProcessHost::AllHostsIterator(); !it.IsAtEnd(); it.Advance()) {
+    content::RenderProcessHost* host = it.GetCurrentValue();
+    if (!host->IsInitializedAndNotDead() || !host->GetProcess().IsValid()) {
+      continue;
+    }
+    std::set<content::WebContents*> shown, hidden;
+    std::set<std::string> schemes;  // melon:// hosts name the tool
+    host->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
+      content::WebContents* contents = content::WebContents::FromRenderFrameHost(frame);
+      if (!contents) {
+        return;
+      }
+      (contents->GetVisibility() == content::Visibility::VISIBLE ? shown : hidden).insert(contents);
+      const GURL& url = frame->GetLastCommittedURL();
+      schemes.insert(url.SchemeIs("melon") ? "melon://" + std::string(url.host()) : std::string(url.scheme()));
+    });
+    NSMutableArray* kinds = [NSMutableArray array];
+    for (const std::string& scheme : schemes) {
+      [kinds addObject:base::SysUTF8ToNSString(scheme)];
+    }
+    NSMutableDictionary* entry = [NSMutableDictionary dictionaryWithDictionary:@{
+      @"pid" : @(host->GetProcess().Pid()),
+      @"shown" : @(shown.size()),
+      @"hidden" : @(hidden.size()),
+      @"kinds" : kinds,
+      @"spare" : @(host->IsSpare()),
+    }];
+    // An extension's service worker has no frame, so this is what names a busy process with none.
+    content::BrowserContext* context = host->GetBrowserContext();
+    if (std::optional<extensions::ExtensionId> ext =
+            extensions::ProcessMap::Get(context)->GetExtensionIdForProcess(host->GetID())) {
+      const extensions::Extension* extension = extensions::ExtensionRegistry::Get(context)->GetInstalledExtension(*ext);
+      entry[@"extension"] = base::SysUTF8ToNSString(extension ? extension->name() : *ext);
+    }
+    [renderers addObject:entry];
+  }
+  out[@"renderers"] = renderers;
+  return out;
 }
 
 - (NSArray<NSDictionary<NSString*, id>*>*)historyEntriesIn:(NSView*)view {

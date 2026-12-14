@@ -194,6 +194,10 @@ final class Diagnostics: ObservableObject {
             },
         ] as [String: Any]
         o["processes"] = Self.processes()
+        if let engine = EngineBridge.shared.engine {
+            let b = SyncExtras.shared.browser
+            o["engine"] = engine.diagnostics?(forView: b?.activeTabId.flatMap { b?.lifecycleHost($0)?.view })
+        }
         let prefs = Prefs.shared
         o["settings"] = [
             "background": prefs.background.raw, "blockAds": prefs.blockAds, "autoPiP": prefs.autoPictureInPicture,
@@ -225,7 +229,7 @@ final class Diagnostics: ObservableObject {
         let me = ProcessInfo.processInfo.processIdentifier
         let ps = Process()
         ps.executableURL = URL(fileURLWithPath: "/bin/ps")
-        ps.arguments = ["-A", "-o", "pid=,ppid=,pcpu=,rss=,comm="]
+        ps.arguments = ["-A", "-o", "pid=,ppid=,pcpu=,rss=,time=,comm="]
         let pipe = Pipe()
         ps.standardOutput = pipe
         ps.standardError = FileHandle.nullDevice
@@ -234,10 +238,12 @@ final class Diagnostics: ObservableObject {
         ps.waitUntilExit()
         var out: [[String: Any]] = []
         for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
-            let f = line.split(separator: " ", maxSplits: 4, omittingEmptySubsequences: true)
-            guard f.count == 5, let pid = Int32(f[0]), let ppid = Int32(f[1]), pid == me || ppid == me else { continue }
-            let name = (String(f[4]) as NSString).lastPathComponent
-            out.append(["name": name, "cpu": Double(f[2]) ?? 0, "rssMb": (Int(f[3]) ?? 0) / 1024])
+            let f = line.split(separator: " ", maxSplits: 5, omittingEmptySubsequences: true)
+            guard f.count == 6, let pid = Int32(f[0]), let ppid = Int32(f[1]), pid == me || ppid == me else { continue }
+            let name = (String(f[5]) as NSString).lastPathComponent
+            // pid joins the row to the engine's list of renderers; CPU time tells a runaway from a busy moment.
+            out.append(["name": name, "pid": Int(pid), "cpu": Double(f[2]) ?? 0, "rssMb": (Int(f[3]) ?? 0) / 1024,
+                        "cpuTime": String(f[4])])
         }
         return out.sorted { ($0["cpu"] as? Double ?? 0) > ($1["cpu"] as? Double ?? 0) }
     }

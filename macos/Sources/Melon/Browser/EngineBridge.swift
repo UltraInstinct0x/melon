@@ -99,6 +99,8 @@ final class EngineBridge {
     /// Unload a page now, as Memory Saver would (its rules still apply). It reloads in place when next shown.
     @objc optional func discardView(_ view: NSView) -> Bool
     @objc optional func isViewDiscarded(_ view: NSView) -> Bool
+    /// For a problem report: the page's paint and load state, and what each renderer process hosts.
+    @objc(diagnosticsForView:) optional func diagnostics(forView view: NSView?) -> [String: Any]
     func goBack(in view: NSView)
     func goForward(in view: NSView)
     /// The session history for `view`, oldest→newest. Each entry: @{ "title", "url", "offset" } where
@@ -157,9 +159,9 @@ final class EngineBridge {
     @objc optional func closeDevTools(forInspectedView view: NSView)
     /// Register a callback fired when the user changes the dock state from WITHIN the DevTools
     /// front-end (its ⋮ "Dock side" menu / close button). `action` ∈ {dock-bottom, dock-right,
-    /// dock-left, undock, close}; the shell re-lays the DevTools view (or closes it) accordingly.
-    /// ObjC selector `setDevToolsDockObserver:`.
-    @objc optional func setDevToolsDockObserver(_ handler: @escaping (String) -> Void)
+    /// dock-left, undock, close, bounds:x,y,w,h}; `inspected` is the view of the page that front-end belongs to, so the
+    /// shell re-lays (or closes) that page's DevTools and no other. ObjC selector `setDevToolsViewDockObserver:`.
+    @objc optional func setDevToolsViewDockObserver(_ handler: @escaping (_ inspected: NSView, _ action: String) -> Void)
     /// Register the context-menu/renderer action observer: `(action, url)` where action ∈
     /// {open-tab, open-bg-tab, open-window, view-source, print}. The shell opens tabs/windows + prints.
     /// ObjC selector `setContextMenuObserver:`.

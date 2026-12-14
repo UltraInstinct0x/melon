@@ -597,6 +597,9 @@ class ShellUIContentsDelegate : public content::WebContentsDelegate {
                                                            (mods & blink::WebInputEvent::kAltKey ? ui::EF_ALT_DOWN : 0))) {
         return content::KeyboardEventProcessingResult::HANDLED;
       }
+      if (view && view->LittleMelonShortcutFromUI(source, event)) {
+        return content::KeyboardEventProcessingResult::HANDLED;
+      }
     }
     return view && view->HandleExtensionKey(source, event) ? content::KeyboardEventProcessingResult::HANDLED
                                                            : content::KeyboardEventProcessingResult::NOT_HANDLED;
@@ -1935,6 +1938,11 @@ const ShellView::KeyBinding* ShellView::MatchKey(content::WebContents* contents,
   return nullptr;
 }
 
+bool ShellView::LittleMelonShortcutFromUI(content::WebContents* ui, const input::NativeWebKeyboardEvent& event) {
+  const KeyBinding* binding = LittleMelonWidget() ? MatchKey(ui, event) : nullptr;
+  return binding && LittleMelonCommand(nullptr, binding->id);
+}
+
 void ShellView::SendShortcut(const std::string& name, bool repeat) {
   base::DictValue event = EventOf("shortcut").Set("name", name);
   if (repeat) {
@@ -2003,7 +2011,10 @@ content::KeyboardEventProcessingResult ShellView::OnPageKey(
     }
     last_both_.clear();  // a third press starts over
   }
-  SendShortcut(binding->id, repeat);
+  // A key typed in Little Melon acts on its page, never on the tab underneath.
+  if (!LittleMelonCommand(contents, binding->id)) {
+    SendShortcut(binding->id, repeat);
+  }
   return Result::HANDLED;
 }
 
@@ -2022,7 +2033,9 @@ bool ShellView::OnUnhandledPageKey(content::WebContents* contents,
     return false;
   }
   last_both_.clear();
-  SendShortcut(binding->id, event.GetModifiers() & blink::WebInputEvent::kIsAutoRepeat);
+  if (!LittleMelonCommand(contents, binding->id)) {
+    SendShortcut(binding->id, event.GetModifiers() & blink::WebInputEvent::kIsAutoRepeat);
+  }
   return true;
 }
 

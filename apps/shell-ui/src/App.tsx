@@ -15,6 +15,7 @@ import { useTranslator } from "./translator.js";
 import { Favicon, Icon } from "./icons.js";
 import { buttonLayout, WindowButtons } from "./WindowButtons.js";
 import { AddressText, Sidebar } from "./Sidebar.js";
+import { withKeys } from "./shortcuts.js";
 import { accentOf, hexColor, patchOf, useSpaces } from "./spaces.js";
 import { locationForEdit, locationMoveWarning, locationOf, relinquishes } from "./spaceLocation.js";
 import { applyArc, type ArcSidebar } from "./arcImport.js";
@@ -897,6 +898,7 @@ const PAGE_RADIUS = settings.pageCorners;
         <button
           className="toggle"
           aria-label={collapsed ? "Show sidebar" : "Hide sidebar"}
+          title={withKeys(collapsed ? "Show sidebar" : "Hide sidebar", "toggleSidebar")}
           onClick={() => setCollapsed(!collapsed)}
         >
           <Icon name="sidebar.left" />
@@ -936,7 +938,7 @@ const PAGE_RADIUS = settings.pageCorners;
               <button className="toggle menu-button own" aria-label="Menu" title="Menu (Alt+F)" onClick={openMenu}>
                 <MenuFace />
               </button>
-              <button className="toggle own" aria-label="Show sidebar" onClick={() => setCollapsed(false)}>
+              <button className="toggle own" aria-label="Show sidebar" title={withKeys("Show sidebar", "toggleSidebar")} onClick={() => setCollapsed(false)}>
                 <Icon name="sidebar.left" />
               </button>
               <DownloadsToggle own downloads={downloads} show={() => setShowDownloads((open) => !open)} />

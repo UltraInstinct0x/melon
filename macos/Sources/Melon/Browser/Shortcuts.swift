@@ -209,6 +209,9 @@ final class Shortcuts: ObservableObject {
         return command(id)?.combo
     }
 
+    /// " (⌘/)" for a tooltip, following what the person chose; empty when the command has no key.
+    func hint(_ id: String) -> String { combo(for: id).map { " (\($0.display))" } ?? "" }
+
     func priority(for id: String) -> WebPriority {
         custom[id]?.priority ?? command(id)?.priority ?? .melon
     }

@@ -1,7 +1,8 @@
 // Little Melon and Quick Ask (macOS UI/LittleArc.swift, UI/QuickAsk.swift): a page floating over the window.
 //   Little Melon: a card centered on the dimmed window with a rail of round buttons on its right (Close, Open as Tab,
 //   Open in Split View, Copy Link). Esc (when the page leaves it alone), Ctrl+W close it; Ctrl+O keeps it as a tab;
-//   Ctrl+Shift+O asks which Space keeps it; Ctrl+Shift+C copies its link.
+//   Ctrl+Shift+O asks which Space keeps it; Ctrl+Shift+C copies its link. The page shortcuts (reload, back, find, zoom,
+//   print, developer tools…) act on the peeked page (LittleMelonCommand).
 //   Quick Ask: an AI chat answering a question in a small card in the window's bottom-right corner, moved by its header
 //   and resized by its edges; its header hands the same page to Little Melon, a split or a tab.
 #ifndef MELON_DESKTOP_SHELL_SHELL_LITTLE_MELON_H_
@@ -54,6 +55,11 @@ void ShowLittleMelon(views::Widget* parent,
 
 // A key typed while Little Melon is open (a Windows key code and ui::EF_* modifiers): true when it was one of its keys.
 bool HandleLittleMelonKey(int key, int modifiers);
+
+// A Melon command (a shortcut id) from a key typed in the page `source`, or in the window's own UI (`source` null: the
+// keyboard can be there behind Little Melon). True when it was the open peek's and has been dealt with: it must not reach
+// the tab underneath. False for the window's own commands, and for keys that aren't the peek's.
+bool LittleMelonCommand(content::WebContents* source, const std::string& command);
 
 // Closes what is open (animated), if anything; false when nothing was.
 bool CloseLittleMelon();

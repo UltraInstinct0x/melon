@@ -33,8 +33,50 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     private let railW: CGFloat = 54
     /// The page the peek shows, while it's open.
     var presentedURL: URL? { panel?.isVisible == true ? url : nil }
-    /// The peek's live page (test hooks).
+    /// The peek's live page.
     var presentedHost: WebTabHosting? { panel == nil ? nil : host }
+
+    /// Little Melon has the keyboard: itself, a panel of its own (the find bar) or its developer tools.
+    var isFocused: Bool {
+        if let w = NSApp.keyWindow, w === devTools?.window { return true }
+        return holds(NSApp.keyWindow)
+    }
+    /// `window` is the peek's panel or one of its own.
+    func holds(_ window: NSWindow?) -> Bool {
+        guard let panel else { return false }
+        var w = window
+        while let cur = w { if cur === panel { return true }; w = cur.parent }
+        return false
+    }
+    /// The peek's panel and where its page is on screen (the find bar sits there).
+    var pageWindow: NSWindow? { panel }
+    var pageScreenRect: NSRect? {
+        guard let view = presentedHost?.view, let w = view.window else { return nil }
+        return w.convertToScreen(view.convert(view.bounds, to: nil))
+    }
+    func focus() { panel?.makeKeyAndOrderFront(nil) }
+
+    // Developer tools of the peeked page: a window of their own (there's no room to dock them in the card).
+    private var devTools: NSView?
+    func inspects(_ view: NSView) -> Bool { devTools != nil && host?.view === view }
+    /// ⌥⌘I opens or closes them; Inspect only ever opens them.
+    func toggleDevTools(openOnly: Bool = false) {
+        if let devTools {
+            if openOnly { devTools.window?.makeKeyAndOrderFront(nil) } else { closeDevTools() }
+            return
+        }
+        guard let panel, let host, host.info.kind != .tool,
+              let view = EngineBridge.shared.engine?.makeDevToolsView?(forInspectedView: host.view, dockSide: "window") ?? nil
+        else { return }
+        devTools = view
+        DevToolsWindowHost.show(view, level: panel.level) { [weak self] in self?.closeDevTools() }
+    }
+    func closeDevTools() {
+        guard let view = devTools else { return }
+        devTools = nil
+        DevToolsWindowHost.close(showing: view)
+        if let host { EngineBridge.shared.engine?.closeDevTools?(forInspectedView: host.view) }
+    }
 
     func present(url: URL, over parent: NSWindow, spaceId: String?, kind: TabKind = .web, incognito: Bool = false,
                  onSplit: @escaping (URL, WebTabHosting?) -> Void, onPromote: @escaping (URL, WebTabHosting?) -> Void) {
@@ -185,6 +227,7 @@ final class LittleArcController: NSObject, NSWindowDelegate {
     /// Hand the live page over (detached from the peek card) instead of letting `dismiss` release it.
     private func takeHost() -> WebTabHosting? {
         guard let h = host else { return nil }
+        closeDevTools()   // they're this window's: the tab opens its own, docked
         h.onChange = nil
         h.view.removeFromSuperview()
         host = nil
@@ -245,6 +288,8 @@ final class LittleArcController: NSObject, NSWindowDelegate {
         if let o = focusObserver { NotificationCenter.default.removeObserver(o); focusObserver = nil }
         parentObservers.forEach(NotificationCenter.default.removeObserver); parentObservers = []
         dim?.remove(); dim = nil
+        closeDevTools()
+        for child in panel?.childWindows ?? [] { panel?.removeChildWindow(child); child.orderOut(nil) }   // its find bar
         let leaving = [panel].compactMap { $0 }
         panel = nil
         host = nil   // release the peek's WebContents

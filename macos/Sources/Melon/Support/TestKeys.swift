@@ -17,6 +17,11 @@ enum TestKeys {
                 case "type":
                     for ch in arg { post(keyCode: 0, chars: String(ch)); try? await Task.sleep(for: .milliseconds(40)) }
                 case "key": post(keyCode: UInt16(arg) ?? 36, chars: arg == "36" || arg == "76" ? "\r" : arg == "53" ? "\u{1b}" : arg == "48" ? "\t" : "")
+                case "chord":   // `chord:cmd+shift,15,r`: modifiers, key code, the key's character
+                    let p = arg.split(separator: ",").map(String.init)
+                    guard p.count == 3, let code = UInt16(p[1]) else { break }
+                    let names: [String: NSEvent.ModifierFlags] = ["cmd": .command, "shift": .shift, "alt": .option, "ctrl": .control]
+                    post(keyCode: code, chars: p[2], mods: p[0].split(separator: "+").reduce([]) { $0.union(names[String($1)] ?? []) })
                 case "shot": kill(getpid(), SIGUSR1)
                 case "state": note(arg)
                 case "quit": NSLog("[Melon] test keys: quit"); NSApp.terminate(nil)
@@ -43,10 +48,10 @@ enum TestKeys {
         else { FileManager.default.createFile(atPath: path, contents: Data(line.utf8)) }
     }
 
-    private static func post(keyCode: UInt16, chars: String) {
+    private static func post(keyCode: UInt16, chars: String, mods: NSEvent.ModifierFlags = []) {
         guard let w = NSApp.keyWindow ?? NSApp.mainWindow else { return }
         for type in [NSEvent.EventType.keyDown, .keyUp] {
-            guard let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+            guard let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
                                            windowNumber: w.windowNumber, context: nil, characters: chars,
                                            charactersIgnoringModifiers: chars, isARepeat: false, keyCode: keyCode) else { continue }
             NSApp.postEvent(e, atStart: false)

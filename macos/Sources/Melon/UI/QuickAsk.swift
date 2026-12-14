@@ -14,6 +14,10 @@ final class QuickAskController: NSObject, NSWindowDelegate {
     private var provider = ""
     private var parentObservers: [NSObjectProtocol] = []
     private var keyMonitor: Any?
+    /// The card has the keyboard: the page commands are its own (PeekCommands.swift).
+    func holds(_ window: NSWindow?) -> Bool { panel != nil && window === panel }
+    var isFocused: Bool { holds(NSApp.keyWindow) }
+    var presentedHost: WebTabHosting? { panel == nil ? nil : host }
     private var styleTimer: Timer?
     /// True while Melon itself places the panel, so only the person's drags change the remembered spot.
     private var placing = false

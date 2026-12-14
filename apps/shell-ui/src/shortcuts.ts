@@ -178,6 +178,12 @@ export const keysFor = (id: string) => {
   return k ? keyLabel(k) : undefined;
 };
 
+/** A button's tooltip with the key that does the same: "Hide sidebar (Ctrl+/)". */
+export const withKeys = (title: string, id: string) => {
+  const k = keysFor(id);
+  return k ? `${title} (${k})` : title;
+};
+
 /** The table as the native side takes it. A terminal keeps its own Ctrl keys, except the ones that open tabs. */
 export function bindings(extra: readonly KeyBinding[] = []): KeyBinding[] {
   const out: KeyBinding[] = [...extra];

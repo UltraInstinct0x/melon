@@ -15,11 +15,11 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let session = SessionStore()
     private var keyMonitor: Any?
     private let commandBar = CommandBarController()
-    private let littleArc = LittleArcController()
+    let littleArc = LittleArcController()
     /// A Little Melon peek is open over this window.
     var isPeeking: Bool { littleArc.presentedURL != nil }
-    private let quickAsk = QuickAskController()
-    private let findBar = FindController()
+    let quickAsk = QuickAskController()
+    let findBar = FindController()
     private var container: ContentContainerView!
     private var sidebarItem: NSSplitViewItem!
     private var splitVC: NSSplitViewController!
@@ -1996,17 +1996,19 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // The DevTools front-end's own ⋮ "Dock side" menu + close button: when the user picks one
         // from inside DevTools, the engine relays the action so we can re-lay (or close) the split —
         // this is what makes docked DevTools feel native (close/dock-right/etc. all work from within).
-        // The engine holds ONE observer for the app, so it's installed once and routes each action to the window whose
-        // DevTools sent it (a per-window closure was replaced by every new window and lost when that window closed, so
-        // the docked front-end never got its layout and stayed hidden behind the page).
+        // The engine holds ONE observer for the app, so it's installed once and routes each action, by the inspected page's
+        // view, to the window and pane that page is in (a per-window closure was replaced by every new window and lost
+        // when that window closed, so the docked front-end never got its layout and stayed hidden behind the page).
         if !Self.devToolsObserverInstalled {
             Self.devToolsObserverInstalled = true
-            EngineBridge.shared.engine?.setDevToolsDockObserver? { action in
+            EngineBridge.shared.engine?.setDevToolsViewDockObserver? { inspected, action in
                 DispatchQueue.main.async {
                     let hosts = MainWindowController.all.compactMap { $0.browser.hostView }
-                    let key = MainWindowController.frontmost?.browser.hostView
-                    let owner = (key.map { [$0] } ?? []).first { $0.ownsDevTools } ?? hosts.first { $0.ownsDevTools }
-                    owner?.applyDevToolsDockAction(action)
+                    if let host = hosts.first(where: { $0.ownsDevTools(of: inspected) }) {
+                        host.applyDevToolsDockAction(action, for: inspected)
+                    } else if action == "close" {   // a Little Melon page's own developer tools window
+                        MainWindowController.all.first { $0.littleArc.inspects(inspected) }?.littleArc.closeDevTools()
+                    }
                 }
             }
         }
@@ -2141,7 +2143,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             // ⎋ the peeked page didn't use closes its Little Melon window (the peek is a child of its browser window).
             if let owner = event.window?.parent?.windowController as? MainWindowController,
                owner.littleArc.handleUnhandledPageKey(event, pageFullscreen: owner.htmlFullscreenActive) { return true }
-            let target = (event.window?.windowController as? MainWindowController) ?? Self.frontmost
+            let target = (event.window?.windowController as? MainWindowController)
+                ?? (event.window?.parent?.windowController as? MainWindowController)
+                ?? Self.all.first { $0.littleArc.isFocused } ?? Self.frontmost
             if target?.handleUnhandledKey(event) == true { return true }
             return Self.runEditCommand(for: event)
         }
@@ -2287,12 +2291,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // must use the native web-view tool-tab system, never a peek window or a regular tab.
         case "open-peek", "open-window":
             if let u = URL(string: url) { if !openToolURL(u) { openLittleArc(u) } }
-        case "view-source":   if let u = URL(string: "view-source:" + url) { browser.newTab(url: u) }
+        case "view-source":
+            if littleArc.isFocused { viewPeekSource(url) } else if let u = URL(string: "view-source:" + url) { browser.newTab(url: u) }
         case "copy-link":     NSPasteboard.general.copyURL(url)   // Copy Link Address, without its trackers
         case "enter-fullscreen": enterHTMLFullscreen()
         case "exit-fullscreen":  exitHTMLFullscreen()
         case "hover-url":        browser.hoveredLink = url   // engine UpdateTargetURL → bottom-left link pill
-        case "inspect":       if let id = browser.activeTabId { browser.hostView?.openDevTools(for: id) }
+        case "inspect":
+            if littleArc.isFocused { littleArc.toggleDevTools(openOnly: true) }
+            else if let id = browser.activeTabId { browser.hostView?.openDevTools(for: id) }
         case "opensplit":     if let u = URL(string: url) { browser.openInSplitWithCurrent(u) }
         case "open-private":  if let u = URL(string: url) { openInPrivateWindow(u) }
         // Search the web for “…” (url = the selected text), with the engine chosen in Settings.
@@ -2300,14 +2307,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         case "translate":     translatePageCommand(nil)
         case "print":         printCommand(nil)
         // AutoFill ▸ … on a page's text field (url = "x,y", the click in the web view), and a text field taking focus
-        // (the engine's focus tracking; Melon then checks for a verification-code field). Both act on the tab in front.
+        // (the engine's focus tracking; Melon then checks for a verification-code field). Both act on the page in front:
+        // Little Melon's when it has the keyboard.
         case "autofill-contact", "autofill-password", "autofill-card":
-            guard let id = browser.activeTabId, let host = browser.host(for: id),
+            guard let host = focusedPageHost,
                   let kind = WebAutoFill.Kind(rawValue: String(action.dropFirst("autofill-".count))) else { break }
             let xy = url.split(separator: ",").compactMap { Double($0) }
             WebAutoFill.shared.run(kind, in: host, at: NSPoint(x: xy.first ?? 0, y: xy.count > 1 ? xy[1] : 0))
         case "autofill-field-focus":
-            if let id = browser.activeTabId, let host = browser.host(for: id), !host.info.incognito { WebAutoFill.shared.fieldFocused(in: host) }
+            if let host = focusedPageHost, !host.info.incognito { WebAutoFill.shared.fieldFocused(in: host) }
         default: break
         }
     }
@@ -2929,7 +2937,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                 if TabSwitcher.shared.isOpen, !event.modifierFlags.contains(.control) { TabSwitcher.shared.commit() }
                 return event
             }
-            guard self.window?.isKeyWindow == true else { return event }
+            // Little Melon's and Quick Ask's keys too: their commands act on them (PeekCommands.swift), never on the tab
+            // underneath.
+            guard self.window?.isKeyWindow == true || self.floatingPageHolds(event.window) else { return event }
             return self.handleShortcut(event) ? nil : event
         }
     }
@@ -2942,6 +2952,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         let key = (event.charactersIgnoringModifiers ?? "").lowercased()
 
         // While the ⌃Tab switcher is open: Esc cancels, Return commits, ←/→ step the highlight.
+        let inPeek = floatingPageHolds(event.window)
+        if inPeek, isPeekOwnKey(event) { return false }
         if TabSwitcher.shared.isOpen {
             switch event.keyCode {
             case 53: TabSwitcher.shared.cancel(); return true                    // Esc
@@ -2953,7 +2965,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         }
         // ⌃Tab / ⌃⇧Tab — step the switcher through tabs in MOST-RECENTLY-USED order (returns to the tab you
         // were just on, like ⌘Tab between apps). The switcher commits when ⌃ is released. (keyCode 48 = Tab.)
-        if ctrl && !cmd && event.keyCode == 48 {
+        if ctrl && !cmd && event.keyCode == 48 && !inPeek {
             TabSwitcher.shared.step(shift ? -1 : 1, browser: browser); return true
         }
         // Everything else is a Shortcuts command (Settings ▸ Shortcuts), with Arc's rule for keys a page also wants.
@@ -2974,7 +2986,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
 
     /// True when a web page (or a mini app) has keyboard focus, so it may want the key itself.
     private var pageHasKeyFocus: Bool {
-        guard let fr = window?.firstResponder else { return false }
+        guard let fr = (floatingPageHolds(NSApp.keyWindow) ? NSApp.keyWindow : window)?.firstResponder else { return false }
         return NSStringFromClass(type(of: fr)).contains("RenderWidgetHostView")
     }
 
@@ -3015,12 +3027,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @discardableResult
     func runShortcut(_ id: String) -> Bool {
         switch id {
-        case "save": return saveActiveDocument()
+        case "save":
+            // Little Melon's editor saves itself; any other page of it gets the key.
+            if littleArc.isFocused { return peekTakes(.save) && littleArc.presentedHost?.info.toolKind == "editor" }
+            return saveActiveDocument()
         case "quit": QuitConfirm.quit()
         case "moveTabUp", "moveTabDown":
             guard let a = browser.activeTabId else { return false }
             browser.moveTab(a, by: id == "moveTabUp" ? -1 : 1)
-        case "closeWindow": window?.performClose(nil)
+        case "closeWindow": if peekTakes(.close) { return true }; window?.performClose(nil)
         case "minimize": window?.performMiniaturize(nil)
         case "fullScreen": window?.toggleFullScreen(nil)
         case "newSpace": if isPrivate { return false }; promptNewSpace()
@@ -3347,7 +3362,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     // MARK: - Menu actions (wired in AppDelegate)
 
     @objc func newTabCommand(_ sender: Any?)      { showCommandBar(.newTab) }
-    @objc func focusAddressCommand(_ sender: Any?) { showCommandBar(.editURL) }
+    @objc func focusAddressCommand(_ sender: Any?) { if !peekTakes(.tabOnly) { showCommandBar(.editURL) } }
 
     /// File ▸ New Private Window (⇧⌘P) — a separate off-the-record window, as in Arc. All private windows share one
     /// session, which is deleted when the last of them closes. Nothing here reaches history or the saved session.
@@ -3422,30 +3437,34 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             if resp == .OK { for u in panel.urls { self?.browser.newTab(url: u) } }
         }
     }
-    @objc func reloadCommand(_ sender: Any?)      { browser.reload() }
-    @objc func goBackCommand(_ sender: Any?)      { browser.goBack() }
-    @objc func goForwardCommand(_ sender: Any?)   { browser.goForward() }
+    @objc func reloadCommand(_ sender: Any?)      { if !peekTakes(.reload) { browser.reload() } }
+    @objc func goBackCommand(_ sender: Any?)      { if !peekTakes(.back) { browser.goBack() } }
+    @objc func goForwardCommand(_ sender: Any?)   { if !peekTakes(.forward) { browser.goForward() } }
     @objc func toggleSplitCommand(_ sender: Any?) { browser.toggleSplit(); Telemetry.shared.track("split_view_toggle") }
     @objc func newSpaceCommand(_ sender: Any?)    { promptNewSpace() }
 
     @objc func closeTabCommand(_ sender: Any?) {
+        // In an undocked developer tools window it closes that window, as in Chrome.
+        if let w = NSApp.keyWindow, DevToolsWindowHost.owns(w) { w.performClose(sender); return }
+        if peekTakes(.close) { return }
         if let id = browser.activeTabId { browser.requestCloseTab(id) }
         else { window?.performClose(sender) }
     }
 
-    @objc func saveCommand(_ sender: Any?) { _ = saveActiveDocument() }
+    @objc func saveCommand(_ sender: Any?) { if !peekTakes(.save) { _ = saveActiveDocument() } }
 
 
     /// Reader Mode (Safari/Arc parity): extract the page's main article into a clean, typographic reader
     /// view. Toggling off reloads the real page. Injected into the active tab (works on the engine + WKWebView).
     /// Translate the page on this Mac, or show the original when it's translated.
-    @objc func translatePageCommand(_ sender: Any?) { PageTranslator.shared.toggle(browser) }
+    @objc func translatePageCommand(_ sender: Any?) { if !peekTakes(.tabOnly) { PageTranslator.shared.toggle(browser) } }
 
     @objc func readerModeCommand(_ sender: Any?) {
+        if peekTakes(.readerMode) { return }
         guard let id = browser.activeTabId, browser.info(id)?.kind != .tool else { return }
         browser.host(for: id)?.evaluateJS(Self.readerJS) { _ in }
     }
-    private static let readerJS = """
+    static let readerJS = """
     (function(){
       if (window.__melonReader) { location.reload(); return 'off'; }
       function score(el){ try { var t=(el.innerText||'').length; var p=el.querySelectorAll('p,li').length; return t + p*120; } catch(e){ return 0; } }
@@ -3473,8 +3492,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         return true
     }
 
-    @objc func forceReloadCommand(_ sender: Any?) { browser.reloadBypassingCache() }
-    @objc func stopLoadingCommand(_ sender: Any?) { browser.stop() }
+    @objc func forceReloadCommand(_ sender: Any?) { if !peekTakes(.forceReload) { browser.reloadBypassingCache() } }
+    @objc func stopLoadingCommand(_ sender: Any?) { if !peekTakes(.stop) { browser.stop() } }
     @objc func reopenClosedTabCommand(_ sender: Any?) { browser.reopenClosedTab() }
     @objc func selectNextTabCommand(_ sender: Any?) { browser.selectNextTab() }
     @objc func nextSpaceCommand(_ sender: Any?) { stepSpace(1) }
@@ -3525,19 +3544,23 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         browser.currentSpaceId = id
     }
     @objc func selectPrevTabCommand(_ sender: Any?) { browser.selectPrevTab() }
-    @objc func zoomInCommand(_ sender: Any?) { browser.zoomIn() }
-    @objc func zoomOutCommand(_ sender: Any?) { browser.zoomOut() }
-    @objc func zoomResetCommand(_ sender: Any?) { browser.zoomReset() }
-    @objc func homeCommand(_ sender: Any?) { browser.go("melon://start") }
+    @objc func zoomInCommand(_ sender: Any?) { if !peekTakes(.zoomIn) { browser.zoomIn() } }
+    @objc func zoomOutCommand(_ sender: Any?) { if !peekTakes(.zoomOut) { browser.zoomOut() } }
+    @objc func zoomResetCommand(_ sender: Any?) { if !peekTakes(.zoomReset) { browser.zoomReset() } }
+    @objc func homeCommand(_ sender: Any?) { if !peekTakes(.home) { browser.go("melon://start") } }
 
     /// File ▸ Print (⌘P) — render the active tab to a PDF via the engine (headless print) and show a
     /// REAL macOS print dialog (PDFKit print operation): choose a printer, copies, page range, or
     /// "Save as PDF" / "Open in Preview" from the standard panel. No-op without the engine or a page.
     @objc func printCommand(_ sender: Any?) {
+        if peekTakes(.print) { return }
         guard let id = browser.activeTabId, let host = browser.host(for: id),
-              let engine = EngineBridge.shared.engine, engine.printToPDF != nil,
               browser.activeURLString?.isEmpty == false else { return }
-        let title = browser.info(id)?.title ?? "Page"
+        printPage(of: host, title: browser.info(id)?.title ?? "Page")
+    }
+
+    func printPage(of host: WebTabHosting, title: String) {
+        guard let engine = EngineBridge.shared.engine, engine.printToPDF != nil else { return }
         engine.printToPDF!(host.view) { [weak self] data in
             guard let self, let data, !data.isEmpty, let doc = PDFDocument(data: data) else {
                 NSLog("[Melon] print: empty/invalid PDF"); return
@@ -3549,7 +3572,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             op.jobTitle = title
             op.showsPrintPanel = true
             op.showsProgressPanel = true
-            if let window = self.window {
+            if let window = host.view.window ?? self.window {
                 op.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
             } else {
                 op.run()
@@ -3561,11 +3584,13 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// frame, crop, annotation tools, copy / save). Uses the engine's compositor read-back PNG
     /// (cacheDisplay can't grab the GPU layer).
     @objc func screenshotCommand(_ sender: Any?) {
+        if peekTakes(.tabOnly) { return }
         captureScreenshotToEditor()
     }
 
     /// Develop ▸ Toggle Developer Tools (⌥⌘I) — dock/undock DevTools (bottom split) for the active tab.
     @objc func toggleDevToolsCommand(_ sender: Any?) {
+        if peekTakes(.devTools) { return }
         guard let id = browser.activeTabId else { return }
         browser.hostView?.toggleDevTools(for: id)
     }
@@ -3573,6 +3598,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     /// Develop ▸ View Source — open `view-source:<url>` of the active tab in a new tab (Chromium
     /// renders view-source natively). No-op for internal/melon pages and already-source views.
     @objc func viewSourceCommand(_ sender: Any?) {
+        if peekTakes(.viewSource) { return }
         guard let u = browser.activeURLString, !u.isEmpty,
               !u.hasPrefix("view-source:"), !u.hasPrefix("melon:"),
               let url = URL(string: "view-source:\(u)") else { return }
@@ -3580,14 +3606,16 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     @objc func copyURLCommand(_ sender: Any?) {
+        if peekTakes(.copyURL) { return }
         guard let u = browser.activeURLString, let id = browser.activeTabId, browser.hasShareableLink(id) else { return }
         CopyLinkFeedback.shared.copy(u, tab: browser.activeTabId)   // the address bar confirms it, as its button does
     }
 
     @objc func installAppCommand(_ sender: Any?) { WebAppsController.shared.installActiveTab() }
-    @objc func togglePinCommand(_ sender: Any?) { browser.togglePinActive() }
+    @objc func togglePinCommand(_ sender: Any?) { if !peekTakes(.tabOnly) { browser.togglePinActive() } }
 
     @objc func findCommand(_ sender: Any?) {
+        if peekTakes(.find) { return }
         // The terminal has its own find bar over the scrollback; the shortcut is caught here before the page sees it.
         if let id = browser.activeTabId, let t = browser.info(id), t.kind == .tool, ToolHeader.kind(of: t) == "terminal" {
             browser.host(for: id)?.evaluateJS("window.__melonTerm&&window.__melonTerm.find&&window.__melonTerm.find();true") { _ in }
@@ -3601,8 +3629,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
                         onFind: { [weak self] text, fwd in self?.browser.find(text, forward: fwd) },
                         onClose: { [weak self] in self?.browser.clearFind() })
     }
-    @objc func findNextCommand(_ sender: Any?) { findBar.repeatLast(forward: true) { [weak self] t, f in self?.browser.find(t, forward: f) } }
-    @objc func findPrevCommand(_ sender: Any?) { findBar.repeatLast(forward: false) { [weak self] t, f in self?.browser.find(t, forward: f) } }
+    @objc func findNextCommand(_ sender: Any?) {
+        if !peekTakes(.findNext) { findBar.repeatLast(forward: true) { [weak self] t, f in self?.browser.find(t, forward: f) } }
+    }
+    @objc func findPrevCommand(_ sender: Any?) {
+        if !peekTakes(.findPrevious) { findBar.repeatLast(forward: false) { [weak self] t, f in self?.browser.find(t, forward: f) } }
+    }
 
     /// ⌃⌘N: a new window with nothing around the page (sidebar hidden), on a new tab, ready to type an address.
     @objc func newBlankWindowCommand(_ sender: Any?) {
@@ -3731,7 +3763,7 @@ struct ShowSidebarButton: View {
                 .frame(width: 28, height: 28).contentShape(Rectangle())
         }
         .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
-        .help("Show Sidebar").accessibilityLabel("Show Sidebar")
+        .help("Show Sidebar" + Shortcuts.shared.hint("toggleSidebar")).accessibilityLabel("Show Sidebar")
         .ignoresSafeArea()   // it sits in the title bar on purpose; the safe-area inset would push it below the traffic lights
     }
 }

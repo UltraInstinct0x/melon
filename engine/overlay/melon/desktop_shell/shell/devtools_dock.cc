@@ -13,7 +13,6 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/webui/devtools/devtools_ui.h"
 #include "components/prefs/pref_service.h"
-#include "components/prefs/scoped_user_pref_update.h"
 #include "chrome/common/pref_names.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/web_contents_delegate.h"
@@ -145,11 +144,8 @@ class Dock : public DevToolsDock {
     if (side_.empty()) {
       side_ = "bottom";
     }
-    if (standalone) {
-      // A window of its own: the front-end fills it and cannot dock.
-      ScopedDictPrefUpdate update(profile->GetPrefs(), prefs::kDevToolsPreferences);
-      update->Set("currentDockState", "\"undocked\"");
-    }
+    // A window of its own (`standalone`) can't dock: can_dock=false makes the front-end fill it without reading or
+    // writing the person's dock side, which stays for the next tab's developer tools.
     GURL url = DevToolsUIBindings::SanitizeFrontendURL(GURL(
         "devtools://devtools/bundled/devtools_app.html?remoteBase=" +
         DevToolsUI::GetRemoteBaseURL().spec() +

@@ -144,6 +144,8 @@ class ShellView : public views::View,
 
   // An extension's keyboard command (chrome.commands) for this key, from a page or the shell UI: fires it, true if one matched.
   bool HandleExtensionKey(content::WebContents* contents, const input::NativeWebKeyboardEvent& event);
+  // A page shortcut typed in the UI while Little Melon is over it (Wayland leaves the keyboard here): the peek's.
+  bool LittleMelonShortcutFromUI(content::WebContents* ui, const input::NativeWebKeyboardEvent& event);
   // The window's extension side panel (macOS SidePanelWindow): shows `id`'s panel in `profile` on the window's right edge,
   // or closes the one showing. One at a time.
   void OpenSidePanel(Profile* profile, const std::string& id);

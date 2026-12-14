@@ -119,6 +119,8 @@ private struct KeyboardShortcuts: View {
                 .keyboardShortcut("\\", modifiers: .command)
             Button("Sidebar") { model.showDrawer() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
+            Button("Sidebar") { model.showDrawer() }   // the same key as on Mac, Windows and Linux
+                .keyboardShortcut("/", modifiers: .command)
             ForEach(1...9, id: \.self) { n in
                 Button("Tab \(n)") { model.openTab(number: n) }
                     .keyboardShortcut(KeyEquivalent(Character("\(n)")), modifiers: .command)

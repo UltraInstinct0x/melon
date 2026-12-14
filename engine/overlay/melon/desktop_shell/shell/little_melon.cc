@@ -23,6 +23,14 @@
 #include "base/values.h"
 #include "cc/paint/paint_flags.h"
 #include "chrome/app/vector_icons/vector_icons.h"
+#include "chrome/browser/printing/print_view_manager_common.h"
+#include "chrome/browser/profiles/profile.h"
+#include "components/find_in_page/find_tab_helper.h"
+#include "components/find_in_page/find_types.h"
+#include "components/zoom/page_zoom.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/reload_type.h"
+#include "melon/desktop_shell/shell/devtools_dock.h"
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/host_zoom_map.h"
 #include "content/public/browser/navigation_handle.h"
@@ -52,6 +60,8 @@
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/controls/button/button.h"
 #include "ui/views/controls/label.h"
+#include "ui/views/controls/textfield/textfield.h"
+#include "ui/views/controls/textfield/textfield_controller.h"
 #include "ui/views/controls/throbber.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/widget/widget.h"
@@ -228,7 +238,8 @@ void Destroy(PeekWindow* window) {
 // Quick Ask a window just around its card.
 class Peek : public views::View,
              public content::WebContentsObserver,
-             public views::WidgetObserver {
+             public views::WidgetObserver,
+             public views::TextfieldController {
   METADATA_HEADER(Peek, views::View)
 
  public:
@@ -292,6 +303,7 @@ class Peek : public views::View,
   }
 
   ~Peek() override {
+    CloseDevTools();
     if (parent_) {
       parent_->RemoveObserver(this);
     }
@@ -363,6 +375,7 @@ class Peek : public views::View,
     if (g_open == window_) {
       g_open = nullptr;
     }
+    CloseDevTools();   // they're this window's: a kept page opens its own, docked
     style_timer_.Stop();
     const bool animate = gfx::Animation::ShouldRenderRichAnimation();
     if (animate) {
@@ -388,6 +401,10 @@ class Peek : public views::View,
                                          base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
       }
     }
+    if (find_ && find_->GetVisible()) {
+      EndFind();
+    }
+    CloseDevTools();
     closed_.Reset();
     web_view_->SetWebContents(nullptr);
     Observe(nullptr);
@@ -410,6 +427,9 @@ class Peek : public views::View,
       int left = s.x() + 12 + 14 + 8;  // the spark, then the question
       const int throbber = throbber_->GetVisible() ? 12 + 6 : 0;
       title_->SetBounds(left, s.y(), std::max(0, right - 6 - left - throbber), kAskHeader);
+      if (find_) {
+        find_->SetBounds(left, s.y() + 5, std::max(0, right - 6 - left), kAskHeader - 10);
+      }
       throbber_->SetBounds(title_->bounds().right() + 6, s.y() + (kAskHeader - 12) / 2, 12, 12);
       web_view_->SetBounds(s.x() + 5, s.y() + kAskHeader, std::max(0, s.width() - 10),
                            std::max(0, s.height() - kAskHeader - 5));
@@ -417,10 +437,16 @@ class Peek : public views::View,
     }
     const gfx::Rect s = Surface();
     title_->SetBounds(s.x() + 14, s.y(), std::max(0, s.width() - 28), kToolbar);
+    if (find_) {
+      find_->SetBounds(s.right() - 8 - kFindWidth, s.y() + 3, kFindWidth, kToolbar - 6);
+      if (find_->GetVisible()) {
+        title_->SetBounds(s.x() + 14, s.y(), std::max(0, s.width() - kFindWidth - 36), kToolbar);
+      }
+    }
     web_view_->SetBounds(s.x() + 4, s.y() + kToolbar, std::max(0, s.width() - 8), std::max(0, s.height() - kToolbar - 4));
     int y = s.y() + 2;
     for (views::View* child : children()) {
-      if (child == title_ || child == web_view_ || !child->GetVisible()) {
+      if (child == title_ || child == web_view_ || child == find_ || !child->GetVisible()) {
         continue;
       }
       child->SetBounds(s.right() + (kRailWidth - kRailButton) / 2, y, kRailButton, kRailButton);
@@ -558,7 +584,18 @@ class Peek : public views::View,
     if (event->type() != ui::EventType::kKeyPressed) {
       return;
     }
-    if (HandleKey(event->key_code(), event->flags() & (ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN | ui::EF_ALT_DOWN))) {
+    const int mods = event->flags() & (ui::EF_CONTROL_DOWN | ui::EF_SHIFT_DOWN | ui::EF_ALT_DOWN);
+    if (find_ && find_->GetVisible() && find_->HasFocus() &&
+        (event->key_code() == ui::VKEY_ESCAPE || event->key_code() == ui::VKEY_RETURN)) {
+      if (event->key_code() == ui::VKEY_ESCAPE) {
+        EndFind();
+      } else {
+        Find(!(mods & ui::EF_SHIFT_DOWN));
+      }
+      event->StopPropagation();
+      return;
+    }
+    if (HandleKey(event->key_code(), mods)) {
       event->StopPropagation();
     }
   }
@@ -629,6 +666,80 @@ class Peek : public views::View,
     }
   }
 
+  content::WebContents* page() const { return contents_; }
+  bool ask() const { return !options_.provider.empty(); }
+
+  // A Melon command (a shortcut id) typed at this peek: true when it was dealt with here (done, or nothing to do); false for
+  // the window's own commands (new tab, switching tabs and Spaces, settings), which the UI runs. PeekCommands.swift.
+  bool Command(const std::string& id) {
+    content::NavigationController& history = contents_->GetController();
+    const GURL url = contents_->GetLastCommittedURL();
+    if (id == "reload") {
+      history.Reload(content::ReloadType::NORMAL, /*check_for_repost=*/true);
+    } else if (id == "forceReload") {
+      history.Reload(content::ReloadType::BYPASSING_CACHE, /*check_for_repost=*/true);
+    } else if (id == "stop") {
+      contents_->Stop();
+    } else if (id == "back" || id == "backAlt") {
+      if (history.CanGoBack()) {
+        history.GoBack();
+      }
+    } else if (id == "forward" || id == "forwardAlt") {
+      if (history.CanGoForward()) {
+        history.GoForward();
+      }
+    } else if (id == "zoomIn") {
+      zoom::PageZoom::Zoom(contents_, content::PAGE_ZOOM_IN);
+    } else if (id == "zoomOut") {
+      zoom::PageZoom::Zoom(contents_, content::PAGE_ZOOM_OUT);
+    } else if (id == "zoomReset") {
+      zoom::PageZoom::Zoom(contents_, content::PAGE_ZOOM_RESET);
+    } else if (id == "find") {
+      StartFind();
+    } else if (id == "findNext" || id == "findPrevious") {
+      if (find_ && find_->GetVisible()) {
+        Find(id == "findNext");
+      } else {
+        StartFind();
+      }
+    } else if (id == "copyURL") {
+      if (Copyable(url)) {
+        Copy();
+      }
+    } else if (id == "print") {
+      printing::StartPrint(contents_, /*print_preview_disabled=*/false, /*has_selection=*/false);
+    } else if (id == "devTools") {
+      if (tools_) {
+        CloseDevTools();
+      } else {
+        OpenDevTools();
+      }
+    } else if (id == "viewSource") {
+      if (!url.SchemeIs("melon")) {
+        // The source opens in a tab, so the peeked page is kept as one first (closing it would lose what's on it).
+        base::WeakPtr<content::WebContents> page = contents_->GetWeakPtr();
+        Handoff(PeekHandoff::kTab);
+        if (page) {
+          page->GetPrimaryMainFrame()->ViewSource();
+        }
+      }
+    } else if (id == "save") {
+      if (url.SchemeIs("melon")) {
+        contents_->GetPrimaryMainFrame()->ExecuteJavaScriptForTests(
+            u"window.__melonSave&&window.__melonSave();true", base::NullCallback(), content::ISOLATED_WORLD_ID_GLOBAL);
+      }
+    } else if (id == "closeTab" || id == "closeWindow") {
+      Dismiss();
+    } else if (id != "pinTab" && id != "openLocation" && id != "readerMode" && id != "translatePage" &&
+               id != "screenshot" && id != "home") {
+      return false;  // those only mean something for a tab: swallowed above; the rest are the window's
+    }
+    return true;
+  }
+
+  // views::TextfieldController: find as you type.
+  void ContentsChanged(views::Textfield*, const std::u16string&) override { Find(true); }
+
   // views::WidgetObserver (the parent window): the peek follows it, and goes when it goes.
   void OnWidgetBoundsChanged(views::Widget* widget, const gfx::Rect&) override {
     if (widget == parent_ && GetWidget()) {
@@ -688,7 +799,82 @@ class Peek : public views::View,
  private:
   enum Edge { kLeft = 1, kRight = 2, kTop = 4, kBottom = 8 };
 
-  bool ask() const { return !options_.provider.empty(); }
+  // Find in page: a field in the card's title bar. Return and Shift+Return step through the matches, Esc ends it.
+  static constexpr int kFindWidth = 220;
+  void StartFind() {
+    if (!find_) {
+      find_ = AddChildView(std::make_unique<views::Textfield>());
+      find_->set_controller(this);
+      find_->SetPlaceholderText(u"Find on page");
+      find_->GetViewAccessibility().SetName(u"Find on page");
+    }
+    find_->SetVisible(true);
+    InvalidateLayout();
+    find_->RequestFocus();
+    find_->SelectAll(false);
+  }
+  void Find(bool forward) {
+    auto* helper = find_in_page::FindTabHelper::FromWebContents(contents_);
+    if (!helper || !find_) {
+      return;
+    }
+    const std::u16string text(find_->GetText());
+    if (text.empty()) {
+      helper->StopFinding(find_in_page::SelectionAction::kClear);
+    } else {
+      helper->StartFinding(text, forward, /*case_sensitive=*/false, /*find_match=*/true);
+    }
+  }
+  void EndFind() {
+    if (auto* helper = find_in_page::FindTabHelper::FromWebContents(contents_)) {
+      helper->StopFinding(find_in_page::SelectionAction::kClear);
+    }
+    find_->SetVisible(false);
+    InvalidateLayout();
+    web_view_->RequestFocus();
+    contents_->Focus();
+  }
+
+  // Developer tools of the peeked page: a window of their own (there's no room to dock them in the card).
+  void OpenDevTools() {
+    Profile* profile = Profile::FromBrowserContext(contents_->GetBrowserContext());
+    tools_delegate_ = std::make_unique<views::WidgetDelegate>();
+    tools_delegate_->SetTitle(u"Developer Tools");
+    tools_delegate_->SetCanResize(true);
+    tools_delegate_->SetCanMaximize(true);
+    tools_delegate_->SetCanMinimize(true);
+    tools_delegate_->RegisterWindowClosingCallback(base::BindOnce(&Peek::DevToolsClosedSoon, weak_factory_.GetWeakPtr()));
+    views::WebView* view = tools_delegate_->SetContentsView(std::make_unique<views::WebView>(profile));
+    dock_ = DevToolsDock::Create(contents_, view, base::BindRepeating(&Peek::CloseDevTools, weak_factory_.GetWeakPtr()),
+                                 /*standalone=*/true);
+    if (!dock_) {
+      tools_delegate_.reset();
+      return;
+    }
+    tools_ = std::make_unique<views::Widget>();
+    views::Widget::InitParams params(views::Widget::InitParams::CLIENT_OWNS_WIDGET, views::Widget::InitParams::TYPE_WINDOW);
+    params.delegate = tools_delegate_.get();
+    // Over the peek, which is over the browser window.
+    params.parent = GetWidget()->GetNativeWindow();
+    params.bounds = gfx::Rect(0, 0, 900, 640);
+    params.name = "MelonDevTools";
+    tools_->Init(std::move(params));
+    tools_->CenterWindow(gfx::Size(900, 640));
+    tools_->Show();
+  }
+  // The window's own close button: it is still in the call, so the teardown waits.
+  void DevToolsClosedSoon() {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&Peek::CloseDevTools, weak_factory_.GetWeakPtr()));
+  }
+  void CloseDevTools() {
+    dock_.reset();  // the front-end leaves its view first,
+    if (tools_) {
+      std::unique_ptr<views::Widget> window = std::move(tools_);
+      window->CloseNow();  // then its window goes.
+    }
+    tools_delegate_.reset();
+  }
 
   // Ctrl+Shift+O on Linux: "Open in Space" as a list in the card itself (the page steps aside while it shows). Up/Down and
   // Return, the digits 1-9 and a click choose; Esc or a click beside the list goes back to the page.
@@ -824,7 +1010,7 @@ class Peek : public views::View,
   std::vector<RoundButton*> header_buttons() {
     std::vector<RoundButton*> buttons;
     for (views::View* child : children()) {
-      if (child != title_ && child != web_view_ && child != throbber_ && child->GetVisible()) {
+      if (child != title_ && child != web_view_ && child != throbber_ && child != find_ && child->GetVisible()) {
         buttons.push_back(static_cast<RoundButton*>(child));
       }
     }
@@ -948,6 +1134,9 @@ class Peek : public views::View,
 
   void Copy() {
     ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste).WriteText(base::UTF8ToUTF16(CleanLink(url_.spec())));
+    if (!copy_) {
+      return;  // Quick Ask has no button to confirm on
+    }
     copy_->SetIcon(kCheckIcon);
     copied_timer_.Start(FROM_HERE, base::Milliseconds(1200),
                         base::BindOnce([](RoundButton* button) { button->SetIcon(vector_icons::kLinkIcon); },
@@ -1016,6 +1205,10 @@ class Peek : public views::View,
   raw_ptr<RoundButton> close_ = nullptr;
   raw_ptr<RoundButton> copy_ = nullptr;
   raw_ptr<views::WebView> web_view_ = nullptr;
+  raw_ptr<views::Textfield> find_ = nullptr;
+  std::unique_ptr<views::WidgetDelegate> tools_delegate_;
+  std::unique_ptr<views::Widget> tools_;
+  std::unique_ptr<DevToolsDock> dock_;
   base::RepeatingTimer style_timer_;
   base::OneShotTimer copied_timer_;
   bool dismissing_ = false;
@@ -1058,6 +1251,14 @@ bool HandleLittleMelonKey(int key, int modifiers) {
 
 views::Widget* LittleMelonWidget() {
   return g_open && g_open->widget && g_open->view && !g_open->view->dismissing() ? g_open->widget.get() : nullptr;
+}
+
+bool LittleMelonCommand(content::WebContents* source, const std::string& command) {
+  Peek* peek = g_open ? g_open->view.get() : nullptr;
+  if (!peek || peek->dismissing() || (source ? source != peek->page() : peek->ask())) {
+    return false;
+  }
+  return peek->Command(command);
 }
 
 bool CloseLittleMelon() {

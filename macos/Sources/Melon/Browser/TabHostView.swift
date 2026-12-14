@@ -206,7 +206,12 @@ final class TabHostView: NSView {
                     EngineBridge.shared.engine?.setVisible?(false, forView: c)
                     pv.engineVisible = false
                 }
-            } else { pv.removeFromSuperview(); panes[id] = nil }
+            } else {
+                // Its DevTools goes with it: a front-end left behind (the tab moved to another window) is reused there but
+                // never says again where the page goes.
+                if pv.hasDevTools { closeDevTools(for: pv) }
+                pv.removeFromSuperview(); panes[id] = nil
+            }
         }
         for (id, content) in newPanes {
             let pv = panes[id] ?? {
@@ -399,6 +404,7 @@ final class TabHostView: NSView {
         guard browser?.info(id)?.kind != .tool else { return }
         guard let pv = panes[id] else { return }
         if pv.hasDevTools { closeDevTools(for: pv); return }
+        if id == undockedTabId { closeUndockedDevTools(); return }
         openDevTools(for: id)
     }
 
@@ -415,6 +421,9 @@ final class TabHostView: NSView {
     func openDevTools(for id: UUID) {
         guard browser?.info(id)?.kind != .tool else { return }   // internal views never get DevTools
         guard let pv = panes[id], !pv.hasDevTools else { return }
+        // In its own window already: bring that forward (the engine would hand the same front-end to the pane, where it
+        // never says where the page goes).
+        if id == undockedTabId { undockedView?.window?.makeKeyAndOrderFront(nil); return }
         guard let engine = EngineBridge.shared.engine, let inspected = pv.inspectedContentView,
               let dt = engine.makeDevToolsView?(forInspectedView: inspected, dockSide: "bottom") ?? nil else {
             NSLog("[Melon] openDevTools: engine returned no docked DevTools view")
@@ -424,8 +433,15 @@ final class TabHostView: NSView {
     }
 
     var paneWithDevTools: PaneView? { panes.values.first { $0.hasDevTools } }
-    /// This view has a docked DevTools or one undocked into its window (so the engine's dock actions are for it).
-    var ownsDevTools: Bool { paneWithDevTools != nil || undockedTabId != nil }
+    /// This view holds the DevTools of the page in `inspected`, docked or in its own window (so its dock actions are
+    /// for this view).
+    func ownsDevTools(of inspected: NSView) -> Bool {
+        if dockedPane(of: inspected) != nil { return true }
+        return undockedTabId.flatMap { panes[$0] }?.inspectedContentView === inspected
+    }
+    private func dockedPane(of inspected: NSView) -> PaneView? {
+        panes.values.first { $0.hasDevTools && $0.inspectedContentView === inspected }
+    }
 
     /// The CARD (web-content) area of pane `id` in SCREEN coordinates — for anchoring the find bar at
     /// the content's top-right (below the address bar, left of the right rail, per-pane in splits).
@@ -437,21 +453,30 @@ final class TabHostView: NSView {
     /// The tab whose DevTools is currently UNDOCKED into a standalone window (so a dock action from that
     /// window re-docks it instead of just shuffling inside the popup).
     private var undockedTabId: UUID?
+    private weak var undockedView: NSView?   // its front-end, to find its window among other tabs' ones
+
+    private func closeUndockedDevTools() {
+        guard let tid = undockedTabId else { return }
+        undockedTabId = nil                          // clear FIRST (window-close re-fires "close")
+        if let undockedView { DevToolsWindowHost.close(showing: undockedView) }
+        if let pv = panes[tid], let engine = EngineBridge.shared.engine, let inspected = pv.inspectedContentView {
+            engine.closeDevTools?(forInspectedView: inspected)   // dispose the undocked front-end
+        }
+    }
 
     /// React to a dock action invoked from WITHIN the DevTools front-end (its ⋮ menu / close button), or
-    /// a relayed `bounds:x,y,w,h` telling us where to put the inspected page inside the docked layout.
-    func applyDevToolsDockAction(_ action: String) {
+    /// a relayed `bounds:x,y,w,h` telling us where to put the inspected page inside the docked layout. `inspected` is
+    /// the view of that front-end's page (nil only from the test hook: whichever DevTools is here).
+    func applyDevToolsDockAction(_ action: String, for inspected: NSView? = nil) {
         // Actions coming from an UNDOCKED DevTools window: re-dock into the pane (close → dispose). The
         // front-end boots thinking it's docked and then reports `undocked` during init, firing a spurious
         // "undock" (and `bounds:` layout) action; those must NOT tear the just-opened window down — only an
         // explicit close (its × ) or a re-dock request acts. (This was the immediate auto-close bug.)
-        if paneWithDevTools == nil, let tid = undockedTabId {
+        let docked = inspected.map { dockedPane(of: $0) } ?? paneWithDevTools
+        if docked == nil, let tid = undockedTabId,
+           inspected == nil || panes[tid]?.inspectedContentView === inspected {
             guard action == "close" || action.hasPrefix("dock-") else { return }
-            undockedTabId = nil                          // clear FIRST (window-close re-fires "close")
-            DevToolsWindowHost.closeAll()
-            if let pv = panes[tid], let engine = EngineBridge.shared.engine, let inspected = pv.inspectedContentView {
-                engine.closeDevTools?(forInspectedView: inspected)   // dispose the undocked front-end
-            }
+            closeUndockedDevTools()
             if action.hasPrefix("dock-") {
                 openDevTools(for: tid)                    // rebuild a fresh docked front-end
                 let side = String(action.dropFirst("dock-".count))
@@ -459,7 +484,7 @@ final class TabHostView: NSView {
             }
             return
         }
-        guard let pv = paneWithDevTools else { return }
+        guard let pv = docked else { return }
         if action.hasPrefix("bounds:") {
             let nums = action.dropFirst("bounds:".count).split(separator: ",").compactMap { Double($0) }
             if nums.count == 4 {
@@ -488,6 +513,7 @@ final class TabHostView: NSView {
                     }
                 }
                 undockedTabId = tid
+                undockedView = win
             }
         default:
             NSLog("%@", "[Melon] applyDevToolsDockAction: unknown action '\(action)'")
@@ -1129,13 +1155,18 @@ final class DevToolsWindowHost: NSObject, NSWindowDelegate {
 
     private var closeHandlers: [ObjectIdentifier: () -> Void] = [:]
 
-    static func show(_ view: NSView, onClose: (() -> Void)? = nil) { shared.present(view, onClose: onClose) }
-    /// Close all standalone DevTools windows (used when re-docking an undocked inspector). This is a
-    /// programmatic teardown, so the per-window onClose handlers are dropped without firing.
-    static func closeAll() {
-        shared.closeHandlers.removeAll()
-        shared.windows.forEach { $0.orderOut(nil) }
-        shared.windows.removeAll()
+    static func show(_ view: NSView, level: NSWindow.Level = .normal, onClose: (() -> Void)? = nil) {
+        shared.present(view, onClose: onClose)
+        view.window?.level = level
+    }
+    /// Whether `window` is one of these developer tools windows.
+    static func owns(_ window: NSWindow) -> Bool { shared.windows.contains { $0 === window } }
+    /// Close the one window showing `view` (re-docking or ⌘⌥I: a programmatic teardown, so its onClose doesn't fire).
+    static func close(showing view: NSView) {
+        guard let win = view.window, shared.windows.contains(where: { $0 === win }) else { return }
+        shared.closeHandlers.removeValue(forKey: ObjectIdentifier(win))
+        shared.windows.removeAll { $0 === win }
+        win.orderOut(nil)
     }
 
     private func present(_ view: NSView, onClose: (() -> Void)?) {
