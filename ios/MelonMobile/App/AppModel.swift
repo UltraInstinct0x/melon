@@ -253,6 +253,8 @@ final class AppModel {
         selectedSpaceId = spaceId
         addressOpensNewTab = true
         isAddressEntryActive = true
+        // The iPad's new tab opens its command bar at once (a second tap on the address would just be in the way).
+        if padLayout { padCommandBar = true }
         if !isDrawerPresented { addressFocusToken += 1 }
     }
 
