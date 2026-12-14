@@ -391,7 +391,6 @@ function download(url, dest, want) {
 
 /** Building for another OS/CPU than this machine: swap the host's platform packages for the target's. */
 async function crossTarget() {
-  if (os === "darwin") throw new Error(`build the darwin/${arch} runtime on a Mac of that architecture`);
   const app = join(stage, "app");
   const store = join(app, "node_modules", ".pnpm");
   const hostTag = `${hostPlatform()}-${hostArch()}`;
