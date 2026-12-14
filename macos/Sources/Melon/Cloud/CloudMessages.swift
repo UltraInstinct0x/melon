@@ -67,7 +67,7 @@ final class CloudMessages: ObservableObject {
 
     @Published private(set) var messages: [CloudMessage] = []
     /// Dismissed message id → the revision that was dismissed (a higher revision shows again).
-    @Published private(set) var dismissed: [String: Int] = UserDefaults.standard.dictionary(forKey: "melon.cloud.dismissed") as? [String: Int] ?? [:]
+    @Published private(set) var dismissed: [String: Int] = AppDefaults.store.dictionary(forKey: "melon.cloud.dismissed") as? [String: Int] ?? [:]
 
     private struct Envelope: Codable { var kid: String?; var payload: String; var sig: String }
     private struct Payload: Codable { var issuedAt: Double; var ttl: Double?; var messages: [CloudMessage] }
@@ -161,7 +161,7 @@ final class CloudMessages: ObservableObject {
 
     private func remember(_ m: CloudMessage) {
         dismissed[m.id] = m.rev
-        UserDefaults.standard.set(dismissed, forKey: "melon.cloud.dismissed")
+        AppDefaults.store.set(dismissed, forKey: "melon.cloud.dismissed")
     }
 
     // MARK: Dialog

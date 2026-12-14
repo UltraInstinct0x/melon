@@ -10,6 +10,7 @@ MainActor.assumeIsolated {
     // the default back on exec.
     signal(SIGPIPE) { _ in }
 
+    TestIsolation.apply()     // before anything reads the environment
     BundleIDMigration.run()   // before anything reads a setting
 
     // Portless transport: choose a unix-socket path for the Core BEFORE anything starts, so all three

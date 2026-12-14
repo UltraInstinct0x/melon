@@ -14,6 +14,25 @@ struct LinkEntry: Identifiable, Codable, Equatable {
     var folder: String? = nil
 }
 
+/// A copy started with any of its own folders (a test, a smoke run) is isolated in everything. With only some set, the
+/// rest were the owner's: a test copy with its own folders but the real Keychain signed in as this computer and pushed
+/// its empty state as deletions.
+enum TestIsolation {
+    /// The variables to add to `env`: every folder under the one given, and the file-based stand-in for the Keychain.
+    static func missing(in env: [String: String]) -> [String: String] {
+        func set(_ k: String) -> String? { env[k].flatMap { $0.isEmpty ? nil : $0 } }
+        guard let root = set("MELON_APP_SUPPORT")
+            ?? (set("MELON_HOME") ?? set("MELON_USER_DATA_DIR")).map({ $0 + "/app-support" }) else { return [:] }
+        let all = ["MELON_APP_SUPPORT": root, "MELON_HOME": root + "/core-home",
+                   "MELON_USER_DATA_DIR": root + "/engine", "MELON_MOCK_KEYCHAIN": "1"]
+        return all.filter { set($0.key) == nil }
+    }
+
+    static func apply() {
+        for (k, v) in missing(in: ProcessInfo.processInfo.environment) { setenv(k, v, 1) }
+    }
+}
+
 /// Melon's app-data dir — bookmarks/history live here, not in any repo.
 enum AppPaths {
     static var support: URL {
