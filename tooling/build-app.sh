@@ -25,10 +25,16 @@ if [ -n "${MELON_APP_PATH:-}" ]; then
   APP="$MELON_APP_PATH"
 elif [ "${MELON_NO_ENGINE:-0}" = "1" ]; then
   APP="$ROOT/dist/Melon-dev.app"
+elif [ "${MELON_ARCH:-arm64}" = "x64" ]; then
+  APP="$ROOT/dist/Melon-x64.app"
 else
   APP="$ROOT/dist/Melon.app"
 fi
-ENGINE_FW="$ROOT/engine/build/out/Melon.framework"
+# MELON_ARCH=x64 builds the Intel app (cross-built here: engine/build/36-build-x64.sh makes its engine); the default is arm64.
+MELON_ARCH="${MELON_ARCH:-arm64}"
+case "$MELON_ARCH" in arm64) SWIFT_ARCH=() ; ENGINE_FW="$ROOT/engine/build/out/Melon.framework" ;;
+  x64) SWIFT_ARCH=(--arch x86_64) ; ENGINE_FW="$ROOT/engine/build/out-x64/Melon.framework" ;;
+  *) echo "error: MELON_ARCH is arm64 or x64"; exit 1 ;; esac
 # Base bundle id — MUST match the engine's helper bundle ids (surf.melon.browser.helper*) and the
 # value MelonMainDelegate pins via SetBaseBundleIDOverride(NSBundle.mainBundle.bundleIdentifier),
 # or the browser↔child Mach-port rendezvous fails (bootstrap_look_up Permission denied).
@@ -100,8 +106,8 @@ if [ -n "${MELON_SAFE_BROWSING_KEY:-}" ]; then
 fi
 
 echo "==> swift build ($CONFIG)"
-( cd macos && swift build -c "$CONFIG" )
-BIN="$(cd macos && swift build -c "$CONFIG" --show-bin-path)/Melon"
+( cd macos && swift build -c "$CONFIG" ${SWIFT_ARCH[@]+"${SWIFT_ARCH[@]}"} )
+BIN="$(cd macos && swift build -c "$CONFIG" ${SWIFT_ARCH[@]+"${SWIFT_ARCH[@]}"} --show-bin-path)/Melon"
 [ -x "$BIN" ] || { echo "build produced no Melon binary at $BIN"; exit 1; }
 
 echo "==> assembling $APP"
@@ -308,7 +314,7 @@ if [ "${MELON_BUNDLE_CORE:-${MELON_OFFICIAL:-0}}" = "1" ]; then
   if [ -z "$ART" ]; then
     echo "==> packaging melon-service $SERVER_VERSION for this Mac"
     PACK_OUT="$(mktemp -d)"
-    MELON_CORE_VERSION="$SERVER_VERSION" node "$ROOT/tooling/package-core.mjs" --runtime node --out "$PACK_OUT" >/dev/null
+    MELON_CORE_VERSION="$SERVER_VERSION" node "$ROOT/tooling/package-core.mjs" --runtime node --os darwin --arch "$MELON_ARCH" --out "$PACK_OUT" >/dev/null
     ART="$(ls "$PACK_OUT"/melon-service-*-darwin-*.tar.gz | head -1)"
   fi
   [ -f "$ART" ] || { echo "error: no melon-service artifact at $ART"; exit 1; }

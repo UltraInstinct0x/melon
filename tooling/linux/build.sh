@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build:linux — cross-compile Linux arm64 targets on this Mac.   tooling/linux/build.sh [target ...]   (default: chrome)
+# build:linux — cross-compile Linux arm64 or x64 targets (MELON_LINUX_ARCH=x64) on this Mac.   tooling/linux/build.sh [target ...]   (default: chrome)
 source "$(dirname "$0")/common.sh"
 [ -d "$SRC/chrome" ] || die "no checkout at $SRC; run tooling/linux/setup.sh"
 [ -f "$SRC/.melon_prepared" ] || die "the checkout does not have the Chromium patches yet; run tooling/linux/prepare.sh"
@@ -22,7 +22,10 @@ MAC_BUNDLE_ID=org.chromium.Chromium
 MAC_CREATOR_CODE=Cr24
 MAC_TEAM_ID="
 [ "$(cat "$SRC/chrome/app/theme/chromium/BRANDING")" = "$BRANDING" ] || printf '%s\n' "$BRANDING" > "$SRC/chrome/app/theme/chromium/BRANDING"
-[ -f "$OUT/args.gn" ] || cp "$LIN_TOOLS/args.gn" "$OUT/args.gn"
+[ -f "$OUT/args.gn" ] || sed "s/^target_cpu = .*/target_cpu = \"$ARCH\"/" "$LIN_TOOLS/args.gn" > "$OUT/args.gn"
+# Chromium's Debian bullseye sysroot for the target (setup.sh's hooks fetch arm64's; x64 is amd64's).
+SYSROOT_ARCH=arm64; [ "$ARCH" = x64 ] && SYSROOT_ARCH=amd64
+[ -d "$SRC/build/linux/debian_bullseye_$SYSROOT_ARCH-sysroot/usr" ] || (cd "$SRC" && python3 build/linux/sysroot_scripts/install-sysroot.py --arch="$SYSROOT_ARCH")
 # The shell UI, served from the folder beside the program.
 if [ -f "$REPO/apps/shell-ui/dist/index.html" ]; then
   mkdir -p "$OUT/shell_ui"

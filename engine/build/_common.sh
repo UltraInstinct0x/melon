@@ -10,7 +10,9 @@ ENGINE="$PWD"
 # submodule inside it (carries the de-Google patch series + utils we drive).
 HM="$ENGINE/$UC_MACOS_DIR"
 SRC="$HM/build/src"
-OUT="$SRC/out/Default"
+# MELON_OUT_NAME picks another GN out folder of the same tree (DefaultX64: the Intel build, cross-built on this Mac).
+OUT_NAME="${MELON_OUT_NAME:-Default}"
+OUT="$SRC/out/$OUT_NAME"
 MAIN_REPO="$HM/ungoogled-chromium"
 DL_CACHE="$HM/build/download_cache"
 ARCH="${ARCH:-$TARGET_CPU}"

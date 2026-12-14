@@ -46,13 +46,13 @@ if [ "${1:-}" = "--check" ]; then
     OBJS="$OBJS obj/melon/embedder/melon_embedder/${f%.*}.o"
   done
   # -k 0: keep going so every overlay compile error shows in one pass (they hide behind the first failing TU).
-  "$NINJA" -C out/Default -k 0 $OBJS
+  "$NINJA" -C "out/$OUT_NAME" -k 0 $OBJS
   echo "==> melon_embedder compiles. Re-run without --check for the full framework link."
   exit 0
 fi
 
 echo "==> Building Melon.framework + child-process helpers (full link — this takes HOURS)…"
-"$NINJA" -C out/Default melon/embedder:Melon melon/embedder:melon_helper_app_default \
+"$NINJA" -C "out/$OUT_NAME" melon/embedder:Melon melon/embedder:melon_helper_app_default \
          melon/embedder:melon_helper_app_renderer melon/embedder:melon_helper_app_gpu
 
 # ── Populate the framework Resources/ + Libraries/ from the already-built Chromium framework ──
@@ -91,7 +91,7 @@ echo "    Resources paks:"; ls "$MELON_FW/Resources/"*.pak "$MELON_FW/Resources/
 echo "    Helpers:"; ls "$MELON_FW/Helpers/" 2>/dev/null
 
 # Stage the built framework where the Swift shell looks for it.
-DEST="$ENGINE/build/out"
+DEST="${MELON_FW_DEST:-$ENGINE/build/out}"
 mkdir -p "$DEST"
 rm -rf "$DEST/Melon.framework"
 # -R preserves the framework's Versions/Current symlink structure.
