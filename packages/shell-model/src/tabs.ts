@@ -75,7 +75,17 @@ export interface TabsState {
 }
 
 export type TabsAction =
-  | { type: "open"; id: string; url: string; background?: boolean; space?: string; at?: number }
+  | {
+      type: "open";
+      id: string;
+      url: string;
+      background?: boolean;
+      space?: string;
+      at?: number;
+      /** The tab it was opened from (a link): it goes right under it, past tabs opened from that tab already (`siblings`). */
+      from?: string;
+      siblings?: readonly string[];
+    }
   | { type: "close"; id: string; force?: boolean }
   | { type: "select"; id: string; at?: number }
   | { type: "folder.new"; id: string; name: string; tab?: string; space?: string; parent?: string }
@@ -169,12 +179,28 @@ function withoutFromSplits(splits: readonly PaneNode[], id: string): PaneNode[] 
   });
 }
 
+/** Where a tab opened from `from` goes: right under it (the top of the Space's list under a Favorite or Pinned tab, past the rest
+ * of its split), after the tabs already opened from it; at the end when it is unknown. */
+export function placeOpened<T extends Tab>(tabs: readonly T[], fresh: T, from?: string, siblings: readonly string[] = []): T[] {
+  const a = from ? tabs.findIndex((t) => t.id === from && t.space === fresh.space) : -1;
+  if (a < 0) return [...tabs, fresh];
+  const anchor = tabs[a]!;
+  let i = a + 1;
+  if (anchor.pinned || anchor.favorite) {
+    const top = tabs.findIndex((t) => t.space === anchor.space && !t.pinned && !t.favorite);
+    i = top < 0 ? tabs.length : top;
+  }
+  while (i < tabs.length && siblings.includes(tabs[i]!.id)) i++;
+  return [...tabs.slice(0, i), fresh, ...tabs.slice(i)];
+}
+
 export function reduce(state: TabsState, action: TabsAction): TabsState {
   switch (action.type) {
     case "open": {
       if (state.tabs.some((t) => t.id === action.id)) return state;
       const space = action.space ?? state.space;
-      const tabs = [...state.tabs, { id: action.id, space, url: action.url, title: "", seen: action.at }];
+      const fresh = { id: action.id, space, url: action.url, title: "", seen: action.at };
+      const tabs = placeOpened(state.tabs, fresh, action.from, action.siblings);
       const takesFocus = !action.background || state.active[space] === undefined;
       return { ...state, tabs, active: takesFocus ? { ...state.active, [space]: action.id } : state.active };
     }

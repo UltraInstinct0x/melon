@@ -318,6 +318,15 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
     }
   }, [host, tabs, spaces, toolTheme, look]);
 
+  // A tab opened from a link goes right under the one it came from, after the ones opened from it before.
+  const openedFrom = useRef(new Map<string, string[]>());
+  const fromOpener = (opener: string | undefined, id: string) => {
+    if (!opener) return {};
+    const siblings = openedFrom.current.get(opener) ?? [];
+    openedFrom.current.set(opener, [...siblings, id]);
+    return { from: opener, siblings };
+  };
+
   useEffect(
     () =>
       host.listen((event: Event) => {
@@ -327,13 +336,13 @@ export function useShell(host: Host, spaces: readonly Space[], archiveHours = 12
           dispatch({ type: "update", id: page, url: state.url, title: state.title, icon: state.favicon });
         } else if (event.type === "page.open") {
           const id = crypto.randomUUID();
-          dispatch({ type: "open", id, url: event.url, background: event.background });
+          dispatch({ type: "open", id, url: event.url, background: event.background, ...fromOpener(event.opener, id) });
           // Alt-click: beside the page the link was in, as macOS's openInSplitWithCurrent.
           if (event.split && event.opener) dispatch({ type: "split", id, target: event.opener, edge: "right" });
         } else if (event.type === "page.adopted") {
           // The page exists already: its tab takes the page's id, and no create is sent for it.
           created.current.add(event.page);
-          dispatch({ type: "open", id: event.page, url: event.url, background: event.background });
+          dispatch({ type: "open", id: event.page, url: event.url, background: event.background, ...fromOpener(event.opener, event.page) });
           if (event.split && event.opener) dispatch({ type: "split", id: event.page, target: event.opener, edge: "right" });
           // A tab whose page is asking "Leave site?" is back where it was (Leave closes it again).
           const was = event.kept ? lastClosed.current.get(event.page) : undefined;

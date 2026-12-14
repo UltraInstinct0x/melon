@@ -258,3 +258,22 @@ test("pinning, unpinning and folders move a tab where macOS puts it", () => {
   s = reduce(s, { type: "folder.delete", id: "f" });
   assert.deepEqual(s.tabs.map((t) => t.id).sort(), ["a", "c", "d"]);
 });
+
+test("a tab opened from a link goes right under its opener, after the ones opened from it before", () => {
+  const ids = (s: ReturnType<typeof run>) => s.tabs.map((t) => t.id).join("");
+  const base = run(open("a"), open("b"), open("c"));
+  const one = reduce(base, open("x", { from: "a", siblings: [], background: true }));
+  assert.equal(ids(one), "axbc");
+  const two = reduce(one, open("y", { from: "a", siblings: ["x"], background: true }));
+  assert.equal(ids(two), "axybc");
+  // Unknown opener: the end, as before.
+  assert.equal(ids(reduce(base, open("z", { from: "gone" }))), "abcz");
+});
+
+test("a link opened from a Favorite or Pinned tab starts the Space's list", () => {
+  const base = run(open("p"), open("a"), open("b"), { type: "reorder", id: "p", favorite: true });
+  const next = reduce(base, open("x", { from: "p", siblings: [] }));
+  assert.deepEqual(next.tabs.map((t) => t.id), ["p", "x", "a", "b"].filter((id) => next.tabs.some((t) => t.id === id)).sort((l, r) => next.tabs.findIndex((t) => t.id === l) - next.tabs.findIndex((t) => t.id === r)));
+  const order = next.tabs.map((t) => t.id);
+  assert.ok(order.indexOf("x") < order.indexOf("a") && order.indexOf("x") < order.indexOf("b"));
+});
