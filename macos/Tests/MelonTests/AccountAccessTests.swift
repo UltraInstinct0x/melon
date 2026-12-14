@@ -60,3 +60,30 @@ final class AccountAccessTests: XCTestCase {
         XCTAssertEqual(try Curve25519.Signing.PrivateKey(rawRepresentation: a.rawRepresentation).publicKey.rawRepresentation, a.publicKey.rawRepresentation)
     }
 }
+
+@MainActor
+final class SecondCopyTests: XCTestCase {
+    /// "Off" written under this Mac's own id by a second copy of the install must not stop the sharing chosen here.
+    func testOwnOffIsIgnoredOnTheHost() {
+        XCTAssertTrue(CloudSync.refusesOff(account: false, hosted: true, chosen: true, writtenHere: true))
+        XCTAssertFalse(CloudSync.refusesOff(account: false, hosted: true, chosen: true, writtenHere: false))   // the phone
+        XCTAssertFalse(CloudSync.refusesOff(account: false, hosted: false, chosen: true, writtenHere: true))
+        XCTAssertFalse(CloudSync.refusesOff(account: true, hosted: true, chosen: true, writtenHere: true))
+    }
+
+    /// A tab is only deleted by an install that had it, whatever device id wrote its record.
+    func testOnlyAHeldToolTabIsADeletion() {
+        let key = "tooltabs/A"
+        XCTAssertFalse(CloudSync.isDeletion(key, hlc: "1-0-dev_me", device: "dev_me", held: [], server: ["tooltabs"]))
+        XCTAssertTrue(CloudSync.isDeletion(key, hlc: "1-0-dev_other", device: "dev_me", held: [key], server: ["tooltabs"]))
+        XCTAssertFalse(CloudSync.isDeletion(key, hlc: "1-0-dev_me", device: "dev_me", held: [key], server: []))
+    }
+
+    func testAPartlyIsolatedCopyIsIsolatedInFull() {
+        let add = TestIsolation.missing(in: ["MELON_HOME": "/t/h"])
+        XCTAssertEqual(add["MELON_MOCK_KEYCHAIN"], "1")
+        XCTAssertEqual(add["MELON_APP_SUPPORT"], "/t/h/app-support")
+        XCTAssertNil(add["MELON_HOME"])
+        XCTAssertTrue(TestIsolation.missing(in: ["PATH": "/bin"]).isEmpty)
+    }
+}

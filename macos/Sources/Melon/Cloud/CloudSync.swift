@@ -27,8 +27,8 @@ final class CloudSync: ObservableObject {
 
     enum Status: Equatable { case off, syncing, synced(Date), offline, failed(String), locked }
     @Published private(set) var status: Status = .off
-    @Published var enabled: Bool = UserDefaults.standard.object(forKey: "melon.cloud.syncEnabled") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(enabled, forKey: "melon.cloud.syncEnabled"); accountChanged() }
+    @Published var enabled: Bool = AppDefaults.store.object(forKey: "melon.cloud.syncEnabled") as? Bool ?? true {
+        didSet { AppDefaults.store.set(enabled, forKey: "melon.cloud.syncEnabled"); accountChanged() }
     }
 
     private weak var model: AppModel?
@@ -82,6 +82,9 @@ final class CloudSync: ObservableObject {
         var locations: [String: SpaceLocation]? = nil
         /// The folder of this Mac each Space was last given by someone at this Mac. A record never adds one.
         var localChoices: [String: String]? = nil
+        /// Tool tabs and splits this installation has had on screen. Only one of these can have been closed here: a new or
+        /// restored install lacks records its device id wrote earlier, and that is no deletion.
+        var held: Set<String>? = nil
     }
     struct Share: Codable, Equatable { var ownerDeviceId: String; var environmentId: String?; var state: String }
     /// "enable" registers the share; "keep" / "remove" stop it (remove also revokes access and deletes the copies).
@@ -391,16 +394,16 @@ final class CloudSync: ObservableObject {
             }
             changed = true
         }
+        if noteHeld() { save() }
         for (key, rec) in state.base where rec.data != nil && snap[key] == nil {
             // History, extensions and passwords say for themselves which missing records really are gone.
             if SyncExtras.collections.contains(Self.split(key).0), !extras.covers(key, Self.object(rec.data)) { continue }
             // Another device's tool tabs and split layouts never become tabs here: missing from this Mac is how they
             // always look, not a deletion. Only their own device removes them.
-            // One this Mac opened from another Mac's record and then closed is a deletion, like its own.
-            let shownHere = key.hasPrefix("tooltabs/") && shownToolTabs.contains(String(key.dropFirst("tooltabs/".count)))
-            if !Self.ownsWhenMissing(key, hlc: rec.hlc, device: CloudAccount.shared.session?.deviceId ?? "local"),
-               !opensToolTab(Self.object(rec.data)), !shownHere { continue }
-            if shownHere { forgetShownToolTab(String(key.dropFirst("tooltabs/".count))) }
+            // One this Mac had and then closed is a deletion, whoever wrote it.
+            if !Self.isDeletion(key, hlc: rec.hlc, device: CloudAccount.shared.session?.deviceId ?? "local",
+                                held: state.held ?? [], server: server) { continue }
+            state.held?.remove(key)
             // A Space whose sync was switched off leaves quietly: its copies elsewhere are the user's call (keep/remove).
             if let sid = spaceOf(key, rec), model?.spaces.contains(where: { $0.id == sid }) == true, !isSynced(sid) {
                 state.base[key] = nil; state.outbox[key] = nil; changed = true
@@ -795,6 +798,30 @@ final class CloudSync: ObservableObject {
         return hlc.hasSuffix("-" + device)
     }
 
+    /// Whether a record with no row here was deleted here. Tool tabs and splits belong to one device each, so this Mac
+    /// must have had the row (`held`, kept in this installation's own sync state): its device id alone isn't proof.
+    static func isDeletion(_ key: String, hlc: String, device: String, held: Set<String>, server: Set<String>) -> Bool {
+        let col = split(key).0
+        guard col == "tooltabs" || col == "splits" else { return ownsWhenMissing(key, hlc: hlc, device: device) }
+        return server.contains(col) && held.contains(key)
+    }
+
+    /// Adds the tool tabs and splits on screen now to `held`. True when that changed.
+    private func noteHeld() -> Bool {
+        guard let browser else { return false }
+        var held = state.held ?? []
+        for t in browser.tabs where t.kind == .tool && !t.incognito {
+            held.insert("tooltabs/\(t.id.uuidString)")
+            if let g = t.splitId { held.insert("splits/\(g.uuidString)") }
+        }
+        for t in browser.tabs where t.kind != .tool && !t.incognito {
+            if let g = t.splitId { held.insert("splits/\(g.uuidString)") }
+        }
+        guard held != state.held else { return false }
+        state.held = held
+        return true
+    }
+
     /// A tool tab another device asks the Space's owner computer to open (`openOnOwner`: the phone writes it for a
     /// terminal, agent or Files tab it opened), in a Space this Mac owns: its tools run on this Mac's server, so the tab
     /// shows the same live session here. Such a tab is this Mac's like its own from then on (closing it here closes it
@@ -1064,7 +1091,7 @@ final class CloudSync: ObservableObject {
         if changed.contains(where: { $0.col == "spaces" }) { rankSpaces() }
         Self.applyBrowserRecords(changed, to: browser, order: baseOrder, record: { Self.object(self.state.base[$0]?.data) },
                                  previous: { had[$0] }, opensTool: { self.showsToolTab($0) })
-        noteShownToolTabs(changed.filter { $0.col == "tooltabs" && $0.data != nil }.map(\.id), in: browser)
+        if noteHeld() { save() }
         // Once per launch: another Mac's tool tabs that arrived before this Mac showed them (older builds kept each Mac's
         // terminals and agents to itself) open now.
         if !toolTabsCaughtUp {
@@ -1078,7 +1105,7 @@ final class CloudSync: ObservableObject {
             if !missing.isEmpty {
                 Self.applyBrowserRecords(missing, to: browser, order: baseOrder, record: { Self.object(self.state.base[$0]?.data) },
                                          opensTool: { self.showsToolTab($0) })
-                noteShownToolTabs(missing.map(\.id), in: browser)
+                if noteHeld() { save() }
             }
         }
     }
@@ -1090,10 +1117,6 @@ final class CloudSync: ObservableObject {
     // Mac shows the others' tool tabs too; before, every Mac kept its own and the phone listed them all. A Space with no
     // folder keeps its tool tabs on each device (their records never leave it).
     private var toolTabsCaughtUp = false
-    private static let shownToolTabsKey = "melon.cloud.shownToolTabs"
-    /// Tool tabs this Mac opened from another device's record: closing one here deletes it everywhere.
-    private var shownToolTabs = Set(UserDefaults.standard.stringArray(forKey: CloudSync.shownToolTabsKey) ?? [])
-
     private func showsToolTab(_ d: [String: Any]) -> Bool {
         if opensToolTab(d) { return true }
         guard let sid = d["spaceId"] as? String, let kind = d["kind"] as? String, BrowserModel.toolKinds.contains(kind),
@@ -1101,18 +1124,6 @@ final class CloudSync: ObservableObject {
         let rec = Self.object(state.base["spaces/\(sid)"]?.data)
         return !SpaceLocation.hasNoFolder(s, location: explicitLocation(sid, record: rec), record: rec,
                                           me: CloudAccount.shared.session?.deviceId)
-    }
-
-    private func noteShownToolTabs(_ ids: [String], in browser: BrowserModel) {
-        let added = ids.filter { id in UUID(uuidString: id).map { browser.info($0)?.kind == .tool } ?? false }
-        guard !added.isEmpty else { return }
-        shownToolTabs.formUnion(added)
-        UserDefaults.standard.set(Array(shownToolTabs), forKey: Self.shownToolTabsKey)
-    }
-
-    private func forgetShownToolTab(_ id: String) {
-        guard shownToolTabs.remove(id) != nil else { return }
-        UserDefaults.standard.set(Array(shownToolTabs), forKey: Self.shownToolTabsKey)
     }
 
     /// Pulled folders and tabs into the browser (folders first: tabs point at them), then the order of everything from
@@ -1450,6 +1461,12 @@ final class CloudSync: ObservableObject {
         return (ssh, (d["folderPath"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "~")
     }
 
+    /// Whether a record switching sharing off is ignored: a folder this computer shares, "off" written under its own id.
+    /// Another device's "off" (the phone, another Mac) always applies.
+    static func refusesOff(account: Bool, hosted: Bool, chosen: Bool?, writtenHere: Bool) -> Bool {
+        !account && hosted && chosen == true && writtenHere
+    }
+
     /// A pulled Space record changed "Available on all my devices" (another device, or the phone): take it into the model
     /// (the Core then applies it to the server: as credential holder here, or narrowing as any device). A copy also binds
     /// to (or leaves) its server.
@@ -1460,7 +1477,13 @@ final class CloudSync: ObservableObject {
         let hosted = SpaceLocation.isLocalFolder(s.folder)
             || explicitLocation(s.id, record: d).map { $0.kind == .none || ($0.kind == .device && $0.owner == me) }
                 ?? (s.sync?.isOwnedHere != false && s.folder?.ssh == nil && s.folder?.environmentId == nil)
-        if !(v && hosted), v != s.accountAccessOn || s.sync?.accountAccess == nil {
+        // An "off" under this Mac's own id comes from a second copy of this install (a test copy, restored data), not from
+        // the person: this Mac keeps sharing, and its next push puts the record right.
+        let key = "spaces/\(s.id)"
+        if Self.refusesOff(account: v, hosted: hosted, chosen: s.sync?.accountAccess,
+                           writtenHere: me.map { state.base[key]?.hlc.hasSuffix("-" + $0) == true } ?? false) {
+            keptAfterApply[key] = nil
+        } else if !(v && hosted), v != s.accountAccessOn || s.sync?.accountAccess == nil {
             var sync = s.sync ?? SpaceSync(enabled: true)
             if sync.accountAccess != v { sync.accountAccess = v; model.updateSpace(s.id, ["sync": sync.dict]) }
         }

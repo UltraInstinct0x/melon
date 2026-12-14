@@ -14,6 +14,8 @@ export interface Change {
   data: Record<string, unknown> | null;
   previous?: Record<string, unknown>;
   hlc: string;
+  /** The device that wrote it. */
+  deviceId?: string;
 }
 export interface Pending {
   changes: Change[];
@@ -225,7 +227,7 @@ export function ownProfilePatch(here: Space | undefined, id: string, d: Record<s
 }
 
 /** The patch another device's Space record makes here (a new Space, or one this computer has). */
-export function spacePatch(here: Space | undefined, id: string, d: Record<string, unknown>, previous: Record<string, unknown> | undefined, me: string | undefined, defaultProfile?: string): SpacePatch {
+export function spacePatch(here: Space | undefined, id: string, d: Record<string, unknown>, previous: Record<string, unknown> | undefined, me: string | undefined, defaultProfile?: string, writer?: string): SpacePatch {
   const patch: SpacePatch & { location?: unknown } = { name: str(d.name) ?? here?.name ?? "Space", ...ownProfilePatch(here, id, d, previous, defaultProfile) };
   for (const k of ["icon", "accent", "accent2", "background"] as const) {
     const v = str(d[k]);
@@ -243,7 +245,9 @@ export function spacePatch(here: Space | undefined, id: string, d: Record<string
   const folderAfter = patch.folder !== undefined ? patch.folder : here?.folder;
   const sharesFolderHere =
     isLocalFolder(folderAfter) || (location ? location.kind === "none" || hostedBy(location, me) : mine && !folderAfter?.ssh && !folderAfter?.environmentId);
-  const shared = typeof access === "boolean" && !(access && sharesFolderHere) ? { accountAccess: access } : {};
+  // An "off" under this computer's own id comes from a second copy of this install, not from the person: ignored.
+  const ownOff = access === false && sharesFolderHere && here?.sync?.accountAccess === true && !!me && writer === me;
+  const shared = typeof access === "boolean" && !ownOff && !(access && sharesFolderHere) ? { accountAccess: access } : {};
   if (!here) {
     patch.sync = { enabled: true, ownerDeviceId: owner, enabledAt: Date.now(), origin: mine ? "local" : "remote", ...shared };
   } else if (here.sync?.enabled !== false) {

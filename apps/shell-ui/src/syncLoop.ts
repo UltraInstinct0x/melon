@@ -125,7 +125,7 @@ export class SyncLoop {
         const d = c.data!;
         adoptImageIcon(d.icon, d.iconImage);
         const mine = mySpaces.get(c.id);
-        const patch = spacePatch(mine, c.id, d, c.previous, deviceId, defaultProfile);
+        const patch = spacePatch(mine, c.id, d, c.previous, deviceId, defaultProfile, c.deviceId);
         // Moved away from this computer on another device: it stops serving the Space to others.
         const moved = (patch as { location?: unknown }).location;
         const location = readLocation(moved);

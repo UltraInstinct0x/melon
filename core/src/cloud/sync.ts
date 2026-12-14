@@ -92,6 +92,9 @@ const split = (key: string): [string, string] => {
   const i = key.indexOf("/");
   return [key.slice(0, i), key.slice(i + 1)];
 };
+/** A Space record's "Available on all my devices". */
+const accountOf = (d: RecordData | null): unknown => (d?.access as { account?: unknown } | undefined)?.account;
+
 const parse = (s: string | null | undefined): RecordData | null => {
   if (!s) return null;
   try {
@@ -459,7 +462,7 @@ export class CloudSync {
       changed = true;
     }
     const shown = new Set(this.state.shown ?? []);
-    const nowShown = [...current.keys()].filter((k) => k.startsWith("tooltabs/"));
+    const nowShown = [...current.keys()].filter((k) => k.startsWith("tooltabs/") || k.startsWith("splits/"));
     if (nowShown.some((k) => !shown.has(k))) {
       nowShown.forEach((k) => shown.add(k));
       changed = true;
@@ -487,11 +490,11 @@ export class CloudSync {
       // by a device that had it: one still arriving, or on a profile that isn't loaded, isn't a removal.
       if (col === "history") continue;
       if ((col === "extensions" || col === "passwords") && !this.seen.has(key)) continue;
-      // Another device's tool tabs and split layouts this one never showed (a Space with no folder keeps them per device):
-      // missing here is how they look, not a deletion. One it showed and closed is. Splits and the device directory are
-      // only removed by their own device.
+      // Tool tabs and split layouts this install never showed: missing here is how they look, not a deletion, also for
+      // ones its device id wrote earlier (a restored or reinstalled computer). One it showed and closed is. Splits and the
+      // device directory are only removed by their own device.
       if ((col === "splits" || col === "prefs") && hlcDevice(rec.hlc) !== this.me) continue;
-      if (col === "tooltabs" && hlcDevice(rec.hlc) !== this.me && !shown.has(key)) continue;
+      if ((col === "tooltabs" || col === "splits") && !shown.has(key)) continue;
       // A Space switched off for sync leaves quietly: its copies elsewhere are the person's call.
       const profile = profileOfRecord(col, parse(rec.data));
       const sid = spaceOf(col, split(key)[1], parse(rec.data) ?? {});
@@ -834,7 +837,10 @@ export class CloudSync {
       this.state.base[key] = { data: storedForm(this.keyring, col, text), hlc };
       delete this.state.outbox[key];
       const mine = this.lastLocal.get(key);
-      if (mine !== undefined) this.keptAfterApply.set(key, mine);
+      // A Space's sharing switched off under this computer's own id is a second copy of this install: the host keeps its
+      // choice (shell `spacePatch`), and what it says next goes out again.
+      const ownOff = col === "spaces" && r.deviceId === me && accountOf(data) === false && accountOf(parse(mine)) === true;
+      if (mine !== undefined && !ownOff) this.keptAfterApply.set(key, mine);
       if (text === null) this.lastLocal.delete(key);
       const sealed = col === "passwords" && text !== null && isSealed(r.sealed) ? (r.sealed as SealedRecord) : null;
       pending[key] = { data: sealed ? canon(sealed) : text, ...(previous ? { previous } : {}), hlc, deviceId: typeof r.deviceId === "string" ? r.deviceId : hlcDevice(hlc) };
