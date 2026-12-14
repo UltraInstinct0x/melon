@@ -62,7 +62,7 @@ def payload(t, prefix):
     dirs("usr/bin"); ti = tarfile.TarInfo(prefix + "usr/bin/melon"); ti.type = tarfile.SYMTYPE; ti.linkname = "/opt/melon/chrome"; ti.uid = ti.gid = 0; ti.mtime = now; t.addfile(ti)
 
 # tar.gz (a folder named melon)
-with tarfile.open(os.path.join(dest, f"melon-{version}-linux-{arch}.tar.gz"), "w:gz") as t:
+with tarfile.open(os.path.join(dest, f"melon-{version}-linux-{'x64' if arch == 'amd64' else arch}.tar.gz"), "w:gz") as t:
     for root, ds, fs in os.walk(stage):
         # Links to folders show up among the folders and are not followed: they go in as links.
         for f in sorted(fs + [d for d in ds if os.path.islink(os.path.join(root, d))]):
