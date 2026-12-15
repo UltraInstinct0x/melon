@@ -3576,29 +3576,81 @@ private struct WindowDragArea: NSViewRepresentable {
     }
 }
 
-/// Downloads, in the sidebar's top strip by the toggle: it shows with the first download, filled while one runs.
+/// Downloads, in the sidebar's top strip by the toggle: it shows with the first download. While any run, the circle of
+/// the icon fills clockwise with their combined progress; when the last one finishes the icon puffs out a faint copy.
 private struct SidebarDownloadsButton: View {
     @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the look
     @ObservedObject private var downloads = DownloadsManager.shared
     @ObservedObject var browser: BrowserModel
     var accentHex: String?
     @State private var anchor = PanelAnchor()
+    @State private var puff = false
+    @State private var puffShown = false
 
     var body: some View {
         if !downloads.items.isEmpty {
             Button { DownloadsPopover.toggle(from: anchor, model: downloads, browser: browser, accentHex: accentHex) } label: {
-                Image(systemName: downloads.hasActive ? "arrow.down.circle.fill" : "arrow.down.circle")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .foregroundStyle(downloads.hasActive ? Theme.frameText(accentHex) : Theme.frameText(accentHex).opacity(0.75))
+                DownloadGlyph(progress: downloads.hasActive ? downloads.combinedProgress : nil, running: downloads.hasActive,
+                              color: Theme.frameText(accentHex), ring: Theme.accent(accentHex))
                     .frame(width: 28, height: 28).contentShape(Rectangle())
+                    .overlay(
+                        DownloadGlyph(progress: nil, running: false, color: Theme.frameText(accentHex), ring: Theme.accent(accentHex))
+                            .scaleEffect(puff ? 2 : 1).opacity(puffShown ? (puff ? 0 : 0.5) : 0)
+                            .allowsHitTesting(false)
+                    )
                     .modifier(DownloadArrivalPulse(accent: Theme.accent(accentHex)))
             }
             .buttonStyle(ChromeButtonStyle(accentHex: accentHex))
             .background(PanelAnchorReader(anchor: anchor))
             .onAppear { DownloadsPopover.currentAnchor = anchor }
+            .onChange(of: downloads.finishes) { _ in finish() }
             .help("Downloads").accessibilityLabel("Downloads")
-            .accessibilityValue(downloads.hasActive ? "In progress" : "")
+            .accessibilityValue(downloads.hasActive ? (downloads.combinedProgress.map { "\(Int($0 * 100)) percent" } ?? "In progress") : "")
         }
+    }
+
+    /// A faint copy of the icon scales up quickly while fading, 0.2 s.
+    private func finish() {
+        guard !A11y.reduceMotion else { return }
+        puff = false
+        puffShown = true
+        withAnimation(.easeOut(duration: 0.2)) { puff = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { puffShown = false; puff = false }
+    }
+}
+
+/// The Downloads icon: a circle with a down arrow. `progress` draws the circle's own outline as a ring filling clockwise
+/// from the top over the dim track (same circle, so it always fits the shape); `running` with no known progress spins
+/// a short arc instead.
+private struct DownloadGlyph: View {
+    var progress: Double?
+    var running: Bool
+    var color: Color
+    var ring: Color
+    @State private var spin = false
+    private let d: CGFloat = 15.5
+    private let line: CGFloat = 1.4
+
+    var body: some View {
+        ZStack {
+            Circle().inset(by: line / 2).stroke(color.opacity(running ? 0.28 : 0.75), lineWidth: line)
+            if running {
+                if let progress {
+                    Circle().inset(by: line / 2).trim(from: 0, to: max(0.02, min(1, progress)))
+                        .stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .animation(Motion.anim(.easeOut(duration: 0.3)), value: progress)
+                } else {
+                    Circle().inset(by: line / 2).trim(from: 0, to: 0.25)
+                        .stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                        .rotationEffect(.degrees(spin ? 270 : -90))
+                        .onAppear { withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) { spin = true } }
+                }
+            }
+            Image(systemName: "arrow.down").font(.system(size: 7.5, weight: .bold))
+                .foregroundStyle(color.opacity(running ? 1 : 0.75))
+        }
+        .frame(width: d, height: d)
     }
 }
 
