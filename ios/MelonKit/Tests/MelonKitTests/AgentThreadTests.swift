@@ -732,3 +732,15 @@ private func item(_ id: String, _ type: String, status: String = "completed", tu
     #expect(gap.timelineTurns.map(\.ordinal) == Array(40...43), "a copy from long ago isn't glued on")
     #expect(gap.historyCursor == "c-gap")
 }
+
+@Test func theScrollToBottomButtonWinsOverACoastingFlick() {
+    var f = AgentScrollFollow()
+    f.userBegan()
+    _ = f.geometry(offset: 1000, distance: 0, now: 0)
+    _ = f.geometry(offset: 600, distance: 400, now: 0.1)
+    #expect(!f.following)
+    #expect(f.jumpToEnd() == .scrollToEnd)
+    // The flick's momentum is still moving the list up.
+    #expect(f.geometry(offset: 560, distance: 440, now: 0.2) == .scrollToEnd)
+    #expect(f.following)
+}

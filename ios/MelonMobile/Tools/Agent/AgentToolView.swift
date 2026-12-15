@@ -545,6 +545,8 @@ private struct AgentTimelineList: View {
                     if !following, !rows.isEmpty {
                         Button { jumpToLatest() } label: {
                             Image(systemName: "arrow.down").font(.body.weight(.semibold)).frame(width: 40, height: 40)
+                                // The whole circle takes the tap (a plain button's empty frame doesn't: only the glyph did).
+                                .contentShape(.circle)
                         }
                         .buttonStyle(.plain)
                         .glassEffect(.regular.interactive(), in: .circle)

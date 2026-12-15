@@ -76,6 +76,8 @@ public struct AgentScrollFollow: Equatable, Sendable {
     /// The scroll-to-bottom button, or a message sent from here.
     public mutating func jumpToEnd() -> Action {
         following = true
+        // Pressed while the list still coasts from a flick: the rest of that momentum isn't the reader letting go.
+        userScrolling = false
         return .scrollToEnd
     }
 
