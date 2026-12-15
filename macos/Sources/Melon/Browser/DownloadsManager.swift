@@ -60,19 +60,46 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
         return Array(keep.prefix(Self.recentLimit))
     }
 
-    /// VoiceOver: announce a download starting, finishing or failing.
+    /// Ticks when the last running download ends and at least one of them finished (the button's "done" pulse).
+    @Published private(set) var finishes = 0
+    /// The download whose arrival animation is due (the newest to get a destination).
+    private(set) var lastArrivalId: UUID?
+    private var arrivedIds: Set<UUID> = []
+
+    /// The running downloads together: bytes received over bytes expected (the mean of their progress when a size is
+    /// unknown); nil while nothing is running or no progress is known yet.
+    var combinedProgress: Double? {
+        let run = items.filter { $0.isInProgress }
+        guard !run.isEmpty else { return nil }
+        let known = run.filter { $0.totalBytes > 0 && $0.receivedBytes >= 0 }
+        if known.count == run.count {
+            let total = known.reduce(Int64(0)) { $0 + $1.totalBytes }
+            let got = known.reduce(Int64(0)) { $0 + min($1.receivedBytes, $1.totalBytes) }
+            return total > 0 ? Double(got) / Double(total) : nil
+        }
+        let ps = run.map(\.progress).filter { $0 >= 0 }
+        return ps.isEmpty ? nil : ps.reduce(0, +) / Double(ps.count)
+    }
+
+    /// VoiceOver: announce a download starting, finishing or failing. A download "starts" (for the arrival animation
+    /// too) once it has somewhere to be saved: with "Ask where to save" Chromium reports it before the file dialog is
+    /// answered, with no path yet, and a cancelled dialog never gets one.
     private func announceChanges(from old: [DownloadItem]) {
         let before = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0.state) })
+        var finished = false
         for d in items {
-            guard let prev = before[d.id] else {
+            if !arrivedIds.contains(d.id), d.localURL != nil, d.state != .failed {
+                arrivedIds.insert(d.id)
                 A11y.announce("Download started: \(d.filename)")
+                lastArrivalId = d.id
                 arrivals &+= 1
                 lastArrival = Date()
-                continue
             }
-            if prev == .active, d.state == .done { A11y.announce("Download complete: \(d.filename)") }
+            guard let prev = before[d.id] else { continue }
+            if prev == .active, d.state == .done { A11y.announce("Download complete: \(d.filename)"); finished = true }
             else if prev == .active, d.state == .failed { A11y.announce("Download failed: \(d.filename)", urgent: true) }
         }
+        if finished, !hasActive { finishes &+= 1 }
     }
 
     private var idFor: [ObjectIdentifier: UUID] = [:]
@@ -137,7 +164,53 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
     }
     func open(_ item: DownloadItem) {
         guard let url = item.localURL, item.state == .done else { return }
+        if url.pathExtension.lowercased() == "zip" { unzip(url); return }
         NSWorkspace.shared.open(url)
+    }
+
+    /// Unpacks a .zip next to itself and shows the result in Finder, as double-clicking it there would (one item stays as
+    /// it is, several go in a folder named after the archive; a name already taken gets " 2"). Done here rather than by
+    /// handing the file to Archive Utility, which unpacks without any sign of it; if `ditto` can't read it the file opens
+    /// the usual way.
+    private func unzip(_ zip: URL) {
+        Task.detached(priority: .userInitiated) {
+            let fm = FileManager.default
+            let dir = zip.deletingLastPathComponent()
+            let tmp = dir.appendingPathComponent(".melon-unzip-\(UUID().uuidString)")
+            func unique(_ name: String) -> URL {
+                var u = dir.appendingPathComponent(name); var n = 2
+                let ns = name as NSString
+                while fm.fileExists(atPath: u.path) {
+                    u = dir.appendingPathComponent(ns.pathExtension.isEmpty ? "\(name) \(n)" : "\(ns.deletingPathExtension) \(n).\(ns.pathExtension)"); n += 1
+                }
+                return u
+            }
+            do {
+                try fm.createDirectory(at: tmp, withIntermediateDirectories: false)
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
+                p.arguments = ["-x", "-k", zip.path, tmp.path]
+                p.standardError = Pipe()
+                try p.run(); p.waitUntilExit()
+                guard p.terminationStatus == 0 else { throw CocoaError(.fileReadCorruptFile) }
+                let top = try fm.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)
+                    .filter { $0.lastPathComponent != "__MACOSX" && $0.lastPathComponent != ".DS_Store" }
+                let result: URL
+                if top.count == 1 {
+                    result = unique(top[0].lastPathComponent)
+                    try fm.moveItem(at: top[0], to: result)
+                    try? fm.removeItem(at: tmp)
+                } else {
+                    result = unique(zip.deletingPathExtension().lastPathComponent)
+                    try fm.moveItem(at: tmp, to: result)
+                }
+                await MainActor.run { NSWorkspace.shared.activateFileViewerSelecting([result]) }
+            } catch {
+                try? fm.removeItem(at: tmp)
+                NSLog("[Melon] unzip failed (%@): %@", zip.lastPathComponent, error.localizedDescription)
+                await MainActor.run { _ = NSWorkspace.shared.open(zip) }
+            }
+        }
     }
     func clearFinished() {
         for d in items where !d.isInProgress { if let g = d.guid { _ = EngineBridge.shared.engine?.downloadAction?("remove", forGuid: g) } }

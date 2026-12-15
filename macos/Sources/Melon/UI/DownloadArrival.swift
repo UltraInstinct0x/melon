@@ -30,66 +30,86 @@ final class DownloadArrival {
         }.store(in: &bag)
     }
 
-    private func arrived() {
-        guard let item = DownloadsManager.shared.items.first,
-              let anchor = DownloadsPopover.currentAnchor?.view, let window = anchor.window, window.isVisible else { return }
-        let target = anchor.convert(anchor.bounds, to: nil)
-        if !A11y.reduceMotion { fly(item, to: target, in: window) }
+    /// The Downloads button's live view, when it is really on screen in a visible window (a collapsed sidebar slides it
+    /// out of view; a stale anchor from before a layout change has no window).
+    private func liveAnchor() -> (view: NSView, window: NSWindow)? {
+        guard let v = DownloadsPopover.currentAnchor?.view, let w = v.window, w.isVisible, !v.isHiddenOrHasHiddenAncestor,
+              let content = w.contentView else { return nil }
+        let r = v.convert(v.bounds, to: nil)
+        let visible = content.convert(content.bounds, to: nil)
+        guard r.width > 1, r.height > 1, visible.intersects(r) else { return nil }
+        return (v, w)
+    }
+
+    private func arrived(attempt: Int = 0) {
+        guard let id = DownloadsManager.shared.lastArrivalId,
+              let item = DownloadsManager.shared.items.first(where: { $0.id == id }) else { return }
+        // The button appears with the first download: give it a few beats to be laid out.
+        guard let (anchor, window) = liveAnchor() else {
+            if attempt < 6 { DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in self?.arrived(attempt: attempt + 1) } }
+            return
+        }
+        if !A11y.reduceMotion { fly(item, toward: anchor, in: window) }
         DispatchQueue.main.asyncAfter(deadline: .now() + (A11y.reduceMotion ? 0 : 0.55)) { [weak self] in
-            self?.toast.show(itemId: item.id, under: anchor)
+            guard let self, let live = self.liveAnchor() else { return }
+            self.toast.show(itemId: item.id, under: live.view)
         }
     }
 
     /// The file's icon, from the click (within the last few seconds, in this window) or the window's middle, along an
-    /// arc into the button, shrinking and fading as it lands.
-    private func fly(_ item: DownloadItem, to target: NSRect, in window: NSWindow) {
+    /// arc into the button, shrinking and fading as it lands. The end of the arc follows the button's position on
+    /// every frame, so a sidebar that is still moving (or a layout that changed) doesn't leave it flying to a spot the
+    /// button has left.
+    private func fly(_ item: DownloadItem, toward anchor: NSView, in window: NSWindow) {
         guard let frameView = window.contentView?.superview ?? window.contentView else { return }
         let start: NSPoint = {
             if let c = lastClick, c.window === window, Date().timeIntervalSince(c.at) < 4 { return c.point }
             let b = window.contentView?.bounds ?? .zero
             return NSPoint(x: b.midX, y: b.midY)
         }()
-        let end = NSPoint(x: target.midX, y: target.midY)
+        let from = frameView.convert(start, from: nil)
         let size: CGFloat = 44
         let type = UTType(filenameExtension: (item.filename as NSString).pathExtension) ?? .data
         let icon = NSImageView(image: NSWorkspace.shared.icon(for: type))
         icon.imageScaling = .scaleProportionallyUpOrDown
-        icon.frame = NSRect(x: end.x - size / 2, y: end.y - size / 2, width: size, height: size)
+        icon.frame = NSRect(x: from.x - size / 2, y: from.y - size / 2, width: size, height: size)
         icon.wantsLayer = true
         icon.layer?.shadowColor = NSColor.black.cgColor
         icon.layer?.shadowOpacity = 0.25
         icon.layer?.shadowRadius = 6
         icon.layer?.shadowOffset = CGSize(width: 0, height: -2)
+        icon.alphaValue = 0
         frameView.addSubview(icon, positioned: .above, relativeTo: nil)
-        guard let layer = icon.layer else { icon.removeFromSuperview(); return }
 
-        // An arc: up and over, like something tossed into the button.
-        let path = CGMutablePath()
-        let from = frameView.convert(start, from: nil), to = frameView.convert(end, from: nil)
-        path.move(to: from)
-        let lift = max(80, abs(to.x - from.x) * 0.35)
-        path.addQuadCurve(to: to, control: CGPoint(x: (from.x + to.x) / 2, y: max(from.y, to.y) + lift))
         let dur: CFTimeInterval = 0.58
-        let move = CAKeyframeAnimation(keyPath: "position")
-        move.path = path
-        move.timingFunction = CAMediaTimingFunction(controlPoints: 0.45, 0, 0.55, 1)
-        let scale = CAKeyframeAnimation(keyPath: "transform.scale")
-        scale.values = [0.6, 1.15, 0.38]
-        scale.keyTimes = [0, 0.3, 1]
-        let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [0, 1, 1, 0]
-        fade.keyTimes = [0, 0.12, 0.82, 1]
-        let group = CAAnimationGroup()
-        group.animations = [move, scale, fade]
-        group.duration = dur
-        group.isRemovedOnCompletion = false
-        group.fillMode = .forwards
-        layer.opacity = 0
-        CATransaction.begin()
-        CATransaction.setCompletionBlock { icon.removeFromSuperview() }
-        layer.add(group, forKey: "fly")
-        CATransaction.commit()
+        let t0 = CACurrentMediaTime()
+        var lastEnd = frameView.convert(NSPoint(x: anchor.convert(anchor.bounds, to: nil).midX,
+                                                y: anchor.convert(anchor.bounds, to: nil).midY), from: nil)
+        let timer = Timer(timeInterval: 1.0 / 120.0, repeats: true) { [weak icon, weak anchor, weak frameView] timer in
+            guard let icon, let frameView else { timer.invalidate(); return }
+            if let anchor, anchor.window != nil {
+                let r = anchor.convert(anchor.bounds, to: nil)
+                lastEnd = frameView.convert(NSPoint(x: r.midX, y: r.midY), from: nil)
+            }
+            let raw = min(1, (CACurrentMediaTime() - t0) / dur)
+            let t = CGFloat(Self.easeInOut(raw))
+            let lift = max(80, abs(lastEnd.x - from.x) * 0.35)
+            let ctrl = CGPoint(x: (from.x + lastEnd.x) / 2, y: max(from.y, lastEnd.y) + lift)
+            let u = 1 - t
+            let x = u * u * from.x + 2 * u * t * ctrl.x + t * t * lastEnd.x
+            let y = u * u * from.y + 2 * u * t * ctrl.y + t * t * lastEnd.y
+            // 0.6 → 1.15 (at 30%) → 0.38, and 0 → 1 → 1 → 0 across the flight.
+            let scale: CGFloat = raw < 0.3 ? 0.6 + (0.55 * raw / 0.3) : 1.15 - (0.77 * (raw - 0.3) / 0.7)
+            let alpha: CGFloat = raw < 0.12 ? raw / 0.12 : (raw < 0.82 ? 1 : max(0, (1 - raw) / 0.18))
+            icon.alphaValue = alpha
+            let side = size * scale
+            icon.frame = NSRect(x: x - side / 2, y: y - side / 2, width: side, height: side)
+            if raw >= 1 { timer.invalidate(); icon.removeFromSuperview() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
     }
+
+    private static func easeInOut(_ t: Double) -> Double { t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2 }
 }
 
 /// The card under the Downloads button for one download that just started: its icon, name and progress. Closes after
