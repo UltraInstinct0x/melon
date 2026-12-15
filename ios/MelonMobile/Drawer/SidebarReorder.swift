@@ -81,6 +81,9 @@ private struct SidebarReorderModifier: ViewModifier {
                         .accessibilityHidden(true)
                 }
             }
+            // The landing place opens up (the row it lands beside moves away) instead of only drawing a line.
+            .padding(horizontal ? (after ? .trailing : .leading) : (after ? .bottom : .top), state.mark?.row == row ? 18 : 0)
+            .animation(.snappy(duration: 0.2), value: state.mark)
             .accessibilityActions {
                 if draggable && editable {
                     Button("Move Up") { step(-1) }
@@ -131,8 +134,31 @@ extension View {
 
 private struct SidebarDragSource: ViewModifier {
     @Environment(\.sidebarDragItem) private var item
+    @Environment(\.colorScheme) private var scheme
+    @State private var size = CGSize.zero
+
     func body(content: Content) -> some View {
-        if let item { content.onDrag { item() } } else { content }
+        if let item {
+            content
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
+                .onDrag { item() } preview: { lifted(content) }
+        } else {
+            content
+        }
+    }
+
+    /// What follows the finger: the row itself on a raised glass card with a soft shadow, not the system's small
+    /// placeholder copy. The row keeps its own width and height.
+    private func lifted(_ content: Content) -> some View {
+        content
+            .frame(width: size.width > 0 ? size.width : nil, height: size.height > 0 ? size.height : nil)
+            .padding(6)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(scheme == .dark ? 0.14 : 0.08), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.28), radius: 14, y: 8)
+            .padding(14)   // room for the shadow inside the preview's bounds
+            .contentShape(.dragPreview, RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 }
 
