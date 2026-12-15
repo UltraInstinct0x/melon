@@ -21,6 +21,22 @@ phone frame. The captures go in `captures/phone/<n>.png`: the iPhone 18 Pro Max 
 (`MELON_DEMO=1`, Glass Spaces), driven by `ios/MelonMobileUITests/ScriptedTour.swift` with a step file, status bar set with
 `xcrun simctl status_bar <udid> override --time 9:41 --batteryState charged --batteryLevel 100`.
 
+## App Store images (iPad)
+
+`appstore-ipad.html#<1-6>` + `appstore-ipad.sh` render the iPad twins (2064×2752, the 13" iPad size) to
+`assets/promo/appstore-ipad-<n>.png`: same wallpapers, type and order, in an iPad Pro frame (`ipad.css`). The captures go
+in `captures/ipad/<n>.png`, from the iPad Pro 13-inch simulator in portrait, dark appearance, sidebar shown, driven by
+`ScriptedTour.swift`. From a fresh install (so no history shows), each one is a `launch MELON_DEMO=1` with:
+
+| # | Screen | Launch |
+|---|---|---|
+| 1 | melon.surf | `MELON_DEMO_URL=https://melon.surf` |
+| 2 | Files | `MELON_DEMO_TAB=t5` |
+| 3 | An agent conversation | `MELON_DEMO_TAB=t1 MELON_DEMO_AGENT=markdown` |
+| 4 | New tab, Jump back in (capture it first: visited pages show up here) | `MELON_DEMO_SPACE=melon` |
+| 5 | Wikipedia in the light Research Space | `MELON_DEMO_TAB=w6` |
+| 6 | Private browsing | as 1, then `tap Page options`, `tap New Private Tab` |
+
 ## Taking the screenshots
 
 `capture/run_all.sh` drives an isolated Melon (own profile, `MELON_HOME`, mock Keychain) over a full-display wallpaper and
