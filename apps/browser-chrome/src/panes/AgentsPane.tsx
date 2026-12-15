@@ -3680,8 +3680,8 @@ const CSS = `
 .ag-pop__text{display:flex;flex-direction:column;gap:2px}
 .ag-pop__title{font-weight:500}
 .ag-pop__desc{font-size:11.5px;color:var(--text-faint)}
-.ag-tabs{display:flex;gap:2px;padding:3px;margin:2px 2px 6px;border-radius:9px;background:var(--bg-sunken)}
-.ag-tab{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:26px;border:0;border-radius:7px;background:transparent;color:var(--text-muted);font:500 12px/1 var(--font-ui);cursor:default;white-space:nowrap}
+.ag-tabs{display:flex;flex-wrap:wrap;gap:2px;padding:3px;margin:2px 2px 6px;border-radius:9px;background:var(--bg-sunken)}
+.ag-tab{flex:1 1 auto;padding:0 9px;min-width:0;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:26px;border:0;border-radius:7px;background:transparent;color:var(--text-muted);font:500 12px/1 var(--font-ui);cursor:default;white-space:nowrap}
 .ag-tab.is-on{background:var(--bg-raised);color:var(--text);box-shadow:var(--shadow-sm)}
 .ag-tab.is-off{opacity:.55}
 .ag-effort{padding:4px 10px 8px}
