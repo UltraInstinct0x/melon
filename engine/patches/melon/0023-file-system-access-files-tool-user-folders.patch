@@ -1,0 +1,51 @@
+diff --git a/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc b/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
+--- a/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
++++ b/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
+@@ -2706,8 +2706,35 @@
+   }
+ 
+   return base::ok();
++}
++
++namespace {
++
++// Melon: the Files tool saves into folders the person picks in the system's
++// dialog, and Downloads is the obvious one. Websites stay refused the Desktop,
++// Documents and Downloads folders themselves; the home folder stays refused to
++// everyone (it holds .ssh and the like).
++bool IsMelonFilesUserFolder(const url::Origin& origin,
++                            const base::FilePath& path,
++                            HandleType handle_type) {
++  if (handle_type != HandleType::kDirectory || origin.scheme() != "melon" ||
++      origin.host() != "files") {
++    return false;
++  }
++  for (int key : {static_cast<int>(base::DIR_USER_DESKTOP),
++                  static_cast<int>(chrome::DIR_USER_DOCUMENTS),
++                  static_cast<int>(chrome::DIR_DEFAULT_DOWNLOADS)}) {
++    base::FilePath folder;
++    if (base::PathService::Get(key, &folder) &&
++        folder.StripTrailingSeparators() == path.StripTrailingSeparators()) {
++      return true;
++    }
++  }
++  return false;
+ }
+ 
++}  // namespace
++
+ void ChromeFileSystemAccessPermissionContext::DidCheckPathAgainstBlocklist(
+     const url::Origin& origin,
+     const content::PathInfo& path_info,
+@@ -2723,6 +2750,11 @@
+       "Storage.FileSystemAccess.ConfirmSensitiveEntryAccessDuration",
+       base::TimeTicks::Now() - start_time);
+ 
++  if (should_block &&
++      IsMelonFilesUserFolder(origin, path_info.path, handle_type)) {
++    should_block = false;
++  }
++
+   if (access_trigger == AccessTrigger::kProgrammaticRead ||
+       access_trigger == AccessTrigger::kProgrammaticWrite) {
+     std::move(callback).Run(should_block ? SensitiveEntryResult::kAbort

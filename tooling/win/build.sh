@@ -46,7 +46,7 @@ fi
 "$REPO/tooling/desktop-brand.sh" "$SRC" "$OUT/shell_ui"
 cd "$SRC"
 # Chromium patches the Windows checkout needs, applied once.
-for patch in "$WIN_TOOLS"/patches/*.patch "$REPO"/engine/patches/melon/001[789]-*.patch "$REPO"/engine/patches/melon/0021-*.patch; do
+for patch in "$WIN_TOOLS"/patches/*.patch "$REPO"/engine/patches/melon/001[789]-*.patch "$REPO"/engine/patches/melon/002[123]-*.patch; do
   git apply --reverse --check "$patch" 2>/dev/null || git apply "$patch" || die "cannot apply $patch"
 done
 gn gen "$OUT_NAME"
