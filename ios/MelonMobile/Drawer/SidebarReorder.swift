@@ -94,6 +94,7 @@ private struct SidebarReorderModifier: ViewModifier {
 
     private func pickUp() -> NSItemProvider {
         state.dragged = row
+        Haptics.tap()
         let item = NSItemProvider()
         let data = Data(row.id.utf8)
         item.registerDataRepresentation(forTypeIdentifier: sidebarRowType.identifier, visibility: .ownProcess) { done in
@@ -186,7 +187,7 @@ private struct RowDrop: DropDelegate {
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         guard let mark = landing(info) else { return nil }
-        if state.mark != mark { state.mark = mark }
+        if state.mark != mark { state.mark = mark; Haptics.select() }
         return DropProposal(operation: .move)
     }
 

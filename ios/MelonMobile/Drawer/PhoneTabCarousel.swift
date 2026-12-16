@@ -365,7 +365,7 @@ struct PhoneTabMenu: View {
 
     var body: some View {
         let ref = TabRef.phone(tab.id)
-        Button(tab.pinned ? "Unpin" : "Pin", systemImage: tab.pinned ? "pin.slash" : "pin") { model.phone.setPinned(!tab.pinned, id: tab.id) }
+        Button(tab.pinned ? "Unpin" : "Pin", systemImage: tab.pinned ? "pin.slash" : "pin") { Haptics.tap(); model.phone.setPinned(!tab.pinned, id: tab.id) }
         if let url = URL(string: tab.url) {
             ShareLink(item: url)
             Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }

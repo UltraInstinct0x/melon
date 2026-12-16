@@ -251,6 +251,7 @@ final class AppModel {
     func newTabPanel(in requested: String? = nil) {
         // Unasked, a new tab opens on This Phone; on the iPad, in the Space being used.
         let spaceId = requested ?? (padLayout && spaceIds.contains(activeSpaceId) ? activeSpaceId : spaceIds.first ?? Self.phoneSpaceId)
+        Haptics.tap()
         selectedSpaceId = spaceId
         addressOpensNewTab = true
         isAddressEntryActive = true

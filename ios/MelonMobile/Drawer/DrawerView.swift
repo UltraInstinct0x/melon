@@ -821,7 +821,7 @@ private struct NewTabRow: View {
 
 @MainActor
 private func closeButton(_ action: @escaping () -> Void) -> some View {
-    Button(action: action) {
+    Button { Haptics.tap(); action() } label: {
         Image(systemName: "xmark")
             .font(.caption.weight(.semibold))
             .foregroundStyle(.secondary)
@@ -940,7 +940,6 @@ struct SpaceSelector: View {
                     ForEach(model.spaceIds, id: \.self) { id in
                         Button {
                             withAnimation(reduceMotion ? nil : .snappy) { model.selectedSpaceId = id }
-                            Haptics.select()
                         } label: {
                             icon(id, size: 17)
                                 .frame(width: 40, height: 36)
@@ -959,6 +958,7 @@ struct SpaceSelector: View {
                     }
                 }
                 .padding(.horizontal, 10)
+                .background(WheelScrollsSideways())
             }
             // Ten or more Spaces scroll along the foot (they never widen the sidebar), fading out at the edge that has more.
             .scrollIndicators(.hidden)
@@ -1075,6 +1075,59 @@ struct SpaceSelector: View {
                 .overlay(alignment: .topTrailing) {
                     AgentStatusDot(badge: model.agentActivity.badge(for: id), size: 11).offset(x: 3, y: -3)
                 }
+        }
+    }
+}
+
+/// A mouse wheel turning (or a pointer scroll going) up or down over a sideways row scrolls the row: UIKit only scrolls
+/// it for sideways input. Goes inside the ScrollView's content, and listens to scroll events only, never touches.
+private struct WheelScrollsSideways: UIViewRepresentable {
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) {}
+
+    final class Probe: UIView, UIGestureRecognizerDelegate {
+        private weak var scrollView: UIScrollView?
+        private var pan: UIPanGestureRecognizer?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let pan { pan.view?.removeGestureRecognizer(pan) }
+            pan = nil
+            guard window != nil else { return }
+            var v = superview
+            while let s = v, !(s is UIScrollView) { v = s.superview }
+            guard let sv = v as? UIScrollView else { return }
+            let p = UIPanGestureRecognizer(target: self, action: #selector(scrolled(_:)))
+            p.allowedScrollTypesMask = .all
+            p.allowedTouchTypes = []
+            p.delegate = self
+            sv.addGestureRecognizer(p)
+            scrollView = sv
+            pan = p
+        }
+
+        override func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
+            guard g === pan else { return super.gestureRecognizerShouldBegin(g) }
+            guard let p = pan, let sv = scrollView, sv.contentSize.width > sv.bounds.width + 1 else { return false }
+            let v = p.velocity(in: sv), t = p.translation(in: sv)
+            return v == .zero ? abs(t.y) > abs(t.x) : abs(v.y) > abs(v.x)
+        }
+
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        @objc private func scrolled(_ p: UIPanGestureRecognizer) {
+            guard let sv = scrollView, p.state == .began || p.state == .changed || p.state == .ended else { return }
+            let dy = p.translation(in: sv).y
+            p.setTranslation(.zero, in: sv)
+            let min = -sv.adjustedContentInset.left
+            let max = Swift.max(min, sv.contentSize.width + sv.adjustedContentInset.right - sv.bounds.width)
+            sv.contentOffset.x = Swift.min(Swift.max(sv.contentOffset.x - dy, min), max)
         }
     }
 }

@@ -112,6 +112,7 @@ struct AgentRowView: View, Equatable {
             let d = AgentPresentation.describeTool(tool, args)
             ApprovalCard(tool: tool, summary: d.target.isEmpty ? AgentPresentation.previewArgs(args) : d.target,
                          reason: request?.reason ?? item.payload.text, pending: AgentConversationModel.pending(request)) { allow in
+                if allow { Haptics.success() } else { Haptics.tap() }
                 Task { await model.decide(rid, allow: allow) }
             }
         case let .question(item, request):

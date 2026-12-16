@@ -700,7 +700,7 @@ private struct AgentComposerSection: View {
                              attachments: $attachments, error: $attachError,
                              placeholder: model.placeholder,
                              busy: model.isBusy, sending: model.sending, focused: $focused, send: { send(alternate: false) },
-                             stop: { Task { await model.interrupt() } },
+                             stop: { Haptics.tap(); Task { await model.interrupt() } },
                              alternate: model.isBusy
                                  ? (model.followUp == "queue" ? "Steer Now" : "Queue After This Turn", { send(alternate: true) }) : nil,
                              followUp: model.isBusy ? Binding(get: { model.followUp }, set: { model.followUp = $0 }) : nil,
@@ -744,6 +744,7 @@ private struct AgentComposerSection: View {
         let text = draft.text
         let files = attachments
         guard !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && files.isEmpty) else { return }
+        Haptics.tap()
         draft.sent()
         attachments = []
         attachError = nil
