@@ -785,8 +785,13 @@ private struct StartContent: View {
                     .padding(.horizontal, 10)
                 }
                 // With room to spare (keyboard down) the wordmark sits mid-screen rather than on the lists.
-                Spacer(minLength: 0)
-                    .frame(maxHeight: geo.size.height * 0.18)
+                // The iPad has no field under it: there the content is centered in the pane.
+                if model.padLayout {
+                    Spacer(minLength: 40)
+                } else {
+                    Spacer(minLength: 0)
+                        .frame(maxHeight: geo.size.height * 0.18)
+                }
             }
             .frame(maxWidth: .infinity, minHeight: geo.size.height)
         }
