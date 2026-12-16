@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Observation
 import UIKit
@@ -68,6 +69,8 @@ final class WebPage: NSObject {
         config.websiteDataStore = dataStore
         config.allowsInlineMediaPlayback = true
         config.allowsPictureInPictureMediaPlayback = true
+        config.preferences.isElementFullscreenEnabled = true
+        config.applicationNameForUserAgent = SafariUserAgent.mobileSuffix
         config.mediaTypesRequiringUserActionForPlayback = .audio
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.dataDetectorTypes = [.phoneNumber, .link, .calendarEvent, .address]
@@ -254,7 +257,10 @@ extension WebPage: WKNavigationDelegate {
                  preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
         // The site's choice of desktop or mobile version (Request Desktop Site), for the page's own navigations.
         if navigationAction.targetFrame?.isMainFrame ?? true, let u = navigationAction.request.url {
-            preferences.preferredContentMode = SiteSettings.shared.desktop(for: u) ? .desktop : .mobile
+            let desktop = SiteSettings.shared.desktop(for: u)
+            preferences.preferredContentMode = desktop ? .desktop : .mobile
+            let agent = desktop ? SafariUserAgent.desktop : nil
+            if (webView.customUserAgent ?? "") != (agent ?? "") { webView.customUserAgent = agent }
             // The new page starts with its site's layout width (the scripts of the page being left already ran).
             applyViewport(for: u, live: false)
         }
@@ -349,6 +355,29 @@ extension WebPage: WKUIDelegate {
         return nil
     }
 
+    /// A site asking for the camera or microphone gets WebKit's own per-site prompt. When the person has turned either off
+    /// for Melon in iOS Settings, that prompt could only lead to a silent failure: say so, with the way to turn it on.
+    func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+                 initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
+        let needed: [(AVMediaType, String)] = switch type {
+        case .camera: [(.video, "Camera")]
+        case .microphone: [(.audio, "Microphone")]
+        case .cameraAndMicrophone: [(.video, "Camera"), (.audio, "Microphone")]
+        @unknown default: []
+        }
+        let off = needed.filter { [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: $0.0)) }.map(\.1)
+        guard off.isEmpty else {
+            JSDialogs.turnedOffInSettings(off, host: origin.host)
+            return .deny
+        }
+        return .prompt
+    }
+
+    func webView(_ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo) async -> WKPermissionDecision {
+        .prompt
+    }
+
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
         await JSDialogs.alert(message: message, host: frame.request.url?.host())
     }
@@ -360,6 +389,19 @@ extension WebPage: WKUIDelegate {
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
                  initiatedByFrame frame: WKFrameInfo) async -> String? {
         await JSDialogs.prompt(message: prompt, defaultText: defaultText, host: frame.request.url?.host())
+    }
+}
+
+/// Safari's user agent for this iOS. WKWebView's own stops before "Safari", which many sites read as an in-app browser
+/// and answer with "camera not supported" or a refused sign-in.
+enum SafariUserAgent {
+    private static var version: String {
+        let v = ProcessInfo.processInfo.operatingSystemVersion
+        return "\(v.majorVersion).\(v.minorVersion)"
+    }
+    static var mobileSuffix: String { "Version/\(version) Mobile/15E148 Safari/604.1" }
+    static var desktop: String {
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(version) Safari/605.1.15"
     }
 }
 
@@ -391,6 +433,21 @@ enum JSDialogs {
             a.addAction(UIAlertAction(title: "OK", style: .default) { [weak a] _ in c.resume(returning: a?.textFields?.first?.text ?? "") })
             guard present(a) else { c.resume(returning: nil); return }
         }
+    }
+
+    static func turnedOffInSettings(_ names: [String], host: String) {
+        let what = names.joined(separator: " and ")
+        let verb = names.count > 1 ? "are" : "is"
+        let a = UIAlertController(title: "\(what) \(verb) off for Melon",
+                                  message: "\(host) wants to use your \(what.lowercased()). Turn \(names.count > 1 ? "them" : "it") on for Melon in Settings, then try again.",
+                                  preferredStyle: .alert)
+        a.addAction(UIAlertAction(title: "Not Now", style: .cancel))
+        let open = UIAlertAction(title: "Open Settings", style: .default) { _ in
+            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        }
+        a.addAction(open)
+        a.preferredAction = open
+        present(a)
     }
 
     @discardableResult
