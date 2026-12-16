@@ -19,7 +19,7 @@ struct RootView: View {
             model.padLayout = on
             if on {
                 model.isDrawerPresented = false
-                if !model.spaceIds.contains(model.selectedSpaceId), let first = model.spaceIds.first { model.selectedSpaceId = first }
+                model.padSelectListedSpace()
             }
         }
         .environment(\.padLayout, isPadLayout)

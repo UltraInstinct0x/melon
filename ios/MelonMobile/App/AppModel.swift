@@ -205,6 +205,13 @@ final class AppModel {
         return ids
     }
 
+    /// The iPad's selection moves to a Space it lists, except while a tab on This iPad is on screen (a link opened from
+    /// another app): selecting a Space would put that Space's tab in its place.
+    func padSelectListedSpace() {
+        if case .web(.phone) = route, selectedSpaceId == Self.phoneSpaceId { return }
+        if !spaceIds.contains(selectedSpaceId), let first = spaceIds.first { selectedSpaceId = first }
+    }
+
     func theme(for spaceId: String) -> SpaceTheme {
         switch spaceId {
         case Self.phoneSpaceId: .phone

@@ -240,6 +240,8 @@ struct AddressProgress: View {
     var progress: Double
     var loading: Bool
     var tint: Color
+    /// The radius of the address bar it fills (nil: a capsule).
+    var cornerRadius: CGFloat?
     @State private var shown = false
 
     var body: some View {
@@ -256,7 +258,7 @@ struct AddressProgress: View {
                 .animation(.easeOut(duration: 0.3), value: progress)
                 .animation(.easeOut(duration: loading ? 0.15 : 0.45), value: loading)
         }
-        .clipShape(.capsule)
+        .clipShape(cornerRadius.map { AnyShape(RoundedRectangle(cornerRadius: $0, style: .continuous)) } ?? AnyShape(Capsule()))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .onChange(of: loading, initial: true) { _, on in

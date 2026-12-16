@@ -79,7 +79,7 @@ struct PadRootView: View {
                 }
             }
             .onChange(of: model.spaceIds, initial: true) { _, ids in
-                if !ids.contains(model.selectedSpaceId), let first = ids.first { model.selectedSpaceId = first }
+                model.padSelectListedSpace()
             }
         }
         // Bringing the sidebar in (button, shortcut, edge swipe) or working in it puts the keyboard away.
@@ -436,7 +436,7 @@ private struct PadToolbar: View {
         .background {
             RoundedRectangle(cornerRadius: 10, style: .continuous).fill(.primary.opacity(0.10))
                 .overlay(alignment: .leading) {
-                    if let page { AddressProgress(progress: page.progress, loading: page.isLoading, tint: theme.accent).clipShape(.rect(cornerRadius: 10)) }
+                    if let page { AddressProgress(progress: page.progress, loading: page.isLoading, tint: theme.accent, cornerRadius: 10) }
                 }
         }
         .hoverEffect(.highlight)
