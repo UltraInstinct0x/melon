@@ -2425,7 +2425,10 @@ final class BrowserModel: ObservableObject {
             // Navigated here meanwhile (the page on screen): this Mac's page is the newer one.
             if merged.syncedURL != nil, urlChanged { merged.syncedURL = nil; merged.syncedTitle = nil }
             merged.url = info.url
-            merged.title = info.title
+            // A tool's page calls itself "Agent" or "Terminal" while it loads: the tab keeps the name it has until then.
+            if info.kind != .tool || urlChanged || !CloudSync.isToolName(info.title) || CloudSync.isToolName(merged.title) {
+                merged.title = info.title
+            }
         }
         // The page reporting no icon only clears the tab's icon once it is on another page: unloading or discarding the
         // tab, or reloading the same page, keeps the icon it had (one the page set from script included).
@@ -3235,7 +3238,9 @@ extension BrowserModel {
         t.folderId = f
         t.listPinned = lp
         t.customTitle = customTitle
-        if let title, !title.isEmpty { t.title = title }
+        // The synced name is for a tab not loaded here: an open tool names its own.
+        if let title, !title.isEmpty, hosts[id] == nil || CloudSync.isToolName(t.title),
+           !CloudSync.isToolName(title) || CloudSync.isToolName(t.title) { t.title = title }
         if let params, let kind = t.toolKind ?? Self.toolKind(for: t.url) {
             // Compared as queries: the same place can be spelled in another order.
             let here = Dictionary((URLComponents(string: t.url)?.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { a, _ in a })
@@ -3385,6 +3390,14 @@ extension BrowserModel {
     func setPageForTesting(_ id: UUID, url: String, title: String) {
         guard let i = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[i].url = url; tabs[i].title = title
+    }
+
+    /// The synced name, for a tool tab that isn't loaded here and only has its tool's own.
+    func adoptSyncedToolTitle(_ title: String, for id: UUID) {
+        guard let i = tabs.firstIndex(where: { $0.id == id && $0.kind == .tool }), hosts[id] == nil,
+              tabs[i].title != title, !CloudSync.isToolName(title) else { return }
+        tabs[i].title = title
+        persistSession()
     }
 
     /// A page's title, for a sleeping tab that was saved without one (an imported bookmark named from its page).

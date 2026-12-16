@@ -270,7 +270,8 @@ export function reduce(state: TabsState, action: TabsAction): TabsState {
       const next: Tab = {
         ...(reached || movedHere ? { ...tab, syncedUrl: undefined, syncedTitle: undefined, held: undefined } : tab),
         url: stale ? tab.url : (action.url ?? tab.url),
-        title: stale ? tab.title : (action.title ?? tab.title),
+        // A tool's page calls itself "Agent" or "Terminal" while it loads: the tab keeps the name it has until then.
+        title: stale || (!movedHere && action.title !== undefined && isToolName(tab.url, action.title) && !isToolName(tab.url, tab.title)) ? tab.title : (action.title ?? tab.title),
         icon: action.icon ?? tab.icon,
       };
       // A page reports itself many times a second while it loads or plays: no change, no new state (and nothing to save).
@@ -651,7 +652,8 @@ function applyRemote(state: TabsState, action: Extract<TabsAction, { type: "remo
           // A favorite of every Space follows the screen here: the record's Space is where it is filed.
           ...((n.everywhere ?? old.everywhere) ? { space: old.space, filed: n.space, everywhere: true } : { everywhere: undefined, filed: undefined }),
           url: elsewhere ? old.url : n.url,
-          title: reading ? old.title : title,
+          // An open tool names its own tab; the synced name is for tabs not loaded here.
+          title: reading || (loaded.has(old.id) && !old.asleep && !moved && /^melon:/i.test(old.url) && !isToolName(old.url, old.title)) ? old.title : title,
           syncedUrl: elsewhere ? n.url : undefined,
           syncedTitle: reading ? title : undefined,
           held: reading ? true : undefined,
@@ -793,4 +795,11 @@ export function splitLabel(state: TabsState, id: string): { name?: string; icon?
 export function canSplitPane(state: TabsState, id: string, edge: PaneEdge): boolean {
   const grown = splitInserting(splitOf(state, id) ?? leaf(id), id, "\u0000new", edge);
   return withinLimits(flattened(grown));
+}
+
+const TOOL_NAMES = new Set(["Terminal", "Agent", "Editor", "Files", "Git", "Notes", "Tasks", "Search", "Activity", "Melon", "New Tab"]);
+
+/** Whether a tool tab's title is only the tool's own name (or nothing), rather than its session's. */
+export function isToolName(url: string, title: string): boolean {
+  return /^melon:/i.test(url) && (!title || TOOL_NAMES.has(title) || title.startsWith("Agent · "));
 }

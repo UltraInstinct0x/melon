@@ -2,7 +2,7 @@
  * The shared (Windows/Linux) shell's side of sync, without React or the bridge: its tabs and Spaces as the records the Core
  * syncs (docs/CLOUD-CORE.md), and what another device's records change here. macOS: Cloud/CloudSync.swift.
  */
-import { containerItems, leaves, recordSpace, sortedInGroups, toSaved, type Folder, type PaneNode, type SavedPane, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
+import { containerItems, isToolName, leaves, recordSpace, sortedInGroups, toSaved, type Folder, type PaneNode, type SavedPane, type Tab, type TabsAction, type TabsState } from "@melon/shell-model";
 import { syncIconData } from "./spaceIcons.js";
 import { applyIncoming, hostedBy, isLocalFolder, legacyFields, locationOf, ownerOf, readLocation, recordBinding, recordHasNoFolder } from "./spaceLocation.js";
 import type { Space, SpacePatch } from "./spaces.js";
@@ -329,7 +329,9 @@ export function remoteAction({ changes, orders = {}, splitGroups = [] }: Pending
     const was = c.previous ? toolPlace(c.previous) : undefined;
     const kept = mine && (was === toolPlace(d) || toolPlace(toolFields(mine.url)) === toolPlace(d));
     const url = kept ? (mine.syncedUrl ?? mine.url) : toolAddress(kind, d);
-    const title = mine && c.previous && c.previous.title === d.title ? (mine.syncedTitle ?? mine.title) : (str(d.title) ?? mine?.title ?? "");
+    // The record's name, unless it is only the tool's own and this computer knows a better one.
+    const named = str(d.title);
+    const title = named && !isToolName(url, named) ? named : (mine?.syncedTitle || mine?.title || named || "");
     return [{ id: c.id, space, url, title, name: str(d.customTitle), favorite: favorite || undefined, pinned: pinned || undefined, home: favorite || pinned ? (mine?.home ?? url) : undefined, folder, asleep: mine ? mine.asleep : favorite || pinned ? true : undefined }];
   });
   return {

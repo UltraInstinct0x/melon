@@ -676,6 +676,10 @@ final class CloudSync: ObservableObject {
             out[k] = Self.canonical(d)
         }
         for t in tools {
+            if CloudSync.isToolName(t.title), let name = prior("tooltabs/\(t.id.uuidString)")?["title"] as? String, !isToolName(name) {
+                let id = t.id
+                DispatchQueue.main.async { [weak browser] in browser?.adoptSyncedToolTitle(name, for: id) }
+            }
             let kind = t.toolKind ?? BrowserModel.toolKind(for: t.url) ?? "terminal"
             var d: [String: Any] = ["spaceId": sid, "kind": kind, "title": t.title, "pinned": t.pinned,
                                     "order": order["tooltabs/\(t.id.uuidString)"] ?? (waiting[t.id]?["order"] as? Double) ?? 0]
@@ -695,7 +699,7 @@ final class CloudSync: ObservableObject {
             if !extra.isEmpty { d["params"] = extra }
             // The same rule as a web tab's: a Mac that only shows the tab never takes it back to its own older place.
             let k = "tooltabs/\(t.id.uuidString)", p = prior(k)
-            let own = ownPage(web: false, page: toolPlace(d), title: t.title, url: t.url, key: k,
+            let own = ownPage(web: false, kind: kind, page: toolPlace(d), title: t.title, url: t.url, key: k,
                               agreedPage: p.map(toolPlace), prior: p, seen: &seen, now: now)
             if let p, !own.page { for f in toolPlaceFields { d[f] = p[f] } }
             if let p, !own.title, let ti = p["title"] { d["title"] = ti }
@@ -738,6 +742,8 @@ final class CloudSync: ObservableObject {
     struct SeenPage {
         /// A web tab's address; a tool tab's session and place.
         var page: String
+        /// The title it showed.
+        var title: String = ""
         /// When it last navigated here.
         var at: Date = .distantPast
         /// The page and title this Mac last put in the record.
@@ -756,8 +762,15 @@ final class CloudSync: ObservableObject {
         return title.isEmpty || ((t.contains(".") || t.contains("/")) && url.contains(t))
     }
 
+    /// Whether a tool tab's title is only the tool's own name, which it shows until it knows what it holds (and again
+    /// while its page loads).
+    static func isToolName(_ title: String) -> Bool {
+        title.isEmpty || title.hasPrefix("Agent · ")
+            || ["Terminal", "Agent", "Editor", "Files", "Git", "Notes", "Tasks", "Search", "Activity", "Melon", "New Tab"].contains(title)
+    }
+
     /// Whether a tab's page and title, as this Mac has them, are this Mac's to write (core/src/cloud/records.ts).
-    private static func ownPage(web: Bool, page: String, title: String, url: String, key: String, agreedPage: String?,
+    static func ownPage(web: Bool, kind: String? = nil, page: String, title: String, url: String, key: String, agreedPage: String?,
                                 prior: [String: Any]?, seen: inout [String: SeenPage], now: Date) -> (page: Bool, title: Bool) {
         let had = seen[key]
         let navigated = had.map { $0.page != page && page != agreedPage } ?? (prior == nil)
@@ -768,8 +781,15 @@ final class CloudSync: ObservableObject {
             let writer = had?.sent.map { $0.page == page && $0.title == agreedTitle } ?? false
             named = (writer && (now.timeIntervalSince(had!.at) < titleSettles || now.timeIntervalSince(had!.titled) >= titleEvery))
                 || (web && unnamed(agreedTitle, prior?["url"] as? String ?? "") && !unnamed(title, url))
+            if !web {
+                // Whichever device learns the session's name fills it in, and a tool's own name never replaces it.
+                if isToolName(title) { named = named && isToolName(agreedTitle) }
+                else if isToolName(agreedTitle) { named = true }
+                // A conversation renamed while this Mac showed the agreed name. A device showing some older name says nothing.
+                else if kind == "agents", let had, had.page == page, had.title == agreedTitle { named = true }
+            }
         }
-        var next = SeenPage(page: page, at: navigated ? now : had?.page == page ? had!.at : .distantPast, sent: had?.sent,
+        var next = SeenPage(page: page, title: title, at: navigated ? now : had?.page == page ? had!.at : .distantPast, sent: had?.sent,
                             titled: had?.titled ?? .distantPast)
         if navigated || named { next.sent = (page, title); next.titled = now }
         seen[key] = next
@@ -1210,7 +1230,8 @@ final class CloudSync: ObservableObject {
                     // Where it is follows only when the other device took it elsewhere.
                     let was = previous("tooltabs/\(c.id)")
                     let moved = was.map { toolPlace($0) != toolPlace(d) } ?? true
-                    let titled = was.map { $0["title"] as? String != d["title"] as? String } ?? true
+                    let titled = (d["title"] as? String).map { !Self.isToolName($0) } ?? false
+                        || was.map { $0["title"] as? String != d["title"] as? String } ?? true
                     browser.updateSyncedToolTab(id: tid, spaceId: d["spaceId"] as? String,
                                                 folderId: (d["folderId"] as? String).flatMap(UUID.init(uuidString:)),
                                                 listPinned: d["listPinned"] as? Bool ?? false, customTitle: d["customTitle"] as? String,
