@@ -2,40 +2,28 @@ import SwiftUI
 import UIKit
 import MelonKit
 
-/// A site's icon, fetched from the site itself (no third-party favicon service), with a globe fallback.
+/// A site's icon from `FaviconStore` (kept on the device), with a globe until there is one.
 struct Favicon: View {
     var url: URL?
     var size: CGFloat = 18
+    /// False (private tabs): only an icon already kept is shown, nothing is fetched.
     var allowsNetwork = true
 
     var body: some View {
+        let image = FaviconStore.shared.image(for: url)
         Group {
-            if allowsNetwork, let icon = iconURL {
-                AsyncImage(url: icon, transaction: Transaction(animation: .easeOut(duration: 0.15))) { phase in
-                    if let image = phase.image {
-                        image.resizable().interpolation(.high).scaledToFit()
-                    } else {
-                        fallback
-                    }
-                }
+            if let image {
+                Image(uiImage: image).resizable().interpolation(.high).scaledToFit()
             } else {
-                fallback
+                Image(systemName: "globe")
+                    .font(.system(size: size * 0.8))
+                    .foregroundStyle(.secondary)
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.22, style: .continuous))
         .accessibilityHidden(true)
-    }
-
-    private var iconURL: URL? {
-        guard let url, let host = url.host(), let scheme = url.scheme, scheme.hasPrefix("http"), !HostLocalURL.isHostLocal(url) else { return nil }
-        return URL(string: "\(scheme)://\(host)/favicon.ico")
-    }
-
-    private var fallback: some View {
-        Image(systemName: "globe")
-            .font(.system(size: size * 0.8))
-            .foregroundStyle(.secondary)
+        .task(id: url?.host()) { if allowsNetwork { FaviconStore.shared.request(url) } }
     }
 }
 

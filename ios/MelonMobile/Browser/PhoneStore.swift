@@ -213,7 +213,11 @@ final class PhoneStore {
 
     func removeHistory(_ ids: Set<String>) { history.removeAll { ids.contains($0.id) } }
     func clearHistory(since: Date? = nil) {
-        if let since { history.removeAll { $0.visitedAt >= since } } else { history.removeAll() }
+        if let since { history.removeAll { $0.visitedAt >= since } } else {
+            history.removeAll()
+            // The kept icons would still say which sites were visited.
+            FaviconStore.shared.clear()
+        }
     }
 
     // MARK: Favorites

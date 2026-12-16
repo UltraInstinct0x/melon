@@ -316,6 +316,7 @@ extension WebPage: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         syncFromWebView()
+        if !ref.isPrivate { FaviconStore.shared.learn(from: webView) }
         host?.pageDidFinish(self)
     }
 
