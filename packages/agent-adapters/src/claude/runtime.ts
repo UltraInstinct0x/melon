@@ -20,7 +20,7 @@ import { createWriteStream, mkdirSync, readFileSync, statSync, type WriteStream 
 import { dirname, isAbsolute, resolve } from "node:path";
 import type { AgentFailure, AgentImage, AgentQuestion, ContextUsage, PermissionDecision, ProviderEvent, TurnAttachment } from "@melon/types";
 import { claudePlanLimits, localWhere } from "../claude.js";
-import { findClaudeBinary } from "../detect.js";
+import { findClaudeBinary, withClaudeToken } from "../detect.js";
 import { failureMessage } from "../failure.js";
 import { resolveModel } from "../models.js";
 import { redactSecrets } from "../redact.js";
@@ -369,7 +369,8 @@ export class ClaudeRuntime {
     const permissionMode = o.permissionMode ?? "auto";
     const modelArg = o.model ? resolveModel(o.model).modelArg : undefined;
     const effort = ["low", "medium", "high", "xhigh", "max"].includes(o.effort ?? "") ? o.effort : "high";
-    const env: Record<string, string | undefined> = { ...process.env, ...(o.env ?? {}) };
+    let env: Record<string, string | undefined> = { ...process.env, ...(o.env ?? {}) };
+    if (!o.sdk) env = await withClaudeToken(env);
     if (o.mode === "resume" && o.resumeInterrupted) {
       env.CLAUDE_CODE_RESUME_INTERRUPTED_TURN = "1";
       env.CLAUDE_CODE_RESUME_REASON = "user_resume";

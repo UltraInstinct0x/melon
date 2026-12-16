@@ -75,6 +75,43 @@ export async function findClaudeBinary(): Promise<string | null> {
   return path;
 }
 
+const TOKEN_VAR = "CLAUDE_CODE_OAUTH_TOKEN";
+let shellToken: { at: number; home: string | undefined; value: Promise<string | null> } | null = null;
+
+/** `CLAUDE_CODE_OAUTH_TOKEN` as the person's shell exports it, or null. */
+async function readShellToken(env: NodeJS.ProcessEnv): Promise<string | null> {
+  if (process.platform === "win32") return null;
+  const own = env.SHELL && env.SHELL.startsWith("/") ? env.SHELL : "/bin/zsh";
+  // Their login shell first (~/.zshrc, ~/.bash_profile…), then an interactive bash, which is what reads ~/.bashrc.
+  const tries: Array<[string, string]> = [
+    [own, "-ilc"],
+    ["/bin/bash", "-ic"],
+  ];
+  for (const [shell, flags] of tries) {
+    if (!(await executable(shell))) continue;
+    const { out } = await run(shell, [flags, "env"], 5000, env);
+    const value = new RegExp(`^${TOKEN_VAR}=(\\S+)$`, "m").exec(out)?.[1];
+    if (value) return value;
+  }
+  return null;
+}
+
+/**
+ * `env` with `CLAUDE_CODE_OAUTH_TOKEN` filled in from the person's shell startup files when it isn't set already. An app
+ * opened from the Dock and a Melon Server run by systemd or launchd never read those files, so a token exported there
+ * reached a terminal and not Melon's agents. Only this variable: picking up an ANTHROPIC_API_KEY the same way would move
+ * someone from their subscription to API billing without asking. Cached for a minute.
+ */
+export async function withClaudeToken<T extends Record<string, string | undefined>>(env: T): Promise<T> {
+  if (env[TOKEN_VAR]?.trim()) return env;
+  const home = env["HOME"];
+  if (!shellToken || shellToken.home !== home || Date.now() - shellToken.at > 60_000) {
+    shellToken = { at: Date.now(), home, value: readShellToken(env as NodeJS.ProcessEnv).catch(() => null) };
+  }
+  const value = await shellToken.value;
+  return value ? { ...env, [TOKEN_VAR]: value } : env;
+}
+
 /** The newest working copy of `name` among the usual install places and version managers' bin folders. */
 async function newestInstalled(name: string): Promise<string | null> {
   const found = new Set<string>();
@@ -185,7 +222,15 @@ async function claudeInit(binary: string, env: NodeJS.ProcessEnv, timeoutMs: num
   })();
   const q = mod.query({
     prompt,
-    options: { abortController: abort, pathToClaudeCodeExecutable: binary, env: { ...process.env, ...env }, settingSources: [] },
+    options: {
+      abortController: abort,
+      pathToClaudeCodeExecutable: binary,
+      env: await withClaudeToken({ ...process.env, ...env }),
+      // The person's own settings.json counts (its `env` block is one place a token is configured), without its hooks,
+      // which a status check has no business running.
+      settingSources: ["user"],
+      settings: { disableAllHooks: true },
+    },
   });
   const timer = setTimeout(() => abort.abort(), timeoutMs);
   try {
@@ -218,7 +263,9 @@ export async function probeClaude(env: NodeJS.ProcessEnv = process.env): Promise
     const acct = init.account ?? {};
     const hasKey = Boolean(env.ANTHROPIC_API_KEY) || Boolean(acct.apiKeySource && acct.apiKeySource !== "none");
     const external = acct.apiProvider && acct.apiProvider !== "firstParty";
-    const signedIn = Boolean(acct.email || acct.subscriptionType || hasKey || external);
+    // A token from the environment or settings.json comes with no email or plan: only "none" means there isn't one.
+    const hasToken = Boolean(acct.tokenSource && acct.tokenSource !== "none");
+    const signedIn = Boolean(acct.email || acct.subscriptionType || hasToken || hasKey || external);
     const models: ModelInfo[] = (init.models ?? []).map((m) => ({
       id: m.value,
       label: m.displayName ?? m.value,
@@ -237,7 +284,7 @@ export async function probeClaude(env: NodeJS.ProcessEnv = process.env): Promise
         version,
         binaryPath,
         auth: signedIn ? "authenticated" : "unauthenticated",
-        authMethod: external ? "external" : acct.subscriptionType || acct.email ? "subscription" : hasKey ? "apikey" : undefined,
+        authMethod: external ? "external" : acct.subscriptionType || acct.email || acct.tokenSource === TOKEN_VAR ? "subscription" : hasKey ? "apikey" : undefined,
         account: { email: acct.email, plan: acct.subscriptionType, organization: acct.organization },
         message: signedIn ? undefined : "Claude Code isn't signed in. Run `claude auth login`.",
         slashCommands: (init.commands ?? []).map((c) => ({ name: c.name, description: c.description })),
