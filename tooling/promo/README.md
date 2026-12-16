@@ -23,18 +23,18 @@ phone frame. The captures go in `captures/phone/<n>.png`: the iPhone 18 Pro Max 
 
 ## App Store images (iPad)
 
-`appstore-ipad.html#<1-6>` + `appstore-ipad.sh` render the iPad twins (2064×2752, the 13" iPad size) to
-`assets/promo/appstore-ipad-<n>.png`: same wallpapers, type and order, in an iPad Pro frame (`ipad.css`). The captures go
-in `captures/ipad/<n>.png`, from the iPad Pro 13-inch simulator in portrait, dark appearance, sidebar shown, driven by
+`appstore-ipad.html#<1-6>` + `appstore-ipad.sh` render the iPad twins (2752×2064, the 13" iPad size in landscape) to
+`assets/promo/appstore-ipad-<n>.png`: same wallpapers, type and order, a different Space look in each, in an iPad Pro frame (`ipad.css`). The captures go
+in `captures/ipad/<n>.png`, from the iPad Pro 13-inch simulator in landscape (`rotate left` after each launch), dark appearance, sidebar shown, driven by
 `ScriptedTour.swift`. From a fresh install (so no history shows), each one is a `launch MELON_DEMO=1` with:
 
 | # | Screen | Launch |
 |---|---|---|
 | 1 | melon.surf | `MELON_DEMO_URL=https://melon.surf` |
-| 2 | Files | `MELON_DEMO_TAB=t5` |
-| 3 | An agent conversation | `MELON_DEMO_TAB=t1 MELON_DEMO_AGENT=markdown` |
-| 4 | New tab, Jump back in (capture it first: visited pages show up here) | `MELON_DEMO_SPACE=melon` |
-| 5 | Wikipedia in the light Research Space | `MELON_DEMO_TAB=w6` |
+| 2 | Files, green light Space (`simctl ui <udid> appearance light` for this one) | `MELON_DEMO_TAB=t5 MELON_DEMO_LOOK=Website,🌿,4E9A72,8CC4A0,glass+light+noise=0.00+see=0.40` |
+| 3 | An agent conversation, teal Space | `MELON_DEMO_TAB=t1 MELON_DEMO_AGENT=markdown MELON_DEMO_LOOK=Atlas,🛰️,2F8F9D,6FC0C9,glass+dark+noise=0.00+see=0.45` |
+| 4 | New tab, Jump back in (capture it first: visited pages show up here), amber Space with grain | `MELON_DEMO_SPACE=melon MELON_DEMO_LOOK=Launch,🚀,C2853E,E0AE6E,flat+dark+noise=0.20+see=0.50` |
+| 5 | Wikipedia in the light Research Space | `MELON_DEMO_TAB=w6`, then `tap Page options`, `tap Request Desktop Site` (retake if Wikipedia shows a donation banner) |
 | 6 | Private browsing | as 1, then `tap Page options`, `tap New Private Tab` |
 
 ## Taking the screenshots

@@ -1,26 +1,26 @@
-/* An iPad Pro 13" for the App Store images, drawn to its proportions (1032 x 1376 pt screen, held in portrait): a thin
+/* An iPad Pro 13" for the App Store images, drawn to its proportions (1376 x 1032 pt screen, held in landscape): a thin
    aluminium band, an even black border, the camera on the long edge, the top button and the volume buttons.
    Size it with --w (the device width); everything else follows. */
-.ipad{--w:1580px;--edge:calc(var(--w)*.0065);--bezel:calc(var(--w)*.031);
-  position:relative;width:var(--w);border-radius:calc(var(--w)*.062);
+.ipad{--w:2060px;--edge:calc(var(--w)*.005);--bezel:calc(var(--w)*.0235);
+  position:relative;width:var(--w);border-radius:calc(var(--w)*.047);
   padding:var(--edge);
   background:linear-gradient(135deg,#8d8a86 0%,#3b3a39 18%,#6f6c68 40%,#2e2d2c 62%,#86837e 82%,#3a3938 100%);
   box-shadow:0 calc(var(--w)*.06) calc(var(--w)*.11) rgba(0,0,0,.42),0 calc(var(--w)*.014) calc(var(--w)*.028) rgba(0,0,0,.35);}
 .ipad::after{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;
   box-shadow:inset 0 0 0 calc(var(--w)*.0016) rgba(255,255,255,.55),inset 0 0 0 calc(var(--w)*.0038) rgba(0,0,0,.35)}
-.ipad .bezel{position:relative;border-radius:calc(var(--w)*.056);background:#050506;padding:var(--bezel)}
-.ipad .screen{position:relative;width:100%;aspect-ratio:2064/2752;border-radius:calc(var(--w)*.0185);overflow:hidden;background:#000}
+.ipad .bezel{position:relative;border-radius:calc(var(--w)*.0425);background:#050506;padding:var(--bezel)}
+.ipad .screen{position:relative;width:100%;aspect-ratio:2752/2064;border-radius:calc(var(--w)*.014);overflow:hidden;background:#000}
 .ipad .screen img{position:absolute;inset:0;width:100%;height:100%;display:block}
 /* A faint sheen across the glass. */
 .ipad .screen::after{content:"";position:absolute;inset:0;pointer-events:none;
   background:linear-gradient(115deg,rgba(255,255,255,.07) 0%,rgba(255,255,255,0) 32%)}
-/* The front camera, in the middle of the right (landscape top) border. */
-.ipad .cam{position:absolute;z-index:1;top:50%;right:calc(var(--bezel)*.5);width:calc(var(--w)*.009);height:calc(var(--w)*.009);
-  transform:translate(50%,-50%);border-radius:50%;background:radial-gradient(circle at 40% 35%,#1d2a3a,#05070a 70%);
+/* The front camera, in the middle of the top border (the long edge). */
+.ipad .cam{position:absolute;z-index:1;left:50%;top:calc(var(--bezel)*.5);width:calc(var(--w)*.0068);height:calc(var(--w)*.0068);
+  transform:translate(-50%,-50%);border-radius:50%;background:radial-gradient(circle at 40% 35%,#1d2a3a,#05070a 70%);
   box-shadow:0 0 0 calc(var(--w)*.001) rgba(255,255,255,.06)}
-/* Buttons: top button on the top edge, volume on the right edge. */
+/* Buttons: the top button on the left edge, volume on the top edge. */
 .ipad .btn{position:absolute;border-radius:calc(var(--w)*.004)}
-.ipad .btn.t{top:calc(var(--w)*-.005);right:9%;width:6%;height:calc(var(--w)*.0075);
+.ipad .btn.t{top:calc(var(--w)*-.0038);width:3.2%;height:calc(var(--w)*.0058);
   background:linear-gradient(180deg,#8e8b86,#4a4846)}
-.ipad .btn.r{right:calc(var(--w)*-.005);width:calc(var(--w)*.0075);height:4.2%;
+.ipad .btn.l{left:calc(var(--w)*-.0038);top:9%;width:calc(var(--w)*.0058);height:6%;
   background:linear-gradient(90deg,#4a4846,#8e8b86 50%,#4a4846)}
