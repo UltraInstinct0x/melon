@@ -139,6 +139,16 @@ final class DemoSpaceDirectory: SpaceDirectory {
         ]
         splits = ["sp1": SplitLayout(id: "sp1", spaceId: "melon", tree: .split(vertical: false, children: [.leaf(tabId: "t3"), .leaf(tabId: "w2")], fractions: [0.5, 0.5]))]
         #if DEBUG
+        // `MELON_DEMO_LOOK=Name,icon,accent,accent2,glass+light+see=0.40` restyles the project Space (App Store screenshots
+        // show a different Space in each). `+` stands for a space: launch values in the scripted tour can't contain one.
+        if let look = ProcessInfo.processInfo.environment["MELON_DEMO_LOOK"]?.split(separator: ",").map(String.init),
+           look.count == 5, let i = spaces.firstIndex(where: { $0.id == "melon" }) {
+            spaces[i].name = look[0]; spaces[i].icon = look[1]
+            spaces[i].accent = look[2]; spaces[i].accent2 = look[3]
+            spaces[i].background = look[4].replacingOccurrences(of: "+", with: " ")
+        }
+        #endif
+        #if DEBUG
         // `MELON_DEMO_MANY=1`: a dozen more Spaces and dozens of tabs, to try the sidebar with a crowded account.
         if ProcessInfo.processInfo.environment["MELON_DEMO_MANY"] == "1" {
             let looks = ["glass dark noise=0.00 see=0.45", "glass light noise=0.00 see=0.40", "flat dark noise=0.20 see=0.50"]
