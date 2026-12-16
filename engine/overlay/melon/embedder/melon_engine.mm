@@ -529,8 +529,11 @@ constexpr char kTabLifecycleFeatures[] = "InfiniteTabsFreezing,WebContentsDiscar
 // AperitifHelpers (on by default since Chromium 157) launches children from " (Aperitif …)" helper apps, which the
 // framework doesn't ship yet: with it on, sandbox setup fails for every GPU/network child and the browser exits
 // ("GPU process isn't usable"). Children keep using the regular helpers, as in 156.
+// HttpsFirstDialogUi: "this site doesn't support HTTPS" as a tab-scoped dialog, which needs a Browser window to host it
+// (CHECK in TabDialogManager::CreateTabScopedDialog: opening such a site quit Melon). Off, Chromium shows the same
+// warning as a full-page interstitial. Windows and Linux turn it off in melon_desktop_delegate.cc.
 inline std::string DisabledFeatures() {
-  std::string f = "DialMediaRouteProvider,CalculateNativeWinOcclusion,AperitifHelpers";
+  std::string f = "DialMediaRouteProvider,CalculateNativeWinOcclusion,AperitifHelpers,HttpsFirstDialogUi";
   if (const char* c = getenv("MELON_CAST"); c && std::string(c) == "0") {
     f += ",MediaRouter";
   }
