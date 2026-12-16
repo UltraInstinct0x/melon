@@ -61,6 +61,7 @@ final class AppModel {
         // Any switch but an address-bar swipe drops a pending swipe run (its tab isn't moved up).
         didSet {
             if route != oldValue, !isSwipeSwitching { cancelSwipeRun() }
+            if let route, route != oldValue { rememberRoute(route) }
             // Opening what the other pane shows swaps them rather than showing it twice.
             if padSplitOn, route != nil, route == padOther { padOther = oldValue }
         }
@@ -282,6 +283,53 @@ final class AppModel {
             return
         }
         isDrawerPresented = true
+    }
+
+    // MARK: - The tab a Space was left on (iPad)
+
+    /// Per Space, what was on screen in it last. Synced tabs are also remembered between launches.
+    @ObservationIgnored private var lastRouteBySpace: [String: Route] = [:]
+    /// The route a Space switch just set, so a floating sidebar stays up while moving between Spaces.
+    @ObservationIgnored var padSpaceSwitchRoute: Route??
+    private static let lastTabsKey = "pad.lastTabBySpace"
+
+    private func rememberRoute(_ route: Route) {
+        let space: String?
+        var syncedId: String?
+        switch route {
+        case .web(.phone): space = Self.phoneSpaceId
+        case .web(.privateTab): space = Self.privateSpaceId
+        case .web(.synced(let id)), .tool(let id): space = directory.tab(id: id)?.spaceId; syncedId = id
+        case .notes(let id): space = id
+        }
+        guard let space else { return }
+        lastRouteBySpace[space] = route
+        guard let syncedId, !isDemo else { return }
+        var saved = (UserDefaults.standard.dictionary(forKey: Self.lastTabsKey) as? [String: String]) ?? [:]
+        saved[space] = syncedId
+        UserDefaults.standard.set(saved, forKey: Self.lastTabsKey)
+    }
+
+    /// The iPad moved to another Space: its most recent tab comes on screen (its first tab if none was used here yet,
+    /// its start page if it has none).
+    func padShowRecentTab(of spaceId: String) {
+        guard padLayout, !padCommandBar, spaceId == selectedSpaceId else { return }
+        if route != nil, activeSpaceId == spaceId { return }
+        let before = route
+        defer { padSpaceSwitchRoute = route != before ? .some(route) : nil }
+        if let last = lastRouteBySpace[spaceId] {
+            switch last {
+            case .web(let ref) where exists(ref): open(ref, touch: false); return
+            case .tool(let id):
+                if let tab = directory.tab(id: id), tab.spaceId == spaceId { open(synced: tab); return }
+            case .notes where spaceHasNotes(spaceId): openNotes(in: spaceId); return
+            default: break
+            }
+        }
+        let saved = (UserDefaults.standard.dictionary(forKey: Self.lastTabsKey) as? [String: String])?[spaceId]
+        if let saved, let tab = directory.tab(id: saved), tab.spaceId == spaceId { open(synced: tab); return }
+        if let ref = tabOrder(spaceId: spaceId).first { open(ref, touch: false); return }
+        route = nil
     }
 
     // MARK: - Tabs of a Space

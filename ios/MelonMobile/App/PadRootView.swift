@@ -68,7 +68,10 @@ struct PadRootView: View {
                 floating = size.width < Self.sideBySide
                 model.padFloating = floating
             }
-            .onChange(of: model.route) { _, _ in
+            .onChange(of: model.selectedSpaceId) { _, id in model.padShowRecentTab(of: id) }
+            .onChange(of: model.route) { _, new in
+                // A Space switch brought its tab up: the sidebar stays, to keep moving between Spaces.
+                if let switched = model.padSpaceSwitchRoute, switched == new { model.padSpaceSwitchRoute = nil; return }
                 // Choosing a tab from a popover puts the popover away.
                 withAnimation {
                     model.padPeek = false
