@@ -149,6 +149,13 @@ final class DemoSpaceDirectory: SpaceDirectory {
         }
         #endif
         #if DEBUG
+        // `MELON_DEMO_PAGE=w1,https://example.com,Page+title` points a demo web tab at another page.
+        if let page = ProcessInfo.processInfo.environment["MELON_DEMO_PAGE"]?.split(separator: ",").map(String.init),
+           page.count == 3, let i = allTabs.firstIndex(where: { $0.id == page[0] }) {
+            allTabs[i].content = .web(url: page[1]); allTabs[i].title = page[2].replacingOccurrences(of: "+", with: " ")
+        }
+        #endif
+        #if DEBUG
         // `MELON_DEMO_MANY=1`: a dozen more Spaces and dozens of tabs, to try the sidebar with a crowded account.
         if ProcessInfo.processInfo.environment["MELON_DEMO_MANY"] == "1" {
             let looks = ["glass dark noise=0.00 see=0.45", "glass light noise=0.00 see=0.40", "flat dark noise=0.20 see=0.50"]

@@ -205,7 +205,16 @@ nonisolated final class DemoSession: RemoteSession, @unchecked Sendable {
 nonisolated final class DemoTerminal: TerminalStream, @unchecked Sendable {
     let id = "demo-pty"
     let cols: Int, rows: Int
-    let scrollback = "\u{1B}[1;32m➜\u{1B}[0m  \u{1B}[1;36mmelon\u{1B}[0m git:(\u{1B}[31mmain\u{1B}[0m) ls\r\nREADME.md  core  docs  ios  macos\r\n\u{1B}[1;32m➜\u{1B}[0m  \u{1B}[1;36mmelon\u{1B}[0m "
+    let scrollback: String = {
+        #if DEBUG
+        // `MELON_DEMO_TERMINAL=/path/output.txt` (screenshots): the terminal opens on this file's text, ANSI colors included.
+        if let path = ProcessInfo.processInfo.environment["MELON_DEMO_TERMINAL"],
+           let text = try? String(contentsOfFile: path, encoding: .utf8) {
+            return text.replacingOccurrences(of: "\n", with: "\r\n")
+        }
+        #endif
+        return "\u{1B}[1;32m➜\u{1B}[0m  \u{1B}[1;36mmelon\u{1B}[0m git:(\u{1B}[31mmain\u{1B}[0m) ls\r\nREADME.md  core  docs  ios  macos\r\n\u{1B}[1;32m➜\u{1B}[0m  \u{1B}[1;36mmelon\u{1B}[0m "
+    }()
     private let lock = NSLock()
     private var continuation: AsyncStream<String>.Continuation?
 
