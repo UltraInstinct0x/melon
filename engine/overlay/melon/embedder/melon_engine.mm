@@ -101,6 +101,7 @@
 #include "content/public/browser/render_process_host.h"    // ending a hung page's renderer
 #include "content/public/browser/render_widget_host.h"
 #include "content/public/common/result_codes.h"
+#include "chrome/browser/file_system_access/chrome_file_system_access_permission_context.h"
 #include "chrome/browser/file_system_access/file_system_access_permission_request_manager.h"
 #include "chrome/browser/ui/unload_controller.h"        // keep an emptied host Browser alive
 #include "base/strings/string_split.h"
@@ -1055,6 +1056,34 @@ inline void ShowFileAccessPrompt(const FileSystemAccessPermissionRequestManager:
   PendingFileAccessPrompts()[request_id] = std::move(callback);
   NotifyPermissionRequest(base::SysUTF8ToNSString(request_id), base::SysUTF8ToNSString(request.origin.GetURL().spec()),
                           edit ? @"files-edit" : @"files-read", web_contents);
+}
+
+// A folder or file Chromium won't hand to a page (the home folder, system folders…). Chrome's dialog for it is a Views
+// dialog that Mode B draws off the window where it can't be reached (patch 0022): a sheet on the tab's window instead.
+inline void ShowRestrictedFileAccessDialog(
+    const url::Origin& origin,
+    bool is_directory,
+    base::OnceCallback<void(ChromeFileSystemAccessPermissionContext::SensitiveEntryResult)> callback,
+    content::WebContents* web_contents) {
+  using Result = ChromeFileSystemAccessPermissionContext::SensitiveEntryResult;
+  NSAlert* alert = [[NSAlert alloc] init];
+  alert.messageText = is_directory ? @"This folder can\u2019t be used" : @"This file can\u2019t be used";
+  alert.informativeText = is_directory
+      ? @"It contains system files or is protected (your home folder, for example). Choose a folder inside it or somewhere else."
+      : @"It is a system or protected file. Choose a different file.";
+  [alert addButtonWithTitle:is_directory ? @"Choose a Different Folder" : @"Choose a Different File"];
+  [alert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
+  auto shared = std::make_shared<base::OnceCallback<void(Result)>>(std::move(callback));
+  void (^answer)(NSModalResponse) = ^(NSModalResponse response) {
+    if (*shared) std::move(*shared).Run(response == NSAlertFirstButtonReturn ? Result::kTryAgain : Result::kAbort);
+  };
+  NSWindow* window = web_contents->GetNativeView().GetNativeNSView().window;
+  if (!window.visible) window = NSApp.keyWindow ?: NSApp.mainWindow;
+  if (window) {
+    [alert beginSheetModalForWindow:window completionHandler:answer];
+  } else {
+    answer(NSAlertSecondButtonReturn);
+  }
 }
 
 // Whether the request can be granted for this visit only (Chrome's "Allow this time": camera, microphone, location…),
@@ -6901,6 +6930,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // -respondToPermission:allow:. Pass nil to clear.
 - (void)setPermissionObserver:(void (^)(NSString* requestId, NSString* origin, NSString* kinds))handler {
   melon::g_permissionObserver = [handler copy];
+  ChromeFileSystemAccessPermissionContext::SetEmbedderRestrictedDialog(&melon::ShowRestrictedFileAccessDialog);
   FileSystemAccessPermissionRequestManager::SetEmbedderPrompt(melon::HasPermissionObserver() ? &melon::ShowFileAccessPrompt
                                                                                             : nullptr);
   NSLog(@"[MelonEngine] PERMISSION_OBSERVER %@", handler ? @"installed" : @"cleared");

@@ -1,0 +1,60 @@
+diff --git a/chrome/browser/file_system_access/chrome_file_system_access_permission_context.h b/chrome/browser/file_system_access/chrome_file_system_access_permission_context.h
+--- a/chrome/browser/file_system_access/chrome_file_system_access_permission_context.h
++++ b/chrome/browser/file_system_access/chrome_file_system_access_permission_context.h
+@@ -289,6 +289,16 @@
+                           const content::PathInfo& path_info,
+                           HandleType handle_type,
+                           AccessTrigger access_trigger) override;
++  // Melon (Mode B): the embedder says "this folder can't be used" with its own native dialog. Chrome's is a Views
++  // dialog that needs a BrowserView; without one it is drawn off the window and can't be reached. `is_directory`
++  // says what was picked. The callback must run once.
++  using EmbedderRestrictedDialog =
++      void (*)(const url::Origin& origin,
++               bool is_directory,
++               base::OnceCallback<void(SensitiveEntryResult)> callback,
++               content::WebContents* web_contents);
++  static void SetEmbedderRestrictedDialog(EmbedderRestrictedDialog dialog);
++
+   void ConfirmSensitiveEntryAccess(
+       const url::Origin& origin,
+       const content::PathInfo& path_info,
+diff --git a/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc b/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
+--- a/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
++++ b/chrome/browser/file_system_access/chrome_file_system_access_permission_context.cc
+@@ -208,6 +208,10 @@
+ constexpr char kDefaultNotAllowedMessage[] =
+     "Showing a file picker is not allowed.";
+ 
++// Melon: see SetEmbedderRestrictedDialog().
++ChromeFileSystemAccessPermissionContext::EmbedderRestrictedDialog
++    g_embedder_restricted_dialog = nullptr;
++
+ void ShowFileSystemAccessRestrictedDirectoryDialogOnUIThread(
+     content::GlobalRenderFrameHostId frame_id,
+     const url::Origin& origin,
+@@ -231,6 +235,12 @@
+     // Requested from a worker, or a no longer existing tab.
+     std::move(callback).Run(
+         ChromeFileSystemAccessPermissionContext::SensitiveEntryResult::kAbort);
++    return;
++  }
++
++  if (g_embedder_restricted_dialog) {
++    g_embedder_restricted_dialog(origin, handle_type == HandleType::kDirectory,
++                                 std::move(callback), web_contents);
+     return;
+   }
+ 
+@@ -2403,6 +2413,12 @@
+ #endif
+ }
+ 
++// static
++void ChromeFileSystemAccessPermissionContext::SetEmbedderRestrictedDialog(
++    EmbedderRestrictedDialog dialog) {
++  g_embedder_restricted_dialog = dialog;
++}
++
+ void ChromeFileSystemAccessPermissionContext::ConfirmSensitiveEntryAccess(
+     const url::Origin& origin,
+     const content::PathInfo& path_info,
