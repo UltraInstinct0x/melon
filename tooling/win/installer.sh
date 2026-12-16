@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Melon's Windows installer, from the zip package.sh made. Inno Setup runs on the test machine (install it there with
 # `winget install JRSoftware.InnoSetup`).
-#   tooling/win/package.sh && tooling/win/installer.sh      -> Melon-Setup-<arch>.exe beside the zip (not code signed)
+#   tooling/win/package.sh && tooling/win/installer.sh      -> Melon-Setup-<arch>.exe beside the zip (signed when MELON_WIN_SIGN_CREDENTIALS is set; the uninstaller is not)
 source "$(dirname "$0")/common.sh"
 OUTDIR="${MELON_PACKAGE_OUT:-$REPO/dist}"; ZIP="$OUTDIR/Melon-win-$ARCH.zip"
 [ -f "$ZIP" ] || die "no $ZIP (run package.sh first)"
@@ -21,4 +21,5 @@ if (-not \$iscc) { throw 'Inno Setup 6 is not installed on this machine' }
 if (\$LASTEXITCODE) { throw \"ISCC failed (\$LASTEXITCODE)\" }
 Remove-Item -Recurse -Force $W\\unzipped, $W\\package.zip"
 win_scp "$MELON_WIN_HOST:$HOME_ON_WIN/Melon-Setup.exe" "$OUTDIR/Melon-Setup-$ARCH.exe"
+[ -z "${MELON_WIN_SIGN_CREDENTIALS:-}" ] || "$WIN_TOOLS/sign.sh" "$OUTDIR/Melon-Setup-$ARCH.exe" >&2
 echo "$OUTDIR/Melon-Setup-$ARCH.exe"
