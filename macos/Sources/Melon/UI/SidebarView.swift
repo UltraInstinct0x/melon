@@ -4429,13 +4429,41 @@ final class SwitcherScroller {
     weak var view: NSScrollView?
     private var observer: NSObjectProtocol?
     private var onEdges: ((Bool, Bool) -> Void)?
+    private var wheelMonitor: Any?
 
-    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        if let wheelMonitor { NSEvent.removeMonitor(wheelMonitor) }
+    }
+
+    /// A vertical turn of the wheel (or vertical swipe) over the row scrolls it sideways; AppKit only does that with ⇧.
+    /// Sideways scrolls are the scroll view's own.
+    private func wheel(_ e: NSEvent) -> Bool {
+        guard let sv = view, let doc = sv.documentView, let window = sv.window, e.window === window,
+              !sv.isHiddenOrHasHiddenAncestor, abs(e.scrollingDeltaY) > abs(e.scrollingDeltaX),
+              !e.modifierFlags.contains(.control),
+              sv.bounds.contains(sv.convert(e.locationInWindow, from: nil)) else { return false }
+        if let content = window.contentView,
+           let hit = content.hitTest(content.superview?.convert(e.locationInWindow, from: nil) ?? e.locationInWindow),
+           !hit.isDescendant(of: sv), !sv.isDescendant(of: hit) { return false }
+        let clip = sv.contentView
+        let maxX = max(0, doc.frame.width - clip.bounds.width)
+        // A wheel without precise deltas counts in notches: about a tile each.
+        let delta = e.scrollingDeltaY * (e.hasPreciseScrollingDeltas ? 1 : 38)
+        clip.setBoundsOrigin(NSPoint(x: min(max(0, clip.bounds.origin.x - delta), maxX), y: clip.bounds.origin.y))
+        sv.reflectScrolledClipView(clip)
+        return true
+    }
 
     /// Follow `sv`'s scrolling: whether the row is at its start and at its end (where no fade is drawn), from the scroll
     /// view itself, so a scroll SwiftUI didn't make (a glide, a trackpad swipe) updates the fades too.
     func attach(_ sv: NSScrollView, edges: @escaping (Bool, Bool) -> Void) {
         onEdges = edges
+        if wheelMonitor == nil {
+            wheelMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+                self?.wheel(e) == true ? nil : e
+            }
+        }
         if view !== sv {
             if let observer { NotificationCenter.default.removeObserver(observer) }
             view = sv
