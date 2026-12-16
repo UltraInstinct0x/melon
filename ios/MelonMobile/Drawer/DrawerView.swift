@@ -207,7 +207,7 @@ struct SpacePage: View {
             .padding(.bottom, 24)
         }
         .scrollIndicators(.hidden)
-        .refreshable { await model.directory.refresh() }
+        .refreshable { Haptics.tap(); await model.directory.refresh() }
         .onChange(of: model.directory.folders(in: spaceId).map(\.id), initial: true) { _, ids in pruneFolds(ids) }
     }
 

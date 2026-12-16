@@ -116,6 +116,7 @@ final class WebPage: NSObject {
     }
 
     @objc private func pulledToRefresh(_ control: UIRefreshControl) {
+        Haptics.tap()
         reload()
         // The page's own progress takes over; the spinner goes once the reload is under way (or right away if it can't).
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak control] in control?.endRefreshing() }

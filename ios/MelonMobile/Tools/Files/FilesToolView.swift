@@ -125,7 +125,7 @@ private struct FolderView: View {
         .autocorrectionDisabled()
         .task(id: "\(searchRun) \(query)") { await search() }
         .onDisappear { let id = searchId; Task { await ctx.session.searchStop(spaceId: ctx.spaceId, id: id) } }
-        .refreshable { await load() }
+        .refreshable { Haptics.tap(); await load() }
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarTitleMenu {

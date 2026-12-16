@@ -173,7 +173,11 @@ final class PageSwipeController: NSObject {
 
     private var reduceMotion: Bool { UIAccessibility.isReduceMotionEnabled }
 
+    /// Past the point where letting go steps: a tap on reaching it, a tick on coming back.
+    private var armed = false
+
     private func start(_ step: PageSwipe.Step) {
+        armed = false
         guard let wv = webView, let container = wv.superview else { return }
         removeCover()
         isMoving = true
@@ -236,6 +240,10 @@ final class PageSwipeController: NSObject {
         let w = wv.bounds.width
         let p = PageSwipe.progress(dx: dx, width: w, step: step)
         let armed = PageSwipe.isArmed(dx: dx, width: w, step: step)
+        if armed != self.armed {
+            self.armed = armed
+            armed ? Haptics.tap() : Haptics.select()
+        }
         if reduceMotion {
             o.chevron?.place(x: step == .back ? 40 : w - 40, y: wv.bounds.midY)
             o.chevron?.alpha = min(1, p / PageSwipe.commitFraction)
@@ -263,7 +271,8 @@ final class PageSwipeController: NSObject {
 
     private func commit(_ step: PageSwipe.Step, velocity: CGFloat) {
         guard let wv = webView, let o = overlay else { return reset() }
-        Haptics.tap()
+        // A flick steps without having reached the point that taps.
+        if !armed { Haptics.tap() }
         // The page being left gets its picture too, for swiping the other way later.
         captureCurrentPage()
         let w = wv.bounds.width

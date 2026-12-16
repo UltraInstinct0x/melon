@@ -141,7 +141,7 @@ struct GitToolView: View {
                 StateView(symbol: "arrow.triangle.branch", title: "No Repository", message: e, actionTitle: "Try Again") { Task { await model.refresh() } }
             }
         }
-        .refreshable { await model.refresh() }
+        .refreshable { Haptics.tap(); await model.refresh() }
         .navigationDestination(for: GitDiffTarget.self) { t in GitDiffView(ctx: ctx, target: t).spacesButtonBesideBack() }
         .toolbar {
             ToolbarItem(placement: .bottomBar) {
