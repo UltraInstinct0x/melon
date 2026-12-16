@@ -6943,6 +6943,7 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 - (void)setPermissionViewObserver:(void (^)(NSString* requestId, NSString* origin, NSString* kinds,
                                             NSView* view))handler {
   melon::g_permissionViewObserver = [handler copy];
+  ChromeFileSystemAccessPermissionContext::SetEmbedderRestrictedDialog(&melon::ShowRestrictedFileAccessDialog);
   FileSystemAccessPermissionRequestManager::SetEmbedderPrompt(melon::HasPermissionObserver() ? &melon::ShowFileAccessPrompt
                                                                                             : nullptr);
   NSLog(@"[MelonEngine] PERMISSION_VIEW_OBSERVER %@", handler ? @"installed" : @"cleared");
