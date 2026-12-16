@@ -23,19 +23,25 @@ phone frame. The captures go in `captures/phone/<n>.png`: the iPhone 18 Pro Max 
 
 ## App Store images (iPad)
 
-`appstore-ipad.html#<1-6>` + `appstore-ipad.sh` render the iPad twins (2752×2064, the 13" iPad size in landscape) to
-`assets/promo/appstore-ipad-<n>.png`: same wallpapers, type and order, a different Space look in each, in an iPad Pro frame (`ipad.css`). The captures go
-in `captures/ipad/<n>.png`, from the iPad Pro 13-inch simulator in landscape (`rotate left` after each launch), dark appearance, sidebar shown, driven by
-`ScriptedTour.swift`. From a fresh install (so no history shows), each one is a `launch MELON_DEMO=1` with:
+`appstore-ipad.sh` renders the iPad twins of the same six slides in both orientations, in an iPad Pro frame (`ipad.css`):
+landscape (2752×2064) to `assets/promo/appstore-ipad-<n>.png` and portrait (2064×2752) to `assets/promo/appstore-ipad-portrait-<n>.png`.
+`appstore-ipad.html#<1-6>` previews a landscape slide, `#<1-6>p` a portrait one.
+
+The captures go in `captures/ipad/<n>.png` and `captures/ipad-portrait/<n>.png`, from the iPad Pro 13-inch simulator driven by
+`ScriptedTour.swift` (`rotate left` or `rotate portrait` after each launch), from a fresh install so no history shows. Every slide has a
+selected tab that fits its headline and its own Space look. Each one is a `launch MELON_DEMO=1` with:
 
 | # | Screen | Launch |
 |---|---|---|
-| 1 | melon.surf | `MELON_DEMO_URL=https://melon.surf` |
+| 1 | melon.surf, red Space | `MELON_DEMO_TAB=w1 MELON_DEMO_PAGE=w1,https://melon.surf,Melon` |
 | 2 | Files, green light Space (`simctl ui <udid> appearance light` for this one) | `MELON_DEMO_TAB=t5 MELON_DEMO_LOOK=Website,🌿,4E9A72,8CC4A0,glass+light+noise=0.00+see=0.40` |
-| 3 | An agent conversation, teal Space | `MELON_DEMO_TAB=t1 MELON_DEMO_AGENT=markdown MELON_DEMO_LOOK=Atlas,🛰️,2F8F9D,6FC0C9,glass+dark+noise=0.00+see=0.45` |
-| 4 | New tab, Jump back in (capture it first: visited pages show up here), amber Space with grain | `MELON_DEMO_SPACE=melon MELON_DEMO_LOOK=Launch,🚀,C2853E,E0AE6E,flat+dark+noise=0.20+see=0.50` |
-| 5 | Wikipedia in the light Research Space | `MELON_DEMO_TAB=w6`, then `tap Page options`, `tap Request Desktop Site` (retake if Wikipedia shows a donation banner) |
-| 6 | Private browsing | as 1, then `tap Page options`, `tap New Private Tab` |
+| 3 | An agent conversation with the sidebar hidden, teal Space | `MELON_DEMO_TAB=t1 MELON_DEMO_AGENT=markdown MELON_DEMO_LOOK=Atlas,🛰️,2F8F9D,6FC0C9,glass+dark+noise=0.00+see=0.45` |
+| 4 | A terminal, amber Space with grain | `MELON_DEMO_TAB=t3 MELON_DEMO_TERMINAL=<absolute path to ipad-terminal.txt> MELON_DEMO_PAGE=w2,https://vite.dev,Vite MELON_DEMO_LOOK=Launch,🚀,C2853E,E0AE6E,flat+dark+noise=0.20+see=0.50` |
+| 5 | Space Settings with the connection route and latency, blue light Space | `MELON_DEMO_TAB=t2 MELON_DEMO_LOOK=Infra,🔐,4F6FB0,8AA2D8,glass+light+noise=0.00+see=0.40`, then `tap Infra options`, `tap Space Settings` |
+| 6 | A private tab on a map | as 1, then `tap Page options`, `tap New Private Tab`, `tap Address, empty`, `type www.openstreetmap.org/#map=11/32.75/-16.98\n`, `tap dismiss popup` |
+
+The sidebar is remembered per orientation (shown by default in landscape, hidden in portrait): take 3 while it is hidden
+(last in landscape after `tap Hide sidebar`, first in portrait) and the rest after `tap Show sidebar`.
 
 ## Taking the screenshots
 

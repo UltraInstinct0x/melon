@@ -1,0 +1,22 @@
+[1;32m➜[0m  [1;36mmelon[0m git:([31mmain[0m) npm test
+
+ [32m✓[0m auth/form.test.ts [90m(6)[0m
+ [32m✓[0m server/limit.test.ts [90m(9)[0m
+ [32m✓[0m sync/vault.test.ts [90m(14)[0m
+ [32m✓[0m tabs/strip.test.ts [90m(11)[0m
+
+ Tests  [1;32m40 passed[0m [90m(40)[0m
+ Time   1.82s
+
+[1;32m➜[0m  [1;36mmelon[0m git:([31mmain[0m) git log --oneline -4
+[33m9c41e2a[0m Rate limit the login route
+[33m5b7d0f3[0m Fix the tab strip
+[33me18a6c9[0m Faster sidebar drag
+[33m07f2b4d[0m Sync Spaces end to end
+
+[1;32m➜[0m  [1;36mmelon[0m git:([31mmain[0m) npm run dev
+
+  [1;35mVITE[0m ready in [1m312 ms[0m
+
+  [32m➜[0m  Local:   [36mhttp://localhost:5173/[0m
+  [32m➜[0m  Network: [36mhttp://192.168.1.24:5173/[0m

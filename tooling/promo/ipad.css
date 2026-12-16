@@ -1,4 +1,4 @@
-/* An iPad Pro 13" for the App Store images, drawn to its proportions (1376 x 1032 pt screen, held in landscape): a thin
+/* An iPad Pro 13" for the App Store images, drawn to its proportions (1376 x 1032 pt screen; landscape by default, portrait under body.portrait): a thin
    aluminium band, an even black border, the camera on the long edge, the top button and the volume buttons.
    Size it with --w (the device width); everything else follows. */
 .ipad{--w:2060px;--edge:calc(var(--w)*.005);--bezel:calc(var(--w)*.0235);
@@ -23,4 +23,13 @@
 .ipad .btn.t{top:calc(var(--w)*-.0038);width:3.2%;height:calc(var(--w)*.0058);
   background:linear-gradient(180deg,#8e8b86,#4a4846)}
 .ipad .btn.l{left:calc(var(--w)*-.0038);top:9%;width:calc(var(--w)*.0058);height:6%;
+  background:linear-gradient(90deg,#4a4846,#8e8b86 50%,#4a4846)}
+
+/* Held in portrait (body.portrait): same device turned, so the camera is on the right border, the top button on the top edge and volume on the right. */
+.portrait .ipad{--edge:calc(var(--w)*.0065);--bezel:calc(var(--w)*.031);border-radius:calc(var(--w)*.062)}
+.portrait .ipad .bezel{border-radius:calc(var(--w)*.056)}
+.portrait .ipad .screen{aspect-ratio:2064/2752;border-radius:calc(var(--w)*.0185)}
+.portrait .ipad .cam{left:auto;top:50%;right:calc(var(--bezel)*.5);width:calc(var(--w)*.009);height:calc(var(--w)*.009);transform:translate(50%,-50%)}
+.portrait .ipad .btn.t{top:calc(var(--w)*-.005);right:9%;width:6%;height:calc(var(--w)*.0075)}
+.portrait .ipad .btn.r{right:calc(var(--w)*-.005);width:calc(var(--w)*.0075);height:4.2%;
   background:linear-gradient(90deg,#4a4846,#8e8b86 50%,#4a4846)}
