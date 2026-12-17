@@ -19,7 +19,9 @@ done
 # build machine runs Windows (they do not apply to a Mac cross-build's checkout).
 UC_WIN="$WIN_ROOT/uc-windows"
 VERSION=$(cat "$UC/chromium_version.txt")
-[ -d "$UC_WIN" ] || git clone -q --depth 1 -b "$VERSION-1.1" \
+# A point release (UC_CHROMIUM_VERSION) uses the Windows patches of the tag it sits on.
+UC_WIN_TAG="$(sed -n 's/^UC_MACOS_REF="\(.*\)"$/\1/p' "$REPO/engine/config.env")"
+[ -d "$UC_WIN" ] || git clone -q --depth 1 -b "$UC_WIN_TAG" \
   https://github.com/ungoogled-software/ungoogled-chromium-windows.git "$UC_WIN"
 while read -r patch; do
   case "$patch" in

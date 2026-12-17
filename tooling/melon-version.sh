@@ -26,6 +26,10 @@ chromium() {
   if [ -n "$UC_DIFF" ]; then
     CHROMIUM="$(basename "$UC_DIFF" .diff)"
   fi
+  # A point release over the tag's patches.
+  local POINT
+  POINT="$(sed -n 's/^UC_CHROMIUM_VERSION="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$ROOT/engine/config.env" | head -1)"
+  [ -z "$POINT" ] || CHROMIUM="$POINT"
   if ! [[ "$CHROMIUM" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     # UC_MACOS_REF=latest/default: fall back to what the checkout says.
     CHROMIUM="$(tr -d '[:space:]' < "$ROOT/engine/ungoogled-chromium-macos/ungoogled-chromium/chromium_version.txt" 2>/dev/null || true)"

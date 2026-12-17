@@ -100,7 +100,8 @@ for pkg in third_party/node/node_modules/@typescript-eslint/*/; do
   fi
 done
 # Build gn, build bindgen (ungoogled needs it) + Crubit, then generate the build.
-./tools/gn/bootstrap/bootstrap.py -o out/Default/gn --skip-generate-buildfiles
+# Without CXX, 159's gn bootstrap fetches its own pinned clang, which can't build or link it here (as upstream's build.sh).
+CXX=clang++ ./tools/gn/bootstrap/bootstrap.py -o out/Default/gn --skip-generate-buildfiles
 ./tools/rust/build_bindgen.py --skip-test
 # Since 157 upstream also builds Crubit's cc_bindings_from_rs (flags.macos.gn sets rust_crubit_root to it).
 [ -x "$HM/build_crubit.sh" ] && "$HM/build_crubit.sh"

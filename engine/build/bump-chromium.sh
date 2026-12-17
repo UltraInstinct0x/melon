@@ -51,8 +51,8 @@ export UC_MACOS_REF="$TAG"
 # A ref ahead of the macOS release (UC_REF + UC_MACOS_DIFF) belongs to the previous macOS ref: an official macOS
 # release replaces it. To run ahead again, set both by hand (see the updating-chromium skill, "ahead of macOS").
 if [ "${KEEP_UC_REF:-0}" != 1 ]; then
-  perl -pi -e 's/^UC_REF=.*/UC_REF=""/; s/^UC_MACOS_DIFF=.*/UC_MACOS_DIFF=""/' config.env
-  export UC_REF="" UC_MACOS_DIFF=""
+  perl -pi -e 's/^UC_REF=.*/UC_REF=""/; s/^UC_MACOS_DIFF=.*/UC_MACOS_DIFF=""/; s/^UC_CHROMIUM_VERSION=.*/UC_CHROMIUM_VERSION=""/' config.env
+  export UC_REF="" UC_MACOS_DIFF="" UC_CHROMIUM_VERSION=""
 fi
 
 if [ "$SKIP_SYNC" = 0 ]; then

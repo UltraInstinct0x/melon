@@ -16,7 +16,7 @@ mkdir -p "$OUT"
 sed -e 's/^target_cpu *= *.*/target_cpu = "x64"/' -e "s#//out/Default/#//out/$OUT_NAME/#g" -e "s#$ARM/#$OUT/#g" "$ARM/args.gn" > "$OUT/args.gn"
 mkdir -p "$OUT/sdk"
 [ -e "$OUT/sdk/xcode_links" ] || cp -a "$ARM/sdk/xcode_links" "$OUT/sdk/xcode_links"
-[ -e "$OUT/metal-toolchain" ] || cp -a "$ARM/metal-toolchain" "$OUT/metal-toolchain"
+[ -e "$OUT/metal-toolchain" ] || [ ! -e "$ARM/metal-toolchain" ] || cp -a "$ARM/metal-toolchain" "$OUT/metal-toolchain"
 # The x86_64 Rust std (the toolchain itself is the arm64 host's).
 # Unpacking replaces third_party/rust-toolchain, which drops the two tools built on top of it: put them back.
 RT="$SRC/third_party/rust-toolchain"
@@ -28,5 +28,11 @@ KEEP=$(mktemp -d)
 [ ! -x "$KEEP/cc_bindings_from_rs" ] || { mkdir -p "$RT/crubit/bin"; cp "$KEEP/cc_bindings_from_rs" "$RT/crubit/bin/"; }
 rm -rf "$KEEP"
 cd "$SRC"
+# The arm64 resources bring only the arm64 PGO profile; the Intel one is named in chrome/build/mac.pgo.txt.
+PROF="$(tr -d '[:space:]' < chrome/build/mac.pgo.txt)"
+if [ ! -s "chrome/build/pgo_profiles/$PROF" ]; then
+  curl -fsSL -o "chrome/build/pgo_profiles/$PROF.part" "https://storage.googleapis.com/chromium-optimization-profiles/pgo_profiles/$PROF"
+  mv "chrome/build/pgo_profiles/$PROF.part" "chrome/build/pgo_profiles/$PROF"
+fi
 "$ARM/gn" gen "out/$OUT_NAME" --fail-on-unused-args
 echo "==> Configured out/$OUT_NAME (x64)"

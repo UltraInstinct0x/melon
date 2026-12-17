@@ -5012,7 +5012,8 @@ class MelonDevToolsDelegate : public DevToolsUIBindings::Delegate,
     }
   }
 
-  void OpenInNewTab(const std::string& url) override {}
+  void OpenInNewTab(const std::string& url,
+                    const std::optional<std::string>& initiator_id) override {}
   void OpenSearchResultsInNewTab(const std::string& query) override {}
   void SetWhitelistedShortcuts(const std::string& message) override {}
   void SetEyeDropperActive(bool active) override {}

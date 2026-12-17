@@ -14,17 +14,3 @@ diff --git a/chrome/browser/ui/webui/settings/settings_clear_browsing_data_handl
    ui::ElementTracker::GetFrameworkDelegate()->NotifyCustomEvent(browser_element,
                                                                  event_type);
  }
-diff --git a/chrome/browser/ui/webui/settings/settings_utils.cc b/chrome/browser/ui/webui/settings/settings_utils.cc
---- a/chrome/browser/ui/webui/settings/settings_utils.cc
-+++ b/chrome/browser/ui/webui/settings/settings_utils.cc
-@@ -50,7 +50,9 @@
-   ui::TrackedElement* const browser_element =
-       ui::ElementTracker::GetElementTracker()->GetUniqueElement(
-           kBrowserViewElementId, context);
--  CHECK(browser_element);
-+  if (!browser_element) {  // Melon (Mode B): no BrowserView.
-+    return;
-+  }
-   ui::ElementTracker::GetFrameworkDelegate()->NotifyCustomEvent(browser_element,
-                                                                 event_type);
- }

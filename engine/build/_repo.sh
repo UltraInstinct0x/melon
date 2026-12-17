@@ -33,6 +33,10 @@ checkout_uc() {
     ( cd "$UC_MACOS_DIR/ungoogled-chromium" && { git cat-file -e "$UC_REF^{commit}" 2>/dev/null || git fetch --tags origin; } \
       && git checkout -f -q "$UC_REF" )
   fi
+  if [ -n "${UC_CHROMIUM_VERSION:-}" ]; then
+    echo "==> Chromium $UC_CHROMIUM_VERSION (point release over the tag's patches)"
+    printf '%s\n' "$UC_CHROMIUM_VERSION" > "$UC_MACOS_DIR/ungoogled-chromium/chromium_version.txt"
+  fi
   if [ -n "${UC_MACOS_DIFF:-}" ]; then
     echo "==> applying $UC_MACOS_DIFF to ungoogled-chromium-macos"
     git -C "$UC_MACOS_DIR" apply --whitespace=nowarn "$PWD/$UC_MACOS_DIFF"

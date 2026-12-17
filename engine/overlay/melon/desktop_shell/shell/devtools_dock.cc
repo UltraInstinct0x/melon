@@ -68,7 +68,7 @@ class Delegate : public DevToolsUIBindings::Delegate,
   void ActivateWindow() override {}
   void Inspect(scoped_refptr<content::DevToolsAgentHost>) override {}
   void InspectElementCompleted() override {}
-  void OpenInNewTab(const std::string&) override {}
+  void OpenInNewTab(const std::string&, const std::optional<std::string>&) override {}
   void OpenSearchResultsInNewTab(const std::string&) override {}
   void SetWhitelistedShortcuts(const std::string&) override {}
   void SetEyeDropperActive(bool) override {}
