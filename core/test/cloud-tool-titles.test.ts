@@ -73,3 +73,12 @@ test("two devices that disagree settle after one write instead of taking turns",
   }
   assert.equal(writes(), 1);
 });
+
+test("a page's address is not a name: the tool's name replaces it, and it replaces nothing", () => {
+  const { A, B } = account("melon://notes/?note=n_1", "notes");
+  assert.equal(A.shows("Notes"), "Notes");
+  const c = account("Fix the login bug");
+  c.A.shows("Fix the login bug");
+  assert.equal(c.A.shows("melon://agents/?run=r"), "Fix the login bug");
+  assert.equal(B.shows("Notes"), "Notes");
+});

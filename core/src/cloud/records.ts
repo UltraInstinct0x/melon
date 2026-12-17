@@ -87,9 +87,10 @@ const TITLE_EVERY_MS = 30_000;
 /** A title that only repeats the address: what a page shows before it has named itself. */
 const unnamed = (title: unknown, url: unknown) => !title || (typeof title === "string" && typeof url === "string" && /[./]/.test(title) && url.includes(title.replace(/\/$/, "")));
 
-/** A tool's own name, which its tab shows until it knows what it holds (and again while its page loads). */
+/** A tool's own name, which its tab shows until it knows what it holds (and again while its page loads), or its page's address, shown before the page has set a title. */
+const toolAddress = (title: unknown) => typeof title === "string" && /^melon:\/\//i.test(title);
 const TOOL_NAMES = new Set(["Terminal", "Agent", "Editor", "Files", "Git", "Notes", "Tasks", "Search", "Activity", "Melon", "New Tab"]);
-const genericToolTitle = (title: unknown) => typeof title !== "string" || !title || TOOL_NAMES.has(title) || title.startsWith("Agent · ");
+const genericToolTitle = (title: unknown) => typeof title !== "string" || !title || TOOL_NAMES.has(title) || title.startsWith("Agent · ") || toolAddress(title);
 
 const TOOL_PLACE = ["sid", "runId", "path", "params"] as const;
 const placeOf = (col: keyof BrowserRows, d: RecordData) => (col === "tabs" ? String(d.url ?? "") : canon(TOOL_PLACE.map((k) => d[k] ?? null)));
@@ -110,7 +111,10 @@ function ownPage(col: keyof BrowserRows, key: string, d: RecordData, prior: Reco
       (col === "tabs" && unnamed(prior.title, prior.url) && !unnamed(title, d.url));
     if (col === "tooltabs") {
       // Whichever device learns the session's name fills it in, and a tool's own name never replaces it.
-      if (genericToolTitle(title)) named &&= genericToolTitle(prior.title);
+      // An address is never written, and anything a tool calls itself replaces one.
+      if (toolAddress(title)) named = false;
+      else if (toolAddress(prior.title)) named = true;
+      else if (genericToolTitle(title)) named &&= genericToolTitle(prior.title);
       else if (genericToolTitle(prior.title)) named = true;
       // A conversation renamed while this device showed the agreed name. A device showing some older name says nothing.
       else if (d.kind === "agents" && had?.page === page && had.title === prior.title) named = true;

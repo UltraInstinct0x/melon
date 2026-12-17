@@ -153,6 +153,10 @@ struct TabInfo: Identifiable, Equatable {
     /// The title to show in chrome: a user rename wins, else the page/tool title.
     var displayTitle: String {
         if let c = customTitle, !c.isEmpty { return c }
+        // A mini app that hasn't named itself yet (or was saved before it did) goes by its own name, never its address.
+        if kind == .tool, CloudSync.isToolAddress(title), let tool = URLComponents(string: title)?.host, !tool.isEmpty {
+            return ["agents": "Agent", "videostudio": "Recording"][tool] ?? tool.capitalized
+        }
         return title.isEmpty ? "New Tab" : title
     }
 }
@@ -2426,7 +2430,9 @@ final class BrowserModel: ObservableObject {
             if merged.syncedURL != nil, urlChanged { merged.syncedURL = nil; merged.syncedTitle = nil }
             merged.url = info.url
             // A tool's page calls itself "Agent" or "Terminal" while it loads: the tab keeps the name it has until then.
-            if info.kind != .tool || urlChanged || !CloudSync.isToolName(info.title) || CloudSync.isToolName(merged.title) {
+            // Its address, reported before even that, doesn't replace a name either.
+            let onlyAddress = !urlChanged && CloudSync.isToolAddress(info.title) && !merged.title.isEmpty && !CloudSync.isToolAddress(merged.title)
+            if info.kind != .tool || urlChanged || !CloudSync.isToolName(info.title) || (CloudSync.isToolName(merged.title) && !onlyAddress) {
                 merged.title = info.title
             }
         }

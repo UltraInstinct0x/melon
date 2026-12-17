@@ -799,7 +799,7 @@ export function canSplitPane(state: TabsState, id: string, edge: PaneEdge): bool
 
 const TOOL_NAMES = new Set(["Terminal", "Agent", "Editor", "Files", "Git", "Notes", "Tasks", "Search", "Activity", "Melon", "New Tab"]);
 
-/** Whether a tool tab's title is only the tool's own name (or nothing), rather than its session's. */
+/** Whether a tool tab's title is only the tool's own name (or nothing, or the page's address before it has a title), rather than its session's. */
 export function isToolName(url: string, title: string): boolean {
-  return /^melon:/i.test(url) && (!title || TOOL_NAMES.has(title) || title.startsWith("Agent · "));
+  return /^melon:/i.test(url) && (!title || TOOL_NAMES.has(title) || title.startsWith("Agent · ") || /^melon:\/\//i.test(title));
 }

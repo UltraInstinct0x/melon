@@ -277,3 +277,12 @@ test("a link opened from a Favorite or Pinned tab starts the Space's list", () =
   const order = next.tabs.map((t) => t.id);
   assert.ok(order.indexOf("x") < order.indexOf("a") && order.indexOf("x") < order.indexOf("b"));
 });
+
+test("a mini app that reported its address while loading takes its name once it has one", () => {
+  const url = "melon://notes/?note=n_1";
+  const loading = run(open("n", { url }), { type: "update", id: "n", url, title: url } as TabsAction);
+  const named = reduce(loading, { type: "update", id: "n", url, title: "Notes" } as TabsAction);
+  assert.equal(named.tabs[0].title, "Notes");
+  const reloading = reduce(run(open("a", { url: "melon://agents/?run=r" }), { type: "update", id: "a", url: "melon://agents/?run=r", title: "Fix the login bug" } as TabsAction), { type: "update", id: "a", url: "melon://agents/?run=r", title: "melon://agents/?run=r" } as TabsAction);
+  assert.equal(reloading.tabs[0].title, "Fix the login bug");
+});
