@@ -4267,13 +4267,13 @@ void Notifier::Show(const std::string& title, const std::string& body, base::Wea
         message_center::NOTIFICATION_TYPE_SIMPLE, "melon.notify." + base::NumberToString(++count), base::UTF8ToUTF16(title),
         base::UTF8ToUTF16(body), ui::ImageModel::FromImageSkia(AppIcon()), std::u16string(), GURL(),
         message_center::NotifierId(), message_center::RichNotificationData(), new message_center::NotificationDelegate());
-    // The system bridge refuses the TRANSIENT type (the in-app message center shows those), so a type nothing else uses on
-    // Linux carries it, with a handler that ignores clicks and closes.
+    // The system bridge refuses the TRANSIENT type (the in-app message center shows those), so a type nothing registers here
+    // (Safe Browsing's own, which this build leaves out) carries it, with a handler that ignores clicks and closes.
     auto* service = NotificationDisplayServiceImpl::GetForProfile(from->ShellProfile());
-    if (!service->GetNotificationHandler(NotificationHandler::Type::NEARBY_SHARE)) {
-      service->AddNotificationHandler(NotificationHandler::Type::NEARBY_SHARE, std::make_unique<NotificationHandler>());
+    if (!service->GetNotificationHandler(NotificationHandler::Type::TAILORED_SECURITY)) {
+      service->AddNotificationHandler(NotificationHandler::Type::TAILORED_SECURITY, std::make_unique<NotificationHandler>());
     }
-    service->Display(NotificationHandler::Type::NEARBY_SHARE, notification, nullptr);
+    service->Display(NotificationHandler::Type::TAILORED_SECURITY, notification, nullptr);
     LOG(INFO) << "[Melon] notification shown: " << title;
     return;
   }
