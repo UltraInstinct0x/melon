@@ -11,7 +11,7 @@ A signed file is cached under the SHA-256 of the unsigned file and a hash of the
 timestamp authority, jsign version). A cached file is used only after checking that it is the same program with our
 signature and a timestamp on it. Credentials come from MELON_WIN_SIGN_CREDENTIALS and are only read when Azure is needed.
 """
-import concurrent.futures as cf, datetime, hashlib, json, math, os, re, shutil, struct, subprocess, sys, time, urllib.parse, urllib.request
+import concurrent.futures as cf, datetime, hashlib, json, math, os, re, shutil, struct, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 JSIGN_VERSION = "7.7"
@@ -153,11 +153,19 @@ def jsign_jar():
 def azure_token():
     c = creds()
     data = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": c["clientId"], "client_secret": c["clientSecret"], "scope": "https://codesigning.azure.net/.default"}).encode()
-    try:
-        with urllib.request.urlopen(f"https://login.microsoftonline.com/{c['tenantId']}/oauth2/v2.0/token", data, timeout=30) as r:
-            return json.load(r)["access_token"]
-    except OSError as e:
-        die(f"Azure sign-in failed, has the client secret expired? ({e})")
+    for attempt in range(6):  # a build that took hours shouldn't fail on a moment without network
+        try:
+            with urllib.request.urlopen(f"https://login.microsoftonline.com/{c['tenantId']}/oauth2/v2.0/token", data, timeout=30) as r:
+                return json.load(r)["access_token"]
+        except urllib.error.HTTPError as e:
+            if e.code < 500: die(f"Azure refused the sign-in, has the client secret expired? ({e})")
+            err = e
+        except OSError as e:
+            err = e
+        if attempt < 5:
+            print(f"    Azure sign-in failed ({err}); trying again in 30 s", flush=True)
+            time.sleep(30)
+    die(f"Azure sign-in failed ({err})")
 
 def sign_files(paths):
     """Signs `paths` in place, from the cache where possible. Returns (signed by Azure, reused from the cache)."""
