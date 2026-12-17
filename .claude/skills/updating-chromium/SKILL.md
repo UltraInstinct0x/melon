@@ -255,3 +255,15 @@ ungoogled-chromium tagged 158.0.8127.36-1 before ungoogled-chromium-macos releas
   prompts via `--melon-test-perm <page>` (logs `requests=… shown=… panel=`); tool tabs via `--melon-test-tools a,b`;
   context menus via `--melon-test-ctxmenu`. A fresh support dir imports old `DiagnosticReports/Melon-*.ips` on first
   launch ("Melon quit unexpectedly" banner): check the report times before suspecting the new build.
+
+## Lessons from the 158 → 159 bump
+
+- **Point releases:** when the stable patch version is newer than the ungoogled-chromium-macos tag, pin the tag in
+  `UC_MACOS_REF` and set `UC_CHROMIUM_VERSION` in `config.env` to the exact version. The Windows patches come from the
+  tag, not the point release.
+- `tools/gn/bootstrap/bootstrap.py` needs the system compiler (`CXX=clang++`, as upstream's build.sh does).
+- The Intel build needs its own PGO profile (named in `chrome/build/mac.pgo.txt`); `26-configure-x64.sh` downloads it.
+- **Overlay API breaks at M159:** DevTools `OpenInNewTab` gained an `initiator_id`; the find bar gained
+  `IsMatchCase`/`SetMatchCase`. Patch 0021 lost its `settings_utils.cc` hunk (null checks are upstream now).
+- **Compile every platform before calling it done:** `--check` on macOS doesn't see Linux-only code.
+  `NotificationHandler::Type::NEARBY_SHARE` was removed and only the Linux shell used it.
