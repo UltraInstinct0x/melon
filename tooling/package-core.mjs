@@ -150,6 +150,13 @@ else {
   // Windows can't count on unpacking symlinks: a flat node_modules there.
   const linker = os === "windows" ? ["--config.node-linker=hoisted"] : [];
   run("pnpm", ["--filter", "@melon/core", ...linker, "deploy", "--prod", join(stage, "app")], { cwd: root });
+  // `pnpm deploy` exits 0 when the registry can't be reached, having left out whatever it couldn't download.
+  const wanted = ["core", "packages/agent-adapters"].flatMap((p) => Object.entries(JSON.parse(readFileSync(join(root, p, "package.json"), "utf8")).dependencies ?? {}));
+  const store = join(stage, "app", "node_modules", ".pnpm");
+  const stored = existsSync(store) ? readdirSync(store) : [];
+  const absent = wanted.filter(([dep, range]) => !range.startsWith("workspace:")
+    && !existsSync(join(stage, "app", "node_modules", dep, "package.json")) && !stored.some((d) => d.startsWith(`${dep.replace("/", "+")}@`))).map(([dep]) => dep);
+  if (absent.length) throw new Error(`pnpm deploy left out ${absent.join(", ")} (no network?)`);
   // Leftovers of earlier packaging runs that sit in core/dist (and so were deployed with it) are no part of the runtime.
   const deployedDist = join(stage, "app", "dist");
   if (existsSync(deployedDist)) for (const f of readdirSync(deployedDist)) if (f.startsWith(".pack-")) rmSync(join(deployedDist, f), { recursive: true, force: true });
