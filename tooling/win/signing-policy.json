@@ -22,7 +22,7 @@
     { "action": "sign", "why": "installer script", "match": ["install.ps1"] },
     { "action": "sign", "why": "the browser and its helper processes",
       "match": ["Melon/chrome.exe", "Melon/chrome_proxy.exe", "Melon/chrome_pwa_launcher.exe", "Melon/notification_helper.exe"] },
-    { "action": "sign", "why": "the browser's main libraries", "match": ["Melon/chrome.dll", "Melon/chrome_elf.dll"] },
+    { "action": "sign", "why": "the browser's main libraries", "match": ["Melon/chrome.dll", "Melon/chrome_elf.dll", "Melon/chrome_wer.dll"] },
     { "action": "sign", "why": "graphics libraries built with Chromium",
       "match": ["Melon/dxcompiler.dll", "Melon/libEGL.dll", "Melon/libGLESv2.dll", "Melon/vk_swiftshader.dll", "Melon/vulkan-1.dll"] },
     { "action": "sign", "why": "Core helper programs",
