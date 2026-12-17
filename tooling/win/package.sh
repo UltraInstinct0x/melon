@@ -13,8 +13,8 @@ PKG="$OUTDIR/Melon-win-$ARCH"
 rm -rf "$PKG"; mkdir -p "$PKG"
 rsync -a "$D/out/win/" "$PKG/Melon/"
 cp "$WIN_TOOLS/install.ps1" "$PKG/install.ps1"
-# Official packages are code signed (tooling/win/sign.sh); any other build is too when MELON_WIN_SIGN_CREDENTIALS is set.
-if { [ "${MELON_OFFICIAL:-0}" = "1" ] && [ "${MELON_WIN_SELF_BUILD:-0}" != "1" ]; } || [ -n "${MELON_WIN_SIGN_CREDENTIALS:-}" ]; then
+# Official packages are code signed (tooling/win/sign.sh). Debug and development builds are not, unless MELON_WIN_SIGN=1.
+if { [ "${MELON_OFFICIAL:-0}" = "1" ] && [ "${MELON_WIN_SELF_BUILD:-0}" != "1" ]; } || [ "${MELON_WIN_SIGN:-0}" = "1" ]; then
   "$WIN_TOOLS/sign.sh" "$PKG" >&2
 fi
 rm -f "$PKG.zip"

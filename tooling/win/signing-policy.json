@@ -1,0 +1,36 @@
+{
+  "_": "What happens to each executable file in the Windows package (paths are relative to the package folder). The first matching rule wins. A program, library, Node addon or PowerShell script that matches no rule fails the build until it is classified here. Actions: sign (with Melon's certificate), preserve (keep its publisher's signature, which must have been verified on Windows: trusted-signatures.json), unsigned (ships without a signature), remove (not shipped).",
+  "rules": [
+    { "action": "remove", "why": "services for a per-machine install; Melon installs per user and never registers them",
+      "match": ["Melon/elevation_service.exe", "Melon/elevated_tracing_service.exe"] },
+    { "action": "remove", "why": "node-pty's own development scripts",
+      "match": ["Melon/core/app/node_modules/node-pty/deps/**/*.ps1"] },
+
+    { "action": "unsigned", "why": "test, mock and fake libraries a component build drops beside the program",
+      "match": ["Melon/VkICD_mock_icd.dll", "Melon/components_services_storage_test_api_stubs.dll", "Melon/services_audio_testing_api_support.dll", "Melon/services_on_device_model_fake.dll"] },
+
+    { "action": "unsigned", "why": "Vulkan's validation layer, a developer tool",
+      "match": ["Melon/VkLayer_khronos_validation.dll"] },
+
+    { "action": "preserve", "why": "Microsoft runtime and SDK libraries",
+      "match": ["Melon/msdia140.dll", "Melon/vcruntime140.dll", "Melon/vcruntime140_1.dll", "Melon/vccorlib140.dll", "Melon/msvcp140.dll", "Melon/msvcp140_atomic_wait.dll", "Melon/dbghelp.dll", "Melon/dbgcore.dll", "Melon/d3dcompiler_47.dll", "Melon/dxil.dll"] },
+    { "action": "preserve", "why": "Microsoft's ConPTY, as node-pty ships it",
+      "match": ["Melon/core/app/node_modules/node-pty/**/conpty.dll", "Melon/core/app/node_modules/node-pty/**/OpenConsole.exe"] },
+    { "action": "preserve", "why": "signed by the OpenJS Foundation", "match": ["Melon/core/node/bin/node.exe"] },
+    { "action": "preserve", "why": "signed by Cloudflare", "match": ["Melon/core/bin/cloudflared.exe"] },
+
+    { "action": "sign", "why": "installer script", "match": ["install.ps1"] },
+    { "action": "sign", "why": "the browser and its helper processes",
+      "match": ["Melon/chrome.exe", "Melon/chrome_proxy.exe", "Melon/chrome_pwa_launcher.exe", "Melon/notification_helper.exe"] },
+    { "action": "sign", "why": "the browser's main libraries", "match": ["Melon/chrome.dll", "Melon/chrome_elf.dll"] },
+    { "action": "sign", "why": "graphics libraries built with Chromium",
+      "match": ["Melon/dxcompiler.dll", "Melon/libEGL.dll", "Melon/libGLESv2.dll", "Melon/vk_swiftshader.dll", "Melon/vulkan-1.dll"] },
+    { "action": "sign", "why": "Core helper programs",
+      "match": ["Melon/core/app/node_modules/@vscode/ripgrep-win32-*/bin/rg.exe", "Melon/core/app/node_modules/@cursor/sdk-win32-*/bin/rg.exe", "Melon/core/app/node_modules/@cursor/sdk-win32-*/bin/cursorsandbox.exe", "Melon/core/app/node_modules/node-pty/prebuilds/win32-*/winpty-agent.exe", "Melon/core/app/node_modules/node-pty/prebuilds/win32-*/winpty.dll"] },
+    { "action": "sign", "why": "Core native modules",
+      "match": ["Melon/core/app/node_modules/node-pty/prebuilds/win32-*/*.node", "Melon/core/app/node_modules/@cursor/sdk-win32-*/vendor/*/binding.node"] },
+
+    { "action": "sign", "why": "Chromium's own libraries in a component build (they fold into chrome.dll otherwise)",
+      "onlyWith": "Melon/base.dll", "match": ["Melon/*.dll"] }
+  ]
+}

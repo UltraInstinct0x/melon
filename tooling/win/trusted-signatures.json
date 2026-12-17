@@ -1,0 +1,98 @@
+{
+ "db4e4c413612a0916f3e1679d3caaf376f94911952d163028fb726fb2e0516a9": {
+  "file": "cloudflared.exe",
+  "signer": "CN=\"Cloudflare, Inc.\", O=\"Cloudflare, Inc.\", L=San Francisco, S=California, C=US, SERIALNUMBER=4710875, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.2=Delaware, OID.1.3.6.1.4.1.311.60.2.1.3=US"
+ },
+ "7c7430632052ff703540b68371ec43821820aa1335d8e11dfbcd9ff00e9daaed": {
+  "file": "conpty.dll",
+  "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "b6cca5f1081111f59e5255eec043d924ebd11a86d09986c0d121b680540b3380": {
+  "file": "conpty.dll",
+  "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "d28d341306db9067c779d2cfe5865c3840e3a863efa47a2e0b0d4a1b906f6158": {
+  "file": "d3dcompiler_47.dll",
+  "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "f87cbefada663f727b6ce78d840d6c2f3bce3f6eb7329bd4b7eb6ea41d6537be": {
+  "file": "d3dcompiler_47.dll",
+  "signer": "CN=Microsoft Windows Kits Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "e4168914ce41991b4107e427f37858aad4e44f5e3a0618b2fa9f86b742b67a22": {
+  "file": "dbgcore.dll",
+  "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "fa3df0b5954b7a62e2b81368d0716d36429b2778bbde1d220f4d3c6ef4991609": {
+  "file": "dbgcore.dll",
+  "signer": "CN=Microsoft Windows Kits Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "2c705dc7188aaddc32b3ec1369debc348d5fd90fd3b8db883308ebe990532eda": {
+  "file": "dbghelp.dll",
+  "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "d75a2cf01f30f26041549bf3d7a8682d921958b3b0b78eee9058f92abadf197b": {
+  "file": "dbghelp.dll",
+  "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "536a01b9a4201fee0302264d99fa2d7c5a56963d8856e46b77572c543761b188": {
+  "file": "msdia140.dll",
+  "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "76d3f2ba59f3d2b46541a37c5127fc32b191c39684a272bd31a550a01972bdba": {
+  "file": "msdia140.dll",
+  "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "59d325227321d52b9a523ea401ce6787a5d59f78229a0ff3a6f124e5d3445685": {
+  "file": "msvcp140.dll",
+  "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "a7e89c59986607f06e0e2089da757b928ab98374f6fa7e67126a1d54e0ed5d91": {
+  "file": "msvcp140.dll",
+  "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "6b808d89a4a5db1e5ecfdb8300a659f96f14a51b1a897f5534378147f8dfa2e0": {
+  "file": "msvcp140_atomic_wait.dll",
+  "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "8b10c6bd4c3c427ce7c8be96ef0fef0f8187bc236962be62a03caef834b37dcd": {
+  "file": "msvcp140_atomic_wait.dll",
+  "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "247e9693d316da9857e44990e5e11709f596f18112251b8026ec6eed80bdf38a": {
+  "file": "node.exe",
+  "signer": "CN=OpenJS Foundation, O=OpenJS Foundation, L=San Francisco, S=California, C=US"
+ },
+ "c2eaa48231229b966bfef21554df203221862a9fc94ec2a6908aad5eaa6c0ba0": {
+  "file": "node.exe",
+  "signer": "CN=OpenJS Foundation, O=OpenJS Foundation, L=San Francisco, S=California, C=US"
+ },
+ "b7763ba27e80d5e84f9e60d1368ec2ddb25dfd10283336c0c9f3f252d35cb2f8": {
+  "file": "OpenConsole.exe",
+  "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "d1fe7faa62f9e955e2ac2371f95d7e5513df4d496255097158f979c94782c5fc": {
+  "file": "OpenConsole.exe",
+  "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "29845b0a32ffb8c123c7cb02f6b4303e5885e8a1ee42936583d5b839bf4d665d": {
+  "file": "vccorlib140.dll",
+  "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "d247b63cf9b93a5769b5ac205e10fe29029c8ddce1b800159dc6061a36a1c149": {
+  "file": "vccorlib140.dll",
+  "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "c600aff0ed497ae5c0e4e5cc515b31e0c694f01e893b1b1038441235a037f7f3": {
+  "file": "vcruntime140.dll",
+  "signer": "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0": {
+  "file": "vcruntime140.dll",
+  "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ },
+ "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63": {
+  "file": "vcruntime140_1.dll",
+  "signer": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US"
+ }
+}
