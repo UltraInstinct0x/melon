@@ -61,6 +61,8 @@ final class WebPage: NSObject {
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
     @ObservationIgnored private var lastOffsetY: CGFloat = 0
     @ObservationIgnored private var pendingURL: URL?
+    /// An https address the app made from a typed domain, and the http one to try if the site has no https.
+    @ObservationIgnored private var upgrade: (https: URL, http: URL)?
 
     init(ref: TabRef, dataStore: WKWebsiteDataStore, blocksHostLocal: Bool) {
         self.ref = ref
@@ -127,7 +129,8 @@ final class WebPage: NSObject {
 
     // MARK: Loading
 
-    func load(_ url: URL) {
+    func load(_ url: URL, httpFallback: URL? = nil) {
+        upgrade = httpFallback.map { (url, $0) }
         if blocksHostLocal, HostLocalURL.isHostLocal(url) {
             blockedHostLocalURL = url
             self.url = url
@@ -137,7 +140,10 @@ final class WebPage: NSObject {
         blockedHostLocalURL = nil
         lastError = nil
         hasLoaded = true
-        webView.load(URLRequest(url: url))
+        var request = URLRequest(url: url)
+        // A server that drops port 443 never answers: don't wait the full minute before trying http.
+        if httpFallback != nil { request.timeoutInterval = 15 }
+        webView.load(request)
     }
 
     /// Loads `url` the first time the page is shown (lazy restore).
@@ -308,6 +314,7 @@ extension WebPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         blockedHostLocalURL = nil
         lastError = nil
+        upgrade = nil
         syncFromWebView()
         // The site's zoom and version, as the person left them.
         let z = SiteSettings.shared.zoom(for: webView.url)
@@ -330,6 +337,14 @@ extension WebPage: WKNavigationDelegate {
         pageSwipe.pageNavigated()
         let e = error as NSError
         guard e.code != NSURLErrorCancelled, !(e.domain == "WebKitErrorDomain" && e.code == 102) else { return }
+        // No https there: load the typed domain over http, as Safari does. Not on a bad certificate, which is shown.
+        if let up = upgrade, e.domain == NSURLErrorDomain,
+           (e.userInfo[NSURLErrorFailingURLErrorKey] as? URL)?.host() == up.https.host(),
+           [NSURLErrorCannotConnectToHost, NSURLErrorSecureConnectionFailed, NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost].contains(e.code) {
+            load(up.http)
+            return
+        }
+        upgrade = nil
         lastError = e.localizedDescription
     }
 

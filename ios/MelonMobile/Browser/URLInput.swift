@@ -32,6 +32,16 @@ enum URLInput {
         return nil
     }
 
+    /// Where to go if `url`, made from the typed `text`, has no https: the same address over http. nil when the person
+    /// typed the scheme themselves.
+    static func httpFallback(for text: String, url: URL) -> URL? {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard url.scheme == "https", !typed.hasPrefix("https://"),
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+        parts.scheme = "http"
+        return parts.url
+    }
+
     /// The address shown for a URL: host + path, no scheme or `www.`.
     static func display(_ url: URL?) -> String {
         guard let url else { return "" }

@@ -511,19 +511,19 @@ final class AppModel {
         case .url(let u): u
         case .search(let q): phone.settings.searchEngine.url(for: q)
         }
-        go(to: url)
+        go(to: url, httpFallback: URLInput.httpFallback(for: text, url: url))
     }
 
-    func go(to url: URL) {
+    func go(to url: URL, httpFallback: URL? = nil) {
         if !addressOpensNewTab, let page = currentPage {
-            page.load(url)
+            page.load(url, httpFallback: httpFallback)
             isAddressEntryActive = false
         } else {
-            newTab(url: url, in: selectedSpaceId)
+            newTab(url: url, in: selectedSpaceId, httpFallback: httpFallback)
         }
     }
 
-    func newTab(url: URL, in spaceId: String, title: String = "") {
+    func newTab(url: URL, in spaceId: String, title: String = "", httpFallback: URL? = nil) {
         let ref: TabRef
         switch spaceId {
         case Self.privateSpaceId:
@@ -543,7 +543,7 @@ final class AppModel {
         }
         route = .web(ref)
         isAddressEntryActive = false
-        page(for: ref).load(url)
+        page(for: ref).load(url, httpFallback: httpFallback)
         if case .phone = ref { selectedSpaceId = Self.phoneSpaceId }
     }
 

@@ -624,7 +624,8 @@ struct AddressEntryView: View {
 
     private func choose(_ s: Suggestion) {
         switch s.kind {
-        case .open(let url), .history(let url), .favorite(let url): model.go(to: url)
+        case .open(let url): model.go(to: url, httpFallback: s.id == "open" ? URLInput.httpFallback(for: text, url: url) : nil)
+        case .history(let url), .favorite(let url): model.go(to: url)
         case .search(let q): model.go(to: model.phone.settings.searchEngine.url(for: q))
         case .switchTo(let ref): model.open(ref)
         case .syncedTab(let id): if let t = model.directory.tab(id: id) { model.open(synced: t) }
