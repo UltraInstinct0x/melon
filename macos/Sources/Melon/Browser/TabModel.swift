@@ -1870,7 +1870,7 @@ final class BrowserModel: ObservableObject {
         let finish = { [weak self] in
             guard let self else { return }
             if self.paneOrder.contains(id) && self.paneOrder.count >= 2 { self.closePane(id) }
-            self.closeTab(id)
+            self.closeTab(id, force: true)   // the pane's X really closes the tab, even a pinned one (no hibernation)
         }
         if let t = info(id), let h = hosts[id], t.kind != .tool {
             PageCloser.ask([(h.view, t.displayTitle)]) { ok in if ok { finish() } }
@@ -1878,7 +1878,7 @@ final class BrowserModel: ObservableObject {
         }
         if info(id)?.toolKind == "editor" {       // an editor with unsaved changes asks
             if paneOrder.contains(id) && paneOrder.count >= 2 { closePane(id) }
-            requestCloseTab(id)
+            requestCloseTab(id, force: true)
             return
         }
         finish()
