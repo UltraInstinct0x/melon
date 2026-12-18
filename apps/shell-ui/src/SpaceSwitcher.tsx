@@ -27,6 +27,8 @@ interface Props {
   spaces: readonly Space[];
   current?: string;
   orbs: boolean;
+  /** A column down the sidebar's left edge instead of the row along its bottom. */
+  vertical?: boolean;
   select(id: string): void;
   newSpace(): void;
   /** Right-click on a Space's tile. */
@@ -82,7 +84,7 @@ export function SpaceSwitcher(props: Props) {
   // The Mac's layout arithmetic (SidebarView.swift:1499-1511).
   const n = spaces.length;
   const avail = Math.max(SLOT, full - 12);
-  const size = n > 0 ? Math.min(SLOT, Math.max(MIN_SLOT, (avail - Math.max(0, n - 1) * MIN_GAP) / n)) : SLOT;
+  const size = props.vertical ? 34 : n > 0 ? Math.min(SLOT, Math.max(MIN_SLOT, (avail - Math.max(0, n - 1) * MIN_GAP) / n)) : SLOT;
   const gap = n > 1 ? Math.min(14, Math.max(MIN_GAP, (avail - n * size) / (n - 1))) : 0;
   const overflows = n * size + Math.max(0, n - 1) * gap > avail + 0.5;
   const shown = full - (hovered ? PLUS_W : 0);
@@ -283,12 +285,44 @@ export function SpaceSwitcher(props: Props) {
     if (!tile) return setTipBox(null);
     const r = tile.getBoundingClientRect();
     const b = box.current.getBoundingClientRect();
+    if (props.vertical) return setTipBox({ x: r.right - b.left + 8 + (bubble.current?.offsetWidth ?? 60) / 2, y: r.top + r.height / 2 - b.top });
     const half = (bubble.current?.offsetWidth ?? 60) / 2;
     const sidebar = box.current.closest(".sidebar")?.getBoundingClientRect() ?? b;
     const x = Math.min(Math.max(r.left + r.width / 2, sidebar.left + half + 2), sidebar.right - half - 2) - b.left;
     setTipBox({ x, y: r.top - b.top - 19 });
   }, [tip, full, order]);
   const tipSpace = tip ? byId.get(tip) : undefined;
+
+  if (props.vertical)
+    return (
+      <div
+        ref={box}
+        className="space-switcher vertical"
+        onDragOver={(e) => dragged.current && e.preventDefault()}
+        onDrop={(e) => dragged.current && e.preventDefault()}
+      >
+        <div className="sw-col">{tiles}</div>
+        <button
+          type="button"
+          className="sw-new-v"
+          title="New Space"
+          aria-label="New Space"
+          onClick={props.newSpace}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            props.plusMenu(e);
+          }}
+        >
+          <Icon name="plus" size={14} weight="semibold" />
+        </button>
+        {tipSpace && (
+          <div ref={bubble} className={`sw-bubble${tipBox ? " in" : ""}`} style={tipBox ? { left: tipBox.x, top: tipBox.y } : { visibility: "hidden" }} aria-hidden="true">
+            {tipSpace.name}
+          </div>
+        )}
+      </div>
+    );
 
   return (
     <div

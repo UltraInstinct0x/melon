@@ -1323,3 +1323,58 @@
     outline-width: 3px;
   }
 }
+
+/* MARK: Space switcher ▸ left-edge column */
+
+/* The Spaces as a column down the sidebar's left edge (Settings ▸ Appearance ▸ Switcher position), under the top strip. */
+.sidebar.rail {
+  padding-left: 46px;
+}
+.sidebar .sw-rail {
+  position: absolute;
+  left: 4px;
+  top: 52px;
+  bottom: 8px;
+  width: 42px;
+  z-index: 3;
+  display: flex;
+}
+.space-switcher.vertical {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+.space-switcher.vertical .sw-col {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.space-switcher.vertical .sw-col::-webkit-scrollbar {
+  display: none;
+}
+.sidebar .sw-new-v {
+  flex: none;
+  position: relative;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  color: var(--soft);
+  background: none;
+  border-radius: 9px;
+}
+.sidebar .sw-new-v:not(:disabled):hover {
+  background: var(--hover);
+}

@@ -159,6 +159,27 @@ struct SidebarView: View {
     }
 
     var body: some View {
+        HStack(spacing: 0) {
+            if spaceRail {
+                // The Spaces as a column down the left edge, under the traffic-light strip.
+                SpaceSwitcher(
+                    model: model, accentHex: spaceAccent, vertical: true,
+                    select: { id in model.activeSpaceId = id; browser.currentSpaceId = id },
+                    onNew: onNewSpace,
+                    browser: browser,
+                    edit: { editSpace($0) }, rename: { sp in sp.id == model.activeSpaceId ? startSpaceRename() : promptRenameSpace(sp) }, delete: { confirmDeleteSpace($0) })
+                    .padding(.top, Theme.chromeCenterY + 14 + 8).padding(.leading, 4).padding(.bottom, 8)
+                    .zIndex(1)
+            }
+            sidebarColumn
+        }
+        .ignoresSafeArea(.container, edges: .top)
+    }
+
+    /// The Space switcher is a left-edge column (the setting), not the bottom row; not in a private window (no Spaces).
+    private var spaceRail: Bool { Theme.look.switcherPosition == .left && !browser.isPrivateWindow }
+
+    private var sidebarColumn: some View {
         // The sidebar is three vertical zones: PINNED tabs (always-loaded app grid, capped
         // at half the sidebar so the regular list always has room) · BOOKMARKS/favorites · the REGULAR
         // tab list. GeometryReader gives us the total height to cap the pinned zone at 50%.
@@ -215,7 +236,7 @@ struct SidebarView: View {
                     CoreStatusBanner(model: model)
                     NowPlayingCard(media: MediaController.shared, accentHex: spaceAccent)
                     CloudNoticeCard(messages: CloudMessages.shared, browser: browser, accentHex: spaceAccent)
-                    spaceBar
+                    if spaceRail { railFooter } else { spaceBar }
                 }
             }
         }
@@ -1374,6 +1395,14 @@ struct SidebarView: View {
 
     // MARK: - Bottom spaces bar
 
+    /// With the Spaces in a column, the bar's update / crash notices still sit at the bottom of the tab list.
+    private var railFooter: some View {
+        VStack(spacing: 0) {
+            CrashNoticeRow(accentHex: spaceAccent).padding(.horizontal, 8).padding(.top, 6)
+            UpdateReadyRow(accentHex: spaceAccent).padding(.horizontal, 8).padding(.vertical, 6)
+        }
+    }
+
     private var spaceBar: some View {
         VStack(spacing: 0) {
             CrashNoticeRow(accentHex: spaceAccent).padding(.horizontal, 8).padding(.top, 6)
@@ -1462,6 +1491,8 @@ private struct SpaceSwitcher: View {
     @ObservedObject private var badges = AgentBadges.shared
     @ObservedObject private var look = A11yState.shared   // re-render when Settings changes the switcher style
     var accentHex: String?
+    /// A column down the sidebar's left edge instead of the row along its bottom.
+    var vertical = false
     var select: (String) -> Void
     var onNew: () -> Void
     @ObservedObject var browser: BrowserModel
@@ -1502,7 +1533,40 @@ private struct SpaceSwitcher: View {
         return l
     }
 
+    /// The left-edge column: tiles stacked top to bottom (scrolling when there are many), New Space under them.
+    private var verticalBody: some View {
+        VStack(spacing: 4) {
+            ScrollView(.vertical, showsIndicators: false) {
+                row(model.spaces, gap: 8, size: 34).padding(.vertical, 6).padding(.horizontal, 4)
+            }
+            newSpaceButton.frame(width: 34, height: 34)
+        }
+        .frame(width: 46)
+        .background(PanelAnchorReader(anchor: archiveAnchor))
+        .overlayPreferenceValue(SpaceTileAnchors.self) { anchors in
+            GeometryReader { proxy in
+                if let id = tipShown, let a = anchors[id], let space = model.spaces.first(where: { $0.id == id }) {
+                    let r = proxy[a]
+                    SpaceNameBubble(name: space.name, detail: space.folder?.ssh != nil ? RemoteStatusPill.label(model.remoteConn[id]) : nil)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tipWidth = $0 }
+                        // To the right of the tile, over the tab list.
+                        .position(x: r.maxX + 8 + tipWidth / 2, y: r.midY)
+                        .transition(.opacity)
+                }
+            }
+            .allowsHitTesting(false)
+            .animation(Motion.anim(.spring(response: 0.22, dampingFraction: 0.86)), value: tipShown)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .melonShowArchive)) { note in
+            if (note.object as? BrowserModel) === browser { showArchive() }
+        }
+    }
+
     var body: some View {
+        if vertical { verticalBody } else { horizontalBody }
+    }
+
+    private var horizontalBody: some View {
         GeometryReader { geo in
             let spaces = model.spaces
             let full = geo.size.width
@@ -1628,7 +1692,8 @@ private struct SpaceSwitcher: View {
     }
 
     private func row(_ spaces: [Space], gap: CGFloat, size: CGFloat) -> some View {
-        HStack(spacing: gap) {
+        let layout = vertical ? AnyLayout(VStackLayout(spacing: gap)) : AnyLayout(HStackLayout(spacing: gap))
+        return layout {
             ForEach(spaces) { space in
                 let isActive = space.id == model.activeSpaceId
                 SpaceTile(space: { var s = space; s.icon = model.shownIcon(space); return s }(), active: isActive, size: size,

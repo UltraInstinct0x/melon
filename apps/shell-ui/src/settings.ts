@@ -62,6 +62,8 @@ export interface Settings {
   toolTheme: "match" | "dark" | "light";
   /** The Space switcher: the Spaces' icons, or the current Space as an orb of its colours (as on macOS). */
   spaceSwitcher: "tiles" | "orbs";
+  /** Where the Space switcher sits: along the bottom of the sidebar, or as a column down its left edge. */
+  spaceSwitcherPosition: "bottom" | "left";
   /** How a split draws in the sidebar. */
   splitTabs: SplitTabStyle;
 }
@@ -133,6 +135,7 @@ export const DEFAULTS: Settings = {
   homepage: "melon://start",
   toolTheme: "match",
   spaceSwitcher: "tiles",
+  spaceSwitcherPosition: "bottom",
   splitTabs: "hybrid",
 };
 
@@ -146,6 +149,7 @@ export const APPEARANCE_KEYS = [
   "paneHeaders",
   "toolTheme",
   "spaceSwitcher",
+  "spaceSwitcherPosition",
   "splitTabs",
   "material",
   "tint",
@@ -200,6 +204,7 @@ const COUNTED: Partial<Record<keyof Settings, [string, (v: never) => string]>> =
   addressBar: ["address_placement", String],
   tabPill: ["tab_pill_style", String],
   spaceSwitcher: ["space_switcher", String],
+  spaceSwitcherPosition: ["space_switcher_position", String],
   tabDensity: ["tab_density", String],
   toolTheme: ["tool_theme", String],
   splitTabs: ["split_tab_style", String],

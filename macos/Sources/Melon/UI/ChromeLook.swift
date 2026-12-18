@@ -23,6 +23,13 @@ enum SpaceSwitcherStyle: String, CaseIterable, Identifiable {
     var title: String { self == .tiles ? "Icons" : "Orbs" }
 }
 
+/// Where the Space switcher sits: along the bottom of the sidebar, or as a column of icons down its left edge.
+enum SpaceSwitcherPosition: String, CaseIterable, Identifiable {
+    case bottom, left
+    var id: String { rawValue }
+    var title: String { self == .bottom ? "Bottom" : "Left" }
+}
+
 /// How tall sidebar tab rows are.
 enum TabDensity: String, CaseIterable, Identifiable {
     case compact, regular, comfortable
@@ -140,6 +147,7 @@ struct ChromeLook {
     var address: AddressPlacement = .top
     var pill: TabPillStyle = .soft
     var switcher: SpaceSwitcherStyle = .tiles
+    var switcherPosition: SpaceSwitcherPosition = .bottom
     var cardInset: CGFloat = 8
     var cardRadius: CGFloat = 11
     var density: TabDensity = .regular

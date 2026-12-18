@@ -428,6 +428,7 @@ private struct AppearancePane: View {
                     segmentedRow("Active tab", "capsule", $prefs.tabPillStyle, default: .soft) { $0.title }
                     segmentedRow("Tab rows", "list.bullet", $prefs.tabDensity, default: .regular) { $0.title }
                     segmentedRow("Space switcher", "circle.grid.2x1", $prefs.spaceSwitcherStyle, default: .tiles) { $0.title }
+                    segmentedRow("Switcher position", "sidebar.left", $prefs.spaceSwitcherPosition, default: .bottom) { $0.title }
                     pointsRow("Page margin", "rectangle.inset.filled", value: $prefs.cardInset, range: 3...18, default: 8)
                     pointsRow("Page corners", "app", value: $prefs.cardRadius, range: 0...22, default: 11)
                 }

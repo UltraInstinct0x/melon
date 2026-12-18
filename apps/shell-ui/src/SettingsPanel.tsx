@@ -403,6 +403,17 @@ function AppearancePane({ settings, change }: Props) {
               set={(spaceSwitcher) => change({ spaceSwitcher })}
             />
           </Row>
+          <Row icon="sidebar.left" title="Switcher position" reset={reset("spaceSwitcherPosition")}>
+            <Segmented
+              label="Space switcher position"
+              options={[
+                { id: "bottom", title: "Bottom" },
+                { id: "left", title: "Left" },
+              ]}
+              value={settings.spaceSwitcherPosition}
+              set={(spaceSwitcherPosition) => change({ spaceSwitcherPosition })}
+            />
+          </Row>
           <Row icon="rectangle.inset.filled" title="Page margin" reset={reset("pageMargin")}>
             <PointsSlider label="Page margin" min={3} max={18} value={settings.pageMargin} set={(pageMargin) => change({ pageMargin })} />
           </Row>

@@ -173,6 +173,7 @@ export function Sidebar(props: Props) {
   const { tabs, space, dispatch } = props;
   const splitStyle = useSetting("splitTabs");
   const orbs = useSetting("spaceSwitcher") === "orbs";
+  const rail = useSetting("spaceSwitcherPosition") === "left" && !IS_PRIVATE;
   useAgentBadges();
   const [inner, setInner] = useState<HTMLElement | null>(null);
   const activeId = tabs.active[tabs.space];
@@ -1008,7 +1009,7 @@ export function Sidebar(props: Props) {
     <nav
       ref={nav}
       aria-label="Tabs and Spaces"
-      className={`sidebar${props.hidden ? " hidden" : ""}${props.floating ? " floating" : ""}${dragging ? " dragging" : ""}`}
+      className={`sidebar${props.hidden ? " hidden" : ""}${props.floating ? " floating" : ""}${dragging ? " dragging" : ""}${rail ? " rail" : ""}`}
       // Floating, it is the UI's down to the window's top, so its blank strip there moves the window itself.
       onMouseDown={props.floating ? dragWindow : undefined}
       onPointerLeave={(e) => {
@@ -1359,7 +1360,7 @@ export function Sidebar(props: Props) {
           </button>
         )}
         {/* Always there, even with a single Space (SidebarView.swift:216,1370-1382); a private window has none. */}
-        {IS_PRIVATE ? <p className="sb-private-note">{PRIVATE_FOOTNOTE}</p> : <SpaceSwitcher
+        {IS_PRIVATE ? <p className="sb-private-note">{PRIVATE_FOOTNOTE}</p> : rail ? null : <SpaceSwitcher
           spaces={props.spaces}
           current={space?.id}
           orbs={orbs}
@@ -1374,6 +1375,25 @@ export function Sidebar(props: Props) {
           reorder={props.reorderSpaces}
         />}
       </footer>
+      {rail && (
+        <div className="sw-rail">
+          <SpaceSwitcher
+            vertical
+            spaces={props.spaces}
+            current={space?.id}
+            orbs={orbs}
+            select={(id) => dispatch({ type: "space", space: id })}
+            newSpace={props.newSpace}
+            tileMenu={(e, s) => {
+              const st = s.id === space?.id ? props.connection?.state : undefined;
+              props.menu(e, spaceMenu(menus, s, st !== "connected" && st !== "connecting" && st !== "reconnecting"));
+            }}
+            plusMenu={(e) => props.menu(e, newSpaceMenu(menus))}
+            dropTab={(tab, to) => dispatch({ type: "move", id: tab, space: to })}
+            reorder={props.reorderSpaces}
+          />
+        </div>
+      )}
       <div
         className="sb-resize"
         onPointerDown={resize}

@@ -48,6 +48,7 @@ final class Prefs: ObservableObject {
     @Published var background: SpaceBackground { didSet { d.set(background.raw, forKey: "background"); notifyAppearance() } }
     @Published var addressPlacement: AddressPlacement { didSet { d.set(addressPlacement.rawValue, forKey: "addressPlacement"); notifyAppearance(); changed("address_placement", addressPlacement.rawValue) } }
     @Published var tabPillStyle: TabPillStyle { didSet { d.set(tabPillStyle.rawValue, forKey: "tabPillStyle"); notifyAppearance(); changed("tab_pill_style", tabPillStyle.rawValue) } }
+    @Published var spaceSwitcherPosition: SpaceSwitcherPosition { didSet { d.set(spaceSwitcherPosition.rawValue, forKey: "spaceSwitcherPosition"); notifyAppearance(); changed("space_switcher_position", spaceSwitcherPosition.rawValue) } }
     @Published var spaceSwitcherStyle: SpaceSwitcherStyle { didSet { d.set(spaceSwitcherStyle.rawValue, forKey: "spaceSwitcherStyle"); notifyAppearance(); changed("space_switcher", spaceSwitcherStyle.rawValue) } }
     @Published var cardInset: Double { didSet { d.set(cardInset, forKey: "cardInset"); notifyAppearance() } }
     @Published var cardRadius: Double { didSet { d.set(cardRadius, forKey: "cardRadius"); notifyAppearance() } }
@@ -92,6 +93,7 @@ final class Prefs: ObservableObject {
         addressPlacement = AddressPlacement(rawValue: stored("addressPlacement") ?? "") ?? .top
         tabPillStyle = TabPillStyle(rawValue: stored("tabPillStyle") ?? "") ?? .soft
         spaceSwitcherStyle = SpaceSwitcherStyle(rawValue: stored("spaceSwitcherStyle") ?? "") ?? .tiles
+        spaceSwitcherPosition = SpaceSwitcherPosition(rawValue: stored("spaceSwitcherPosition") ?? "") ?? .bottom
         cardInset = amount("cardInset") ?? 8
         cardRadius = amount("cardRadius") ?? 11
         tabDensity = TabDensity(rawValue: stored("tabDensity") ?? "") ?? .regular
@@ -105,6 +107,7 @@ final class Prefs: ObservableObject {
         Theme.look.address = addressPlacement
         Theme.look.pill = tabPillStyle
         Theme.look.switcher = spaceSwitcherStyle
+        Theme.look.switcherPosition = spaceSwitcherPosition
         Theme.look.cardInset = CGFloat(cardInset)
         Theme.look.cardRadius = CGFloat(cardRadius)
         Theme.look.density = tabDensity
@@ -123,7 +126,7 @@ final class Prefs: ObservableObject {
     /// Puts every appearance choice back to how Melon ships. Search and homepage aren't appearance, so they stay.
     func resetAppearance() {
         background = SpaceBackground()
-        addressPlacement = .top; tabPillStyle = .soft; spaceSwitcherStyle = .tiles
+        addressPlacement = .top; tabPillStyle = .soft; spaceSwitcherStyle = .tiles; spaceSwitcherPosition = .bottom
         cardInset = 8; cardRadius = 11; tabDensity = .regular; toolTheme = .match
         splitTabStyle = .hybrid
     }
