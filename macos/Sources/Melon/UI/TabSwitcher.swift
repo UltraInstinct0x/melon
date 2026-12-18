@@ -98,8 +98,15 @@ final class TabSwitcher {
         self.panel = panel
         // Click a card to switch to it — works whether or not ⌃ is still held (a control-click that
         // `onTapGesture` would miss is caught here too).
-        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] e in
+        panel.acceptsMouseMovedEvents = true
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .mouseMoved]) { [weak self] e in
             guard let self, let p = self.panel, e.window === p else { return e }
+            if e.type == .mouseMoved {   // hovering a card moves the highlight to it
+                let x = e.locationInWindow.x - self.firstLeft
+                let i = Int((x / self.cardStep).rounded(.down))
+                if x >= 0, x - CGFloat(i) * self.cardStep <= self.cardOuter, self.items.indices.contains(i), self.sel.index != i { self.sel.index = i }
+                return e
+            }
             let i = Int((e.locationInWindow.x - self.firstLeft) / self.cardStep)
             let within = (e.locationInWindow.x - self.firstLeft) - CGFloat(i) * self.cardStep <= self.cardOuter
             if within, self.items.indices.contains(i) { self.sel.index = i; self.commit(); return nil }
