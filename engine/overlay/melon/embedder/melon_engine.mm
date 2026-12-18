@@ -5013,7 +5013,13 @@ class MelonDevToolsDelegate : public DevToolsUIBindings::Delegate,
   }
 
   void OpenInNewTab(const std::string& url,
-                    const std::optional<std::string>& initiator_id) override {}
+                    const std::optional<std::string>& initiator_id) override {
+    // DevTools' "Open in new tab" (a source link, a network request URL…) becomes a Melon tab.
+    GURL target(url);
+    if (target.is_valid() && (target.SchemeIsHTTPOrHTTPS() || target.SchemeIsFile())) {
+      MelonFireContextAction(@"open-tab", base::SysUTF8ToNSString(target.spec()));
+    }
+  }
   void OpenSearchResultsInNewTab(const std::string& query) override {}
   void SetWhitelistedShortcuts(const std::string& message) override {}
   void SetEyeDropperActive(bool active) override {}
@@ -6815,6 +6821,9 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
   // default front-end: devtools_app.html + remoteBase + targetType=tab + can_dock=true + the elements
   // panel + the dock side. targetType=tab (with the kTypePage classification from patch 0007) is what
   // makes the Elements DOM tree populate for a bare embedded page.
+  if (!standalone && [side isEqualToString:@"bottom"]) {
+    side = [self preferredDevToolsDockSideForInspectedView:inspectedView];
+  }
   std::string remote_base = "?remoteBase=" + DevToolsUI::GetRemoteBaseURL().spec();
   std::string url_str = std::string("devtools://devtools/bundled/devtools_app.html") + remote_base +
                         "&targetType=tab&can_dock=" + (standalone ? "false" : "true") + "&panel=elements&dockSide=" +
@@ -6902,6 +6911,22 @@ std::unique_ptr<content::LoginDelegate> melon::MelonContentBrowserClient::Create
 // Destroy the docked DevTools front-end for `inspectedView` (its WebContents + capture lock). Called
 // when the shell closes DevTools so a later reopen builds a FRESH front-end — without this the map
 // entry survived and makeDevToolsView reused a now-detached/dead front-end, so reopening did nothing.
+// The dock side the person last chose ("bottom"/"right"/"left"), so the shell can lay the pane out
+// at that side from the first frame instead of at the bottom and then jumping.
+- (NSString*)preferredDevToolsDockSideForInspectedView:(NSView*)inspectedView {
+  content::WebContents* inspected = [self contentsForView:inspectedView];
+  Profile* profile = inspected ? Profile::FromBrowserContext(inspected->GetBrowserContext()) : nullptr;
+  if (!profile) {
+    return @"bottom";
+  }
+  const std::string* saved = profile->GetPrefs()->GetDict(prefs::kDevToolsPreferences).FindString("currentDockState");
+  if (saved) {
+    if (*saved == "\"right\"") return @"right";
+    if (*saved == "\"left\"") return @"left";
+  }
+  return @"bottom";
+}
+
 - (void)closeDevToolsForInspectedView:(NSView*)inspectedView {
   auto it = _devToolsByInspectedView.find(inspectedView);
   if (it != _devToolsByInspectedView.end()) {

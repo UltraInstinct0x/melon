@@ -39,8 +39,10 @@ class Delegate : public DevToolsUIBindings::Delegate,
   Delegate(content::WebContents* inspected,
            base::RepeatingClosure closed,
            base::RepeatingClosure docked_changed,
-           base::RepeatingCallback<void(const gfx::Rect&)> bounds_changed)
+           base::RepeatingCallback<void(const gfx::Rect&)> bounds_changed,
+           base::RepeatingCallback<void(const std::string&)> open_tab)
       : content::WebContentsObserver(inspected),
+        open_tab_(std::move(open_tab)),
         inspected_(inspected),
         closed_(std::move(closed)),
         docked_changed_(std::move(docked_changed)),
@@ -68,7 +70,12 @@ class Delegate : public DevToolsUIBindings::Delegate,
   void ActivateWindow() override {}
   void Inspect(scoped_refptr<content::DevToolsAgentHost>) override {}
   void InspectElementCompleted() override {}
-  void OpenInNewTab(const std::string&, const std::optional<std::string>&) override {}
+  void OpenInNewTab(const std::string& url, const std::optional<std::string>&) override {
+    GURL target(url);
+    if (open_tab_ && target.is_valid() && (target.SchemeIsHTTPOrHTTPS() || target.SchemeIsFile())) {
+      open_tab_.Run(target.spec());
+    }
+  }
   void OpenSearchResultsInNewTab(const std::string&) override {}
   void SetWhitelistedShortcuts(const std::string&) override {}
   void SetEyeDropperActive(bool) override {}
@@ -94,6 +101,7 @@ class Delegate : public DevToolsUIBindings::Delegate,
   base::RepeatingClosure closed_;
   base::RepeatingClosure docked_changed_;
   base::RepeatingCallback<void(const gfx::Rect&)> bounds_changed_;
+  base::RepeatingCallback<void(const std::string&)> open_tab_;
 };
 
 // The dock side the front-end keeps in the profile ("currentDockState": a JSON string), or empty.
@@ -133,7 +141,8 @@ class Dock : public DevToolsDock {
             views::WebView* view,
             base::RepeatingClosure closed,
             bool standalone,
-            base::RepeatingClosure side_changed) {
+            base::RepeatingClosure side_changed,
+            base::RepeatingCallback<void(const std::string&)> open_tab) {
     Profile* profile = Profile::FromBrowserContext(inspected->GetBrowserContext());
     if (!profile || !DevToolsWindow::AllowDevToolsFor(profile, inspected)) {
       return false;
@@ -162,7 +171,8 @@ class Dock : public DevToolsDock {
     bindings->SetDelegate(new Delegate(
         inspected, std::move(closed),
         base::BindRepeating(&Dock::SideChanged, weak_factory_.GetWeakPtr(), side_changed),
-        base::BindRepeating(&Dock::BoundsChanged, weak_factory_.GetWeakPtr(), side_changed)));
+        base::BindRepeating(&Dock::BoundsChanged, weak_factory_.GetWeakPtr(), side_changed),
+        std::move(open_tab)));
     // Where the page goes the front-end leaves clear, so the page shows through.
     if (!standalone) {
       front_end_->SetPageBaseBackgroundColor(SK_ColorTRANSPARENT);
@@ -208,9 +218,10 @@ std::unique_ptr<DevToolsDock> DevToolsDock::Create(content::WebContents* inspect
                                                    views::WebView* view,
                                                    base::RepeatingClosure closed,
                                                    bool standalone,
-                                                   base::RepeatingClosure side_changed) {
+                                                   base::RepeatingClosure side_changed,
+                                                   base::RepeatingCallback<void(const std::string&)> open_tab) {
   auto dock = std::make_unique<Dock>();
-  if (!dock->Open(inspected, view, std::move(closed), standalone, std::move(side_changed))) {
+  if (!dock->Open(inspected, view, std::move(closed), standalone, std::move(side_changed), std::move(open_tab))) {
     return nullptr;
   }
   return dock;

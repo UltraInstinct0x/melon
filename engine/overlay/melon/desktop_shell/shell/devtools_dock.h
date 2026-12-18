@@ -36,7 +36,9 @@ class DevToolsDock {
                                               // For a window of its own (the extension popup's): the front-end fills it, with no page above.
                                               bool standalone = false,
                                               // Runs, later, when the front-end's dock buttons move it: with `side()`'s new value.
-                                              base::RepeatingClosure side_changed = base::RepeatingClosure());
+                                              base::RepeatingClosure side_changed = base::RepeatingClosure(),
+                                              // Runs with a URL the front-end asks to open in a new tab ("Open in new tab").
+                                              base::RepeatingCallback<void(const std::string&)> open_tab = {});
 };
 
 }  // namespace melon

@@ -3325,6 +3325,13 @@ void ShellView::ToggleDevTools(const std::string& id) {
               shell->ApplyDockSide(id);
             }
           },
+          weak_factory_.GetWeakPtr(), id),
+      base::BindRepeating(
+          [](base::WeakPtr<ShellView> shell, std::string id, const std::string& url) {
+            if (shell) {
+              shell->SendEvent(EventOf("page.open").Set("opener", id).Set("url", url).Set("background", false));
+            }
+          },
           weak_factory_.GetWeakPtr(), id));
   if (!dock) {
     RemoveChildViewT(view);

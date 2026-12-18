@@ -155,6 +155,8 @@ final class EngineBridge {
     /// places it in a split beside/below the page). `dockSide` ∈ {bottom,right,left,undocked}.
     /// ObjC selector `makeDevToolsViewForInspectedView:dockSide:`.
     @objc optional func makeDevToolsView(forInspectedView view: NSView, dockSide: String) -> NSView?
+    /// The dock side the person last chose, so DevTools opens there directly.
+    @objc optional func preferredDevToolsDockSide(forInspectedView view: NSView) -> String
     /// Destroy the docked DevTools front-end so a later reopen builds a fresh one.
     @objc optional func closeDevTools(forInspectedView view: NSView)
     /// Register a callback fired when the user changes the dock state from WITHIN the DevTools

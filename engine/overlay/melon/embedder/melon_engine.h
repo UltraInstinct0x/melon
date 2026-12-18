@@ -80,6 +80,10 @@ NS_ASSUME_NONNULL_BEGIN
                                             dockSide:(NSString*)dockSide
     NS_SWIFT_NAME(makeDevToolsView(forInspectedView:dockSide:));
 
+// The dock side the person last chose ("bottom"/"right"/"left").
+- (NSString*)preferredDevToolsDockSideForInspectedView:(NSView*)inspectedView
+    NS_SWIFT_NAME(preferredDevToolsDockSide(forInspectedView:));
+
 // Destroy the docked DevTools front-end for an inspected view so a later reopen builds a fresh one.
 // Call when the shell closes DevTools (otherwise reopening reuses a dead front-end → nothing happens).
 - (void)closeDevToolsForInspectedView:(NSView*)inspectedView

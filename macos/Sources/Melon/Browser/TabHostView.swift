@@ -429,7 +429,7 @@ final class TabHostView: NSView {
             NSLog("[Melon] openDevTools: engine returned no docked DevTools view")
             return
         }
-        pv.setDevTools(dt)
+        pv.setDevTools(dt, side: engine.preferredDevToolsDockSide?(forInspectedView: inspected) ?? "bottom")
     }
 
     var paneWithDevTools: PaneView? { panes.values.first { $0.hasDevTools } }
