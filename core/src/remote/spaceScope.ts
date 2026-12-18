@@ -172,7 +172,9 @@ function pathsOf(method: string, params: any): unknown[] {
     const lists = [params.attachments, params.request?.attachments, params.request?.contextFiles];
     if (lists.some((l) => l !== undefined && l !== null && !Array.isArray(l))) return [42];
     const [attached = [], requested = [], context = []] = lists.map((l) => l ?? []);
-    return [...[...attached, ...requested].map((a: any) => a?.path), ...context];
+    // The folder a new session runs in: held to the Space's folder like any path.
+    const folder = method === "agents.start" && params.request?.cwd && params.request.cwd !== "." ? [params.request.cwd] : [];
+    return [...folder, ...[...attached, ...requested].map((a: any) => a?.path), ...context];
   }
   return [];
 }

@@ -804,7 +804,19 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         const space = await ctx.requireSpace(spaceId);
         const spec = resolveModel(model);
         const remote = space.folder?.ssh;
-        const cwd = remote ? (space.folder?.path ?? "~") : ctx.spaceRoot(space);
+        let cwd = remote ? (space.folder?.path ?? "~") : ctx.spaceRoot(space);
+        // A folder picked for this session (the Space's folder when none): a path in the Space, or any absolute / `~` one.
+        const picked = typeof request.cwd === "string" ? request.cwd.trim() : "";
+        if (picked && picked !== ".") {
+          if (remote) {
+            if (!/^(~|\/)/.test(picked)) throw new Error(`Pick a full folder path: ${picked}`);
+            cwd = picked;
+          } else {
+            const abs = ctx.resolveInSpace(space, picked);
+            if (!(await isDir(abs))) throw new Error(`No such folder: ${picked}`);
+            cwd = abs;
+          }
+        }
         if (!remote && typeof request.prompt === "string") request.prompt = absoluteAttachments(request.prompt, cwd);
         const harness = process.env.MELON_ENABLE_MOCK_AGENT && model === "mock" ? "mock" : spec.harness;
         if (remote && harness !== "claude" && harness !== "codex") throw new Error(`${harness} can't run on a remote host yet. Pick a Claude or GPT model for this Space.`);

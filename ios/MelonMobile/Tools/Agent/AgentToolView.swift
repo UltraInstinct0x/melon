@@ -77,6 +77,9 @@ private struct NewAgentSessionView: View {
     @State private var pickedModel: String?
     @State private var pickedEffort: String?
     @State private var focused = false
+    /// Where the session runs: "" is the Space's folder.
+    @State private var folder = ""
+    @State private var choosingFolder = false
 
     init(ctx: ToolContext, catalog: AgentCatalog, started: @escaping (String) -> Void) {
         self.ctx = ctx
@@ -117,7 +120,7 @@ private struct NewAgentSessionView: View {
             VStack(alignment: .leading, spacing: 18) {
                 VStack(alignment: .leading, spacing: 4) {
                     Label("New Agent", systemImage: "sparkles").font(.title2.weight(.semibold))
-                    Text("Runs on \(ctx.computer), in this Space's folder.").font(.subheadline).foregroundStyle(.secondary)
+                    Text("Runs on \(ctx.computer), in \(folder.isEmpty ? "this Space's folder" : folder).").font(.subheadline).foregroundStyle(.secondary)
                 }
                 VStack(spacing: 0) {
                     row("Model") {
@@ -131,6 +134,16 @@ private struct NewAgentSessionView: View {
                             }
                         }
                         .accessibilityLabel("Model, \(catalog.label(for: modelId))")
+                    }
+                    Divider().padding(.leading, 14)
+                    row("Folder") {
+                        Button { choosingFolder = true } label: {
+                            HStack(spacing: 4) {
+                                Text(folder.isEmpty ? "Space's folder" : (folder as NSString).lastPathComponent)
+                                Image(systemName: "chevron.right").font(.caption2.weight(.semibold))
+                            }
+                        }
+                        .accessibilityLabel("Folder, \(folder.isEmpty ? "the Space's folder" : folder)")
                     }
                     Divider().padding(.leading, 14)
                     VStack(alignment: .leading, spacing: 8) {
@@ -164,6 +177,7 @@ private struct NewAgentSessionView: View {
             .padding(16)
         }
         .scrollDismissesKeyboard(.interactively)
+        .sheet(isPresented: $choosingFolder) { AgentFolderPicker(ctx: ctx, folder: $folder) }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             AgentComposerBar(text: $prompt, attachments: $attachments, error: $error, placeholder: "Ask the agent to…",
                              busy: false, sending: starting, focused: $focused, send: start, stop: nil)
@@ -200,7 +214,7 @@ private struct NewAgentSessionView: View {
                 if caps.thinking { extra["thinking"] = .bool(thinking) }
                 let run = try await ctx.session.call("agents.start", [
                     "spaceId": .string(ctx.spaceId), "model": .string(modelId),
-                    "request": ["cwd": ".", "prompt": .string(message), "extra": .object(extra)],
+                    "request": ["cwd": .string(folder.isEmpty ? "." : folder), "prompt": .string(message), "extra": .object(extra)],
                 ])
                 guard let id = run["id"]?.string else { throw MelonKitError.server(code: "agent", message: "The agent didn't start.") }
                 attachments = []

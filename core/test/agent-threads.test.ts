@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { appendFileSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1004,6 +1004,14 @@ test("rpc: old clients keep agents.start / sendMessage (queue) / queued / list /
     const space = await router.dispatch("spaces.create", { name: "Rpc", folder: { path: repo } });
     const run = await router.dispatch("agents.start", { spaceId: space.id, model: "mock", request: { cwd: repo, prompt: "first" } });
     assert.equal(run.state, "thinking");
+    // A folder picked for a session: the session runs there (a sub-folder or any other one); one that isn't there is refused.
+    await mkdir(join(repo, "sub"), { recursive: true });
+    const inSub = await router.dispatch("agents.start", { spaceId: space.id, model: "mock", request: { cwd: "sub", prompt: "in sub" } });
+    assert.equal(inSub.cwd, join(repo, "sub"));
+    const elsewhere = await mkdtemp(join(tmpdir(), "melon-athrpcelse-"));
+    const out = await router.dispatch("agents.start", { spaceId: space.id, model: "mock", request: { cwd: elsewhere, prompt: "out" } });
+    assert.equal(out.cwd, elsewhere);
+    await assert.rejects(router.dispatch("agents.start", { spaceId: space.id, model: "mock", request: { cwd: join(repo, "nope"), prompt: "x" } }), /No such folder/);
     // While it runs, an old client's follow-up waits in the run's queue.
     await router.dispatch("agents.sendMessage", { runId: run.id, text: "second" });
     let listed = (await router.dispatch("agents.list", { spaceId: space.id })).find((r) => r.id === run.id)!;

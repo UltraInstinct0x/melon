@@ -19,6 +19,7 @@ import { keys } from "./keyHints.js";
 import { toolURL } from "../toolUrl.js";
 import { EffortSlider, isEffort, type Effort } from "../components/EffortSlider.js";
 import { fileIconName, LineIcon } from "./gitIcons.js";
+import { FolderChoice, folderChoiceCss } from "./agents/folderChoice.js";
 import { FileDiffPanel, type DiffData, type DiffView } from "./gitDiffView.js";
 import { GIT_CSS } from "./gitStyles.js";
 import {
@@ -1248,6 +1249,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
     return `${text}\n\n${paths.map(line).join("\n")}`;
   };
 
+  // The folder a new session runs in: "." is the Space's own; another is an absolute path picked on the start screen.
+  const [draftCwd, setDraftCwd] = useState(".");
+  useEffect(() => setDraftCwd("."), [spaceId]);
   const startSession = async (firstPrompt: string) => {
     if (!spaceId || !draftPlatform || !draftModel || (!firstPrompt.trim() && !attachments.length)) return;
     let run: AgentRun;
@@ -1256,7 +1260,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       run = await client.call("agents.start", {
         spaceId,
         model: draftModel,
-        request: { cwd: ".", prompt, extra: { permissionMode: shownPerm, effort, thinking, ...(forkFrom ? { forkFromRunId: forkFrom } : {}) } },
+        request: { cwd: draftCwd, prompt, extra: { permissionMode: shownPerm, effort, thinking, ...(forkFrom ? { forkFromRunId: forkFrom } : {}) } },
       });
     } catch (e) {
       // Keep the draft so nothing typed is lost; say why the session didn't start.
@@ -1264,6 +1268,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       return;
     }
     setForkFrom(null);
+    setDraftCwd(".");
     promptHistory.push(firstPrompt);
     clearDraft(draftKey(null, spaceId));
     follow();
@@ -2545,6 +2550,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                   onKeyChanged={() => detectFor(draftPlatform, true)}
                 />
               )}
+              {!forkFrom && spaceId && <FolderChoice spaceId={spaceId} value={draftCwd} onChange={setDraftCwd} />}
               {composerCard}
               {contextBar}
               {runs.length > 0 && (
@@ -3397,6 +3403,7 @@ function SecretField({
 
 
 const CSS = `
+${folderChoiceCss}
 .ag{display:flex;height:100%;width:100%;background:var(--bg);color:var(--text);font:13px/1.5 var(--font-ui);overflow:hidden}
 .ag-main{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
 .ag-spacer{flex:1;min-width:0}
