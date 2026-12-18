@@ -30,6 +30,8 @@ export const LOCAL_ONLY_METHODS: ReadonlySet<string> = new Set([
   "remote.pendingRevocations",
   "remote.accountServers",
   "local.listDir",
+  "browser.next",
+  "browser.respond",
   "vault.openEnvelope",
   "vault.openJoinProfile",
   "vault.signEnvelope",

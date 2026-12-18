@@ -13,6 +13,7 @@ import type { EventBus } from "./bus.js";
 import type { SpaceStore } from "./store/spaceStore.js";
 import { openDb, type Db } from "./remote/db.js";
 import { AgentSubscriptions } from "./agents/subscriptions.js";
+import type { BrowserBridge } from "./browser/bridge.js";
 import type { McpHub } from "./agents/mcp/server.js";
 import type { NotesCloudSession } from "./notes/sync.js";
 
@@ -41,6 +42,8 @@ export interface CoreRuntime {
   localThread?: (threadId: string) => boolean;
   /** Melon's MCP server (core/src/agents/mcp/server.ts), set by its module. */
   mcp?: McpHub;
+  /** The command channel to the shell for agent browser control (core/src/browser/bridge.ts). */
+  browser?: BrowserBridge;
   /** Notes v2 cloud sync (set by the notes module, fed by `remote.cloudSession`); null = signed out. */
   notesCloud?: (session: NotesCloudSession | null) => void;
 }

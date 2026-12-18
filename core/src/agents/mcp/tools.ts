@@ -5,6 +5,7 @@
  * whose permission mode is broader than its own access, approvals are never answered over MCP, launches record their
  * parent, launch depth is capped at 3 and launches at 10 a minute per client. A thread's own session can't drive itself.
  */
+import { BROWSER_TOOLS } from "../../browser/tools.js";
 import { randomUUID } from "node:crypto";
 import { RpcError } from "@melon/rpc-protocol";
 import type {
@@ -74,6 +75,8 @@ export interface ToolEnv {
   /** An agents/spaces RPC as this caller. */
   call<T = unknown>(method: string, params?: Record<string, unknown>): Promise<T>;
   milestones: MilestoneSource;
+  /** The command channel to the shell, for the browser_* tools. */
+  browser?: import("../../browser/bridge.js").BrowserBridge;
   /** Count a launch (or fork) against the client's per-minute budget; throws `rate_limited` past it. */
   noteLaunch(clientId: string): void;
 }
@@ -95,6 +98,8 @@ interface ToolDef {
 interface ToolOut {
   data: Json;
   text?: string;
+  /** Pictures shown to the model after the text (screenshots). */
+  images?: { data: string; mimeType: string }[];
 }
 
 // ── argument checks ───────────────────────────────────────────────────────────────────────────────────────────────
@@ -869,6 +874,7 @@ async function nextHint(env: ToolEnv, threadId: string, w: WaitResult): Promise<
 
 // ── listing and calling ───────────────────────────────────────────────────────────────────────────────────────────
 
+TOOLS.push(...(BROWSER_TOOLS as unknown as ToolDef[]));
 const TOOL_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
 /** The tools a caller can see: everything it may use at least partly (an unpaired bridge sees all of them, so the
@@ -905,7 +911,10 @@ export async function callTool(name: string, args: unknown, env: ToolEnv, access
   }
   try {
     const out = await tool.run(a, env, access);
-    return { content: [{ type: "text", text: out.text ?? JSON.stringify(out.data) }], structuredContent: out.data };
+    return {
+      content: [{ type: "text", text: out.text ?? JSON.stringify(out.data) }, ...(out.images ?? []).map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType }))],
+      structuredContent: out.data,
+    };
   } catch (e) {
     if (e instanceof RpcError) return errorResult(e.code, e.message, e.details);
     return errorResult("internal", (e as Error)?.message ?? String(e));

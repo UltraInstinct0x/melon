@@ -180,6 +180,8 @@ export function mcpModeWithin(mode: string | undefined, access: McpAccess): bool
 
 const R: McpAccess = "read-only";
 const W: McpAccess = "approval-required";
+const A: McpAccess = "auto";
+const F: McpAccess = "full-access";
 /** What each MCP tool needs (§14.4). Tools with a read and a write side list their read actions; `*` is the rest. */
 export const MCP_TOOL_ACCESS: Record<string, McpAccess | Record<string, McpAccess>> = {
   melon_space_list: R,
@@ -194,6 +196,16 @@ export const MCP_TOOL_ACCESS: Record<string, McpAccess | Record<string, McpAcces
   melon_thread_fork: W,
   melon_thread_handoff: W,
   melon_session_import: W,
+  // Browser control (docs/BROWSER-MCP.md): the page can act with the person's logins, so it starts at Auto; script, the
+  // person's own tabs and file: pages need Full access (checked in the tools).
+  browser_tabs: A,
+  browser_navigate: A,
+  browser_snapshot: A,
+  browser_act: A,
+  browser_read: A,
+  browser_screenshot: A,
+  browser_wait: A,
+  browser_eval: F,
   melon_queue: { list: R, read: R, "*": W },
   melon_pending_request: { list: R, read: R, "*": W },
 };

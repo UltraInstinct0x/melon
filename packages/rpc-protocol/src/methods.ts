@@ -490,6 +490,12 @@ export interface RpcMethods {
   };
 
   // ── mcp ──────────────────────────────────────────────────────────────────────
+  /**
+   * Agent browser control (docs/BROWSER-MCP.md): the shell's long poll for the next command the Core wants done in a tab
+   * (null after `wait` ms with none), and its answer. Local shell only; never offered to a remote device or a tool page.
+   */
+  "browser.next": { params: { wait?: number }; result: { id: string; op: string; args: Record<string, unknown> } | null };
+  "browser.respond": { params: { id: string; ok: boolean; result?: unknown; error?: string }; result: void };
   "mcp.list": { params: { spaceId: SpaceId }; result: McpServerInfo[] };
   /** Connect to a configured MCP server and return it with its tool list. */
   "mcp.connect": { params: { spaceId: SpaceId; name: string }; result: McpServerInfo };
