@@ -37,6 +37,7 @@ import {
   RemoteClaudeAdapter,
   RemoteCodexAdapter,
   readCodexLimits,
+  readClaudeLimits,
   resolveModel,
 } from "@melon/agent-adapters";
 import { RpcError } from "@melon/rpc-protocol";
@@ -229,6 +230,23 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
       .finally(() => {
         codexUsageProbe = null;
       }));
+  // Claude has no running process to ask between turns, so a manual refresh (and a session that opens with nothing known)
+  // starts a short probe: Claude Code's init handshake, then its /usage data. One at a time, and not more often than 60 s.
+  let claudeUsageProbe: Promise<void> | null = null;
+  let claudeProbedAt = 0;
+  const refreshClaudeUsage = (force = false): Promise<void> => {
+    if (claudeUsageProbe) return claudeUsageProbe;
+    if (!force && Date.now() - claudeProbedAt < 60_000) return Promise.resolve();
+    claudeProbedAt = Date.now();
+    return (claudeUsageProbe = readClaudeLimits({ ...process.env, ...agentEnvSecrets(ctx.config.home) })
+      .then((events) => {
+        for (const e of events) if (e.t === "rate_limit") notePlanLimit("claude", e);
+      })
+      .catch(() => {})
+      .finally(() => {
+        claudeUsageProbe = null;
+      }));
+  };
   /** Windows still current: one past its reset no longer says how much is used. */
   const currentPlanLimits = (key: string): PlanLimit[] | undefined => {
     const now = Date.now();
@@ -361,6 +379,16 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
     isRemote: (threadId: string): boolean => {
       const sp: string | undefined = service.store.threadSpace(threadId);
       return !!sp && sshSpaces.has(sp);
+    },
+    // The native runtimes report the plan's windows with their replies (and Claude on session start): keep them for the
+    // platform list too, so another session or a fresh one shows them. Without this only the old path ever did.
+    onLimits: (threadId, l) => {
+      const provider = service.store.getThread(threadId)?.provider ?? "claude";
+      const host = sshHosts.get(threadId);
+      const m = planLimits.get(host ? `${provider}@${host}` : provider) ?? new Map<string, PlanLimit>();
+      m.set(l.window, l);
+      planLimits.set(host ? `${provider}@${host}` : provider, m);
+      savePlanLimits();
     },
     legacy: {
       redact: (text) => redactSecrets(text, secretValues()),
@@ -771,7 +799,9 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         const host = space?.folder?.ssh;
         // "Check again" after installing a CLI: Windows only hands a new PATH to new processes.
         if (force) await refreshWindowsPath();
-        const [all] = await Promise.all([availablePlatforms({ force: Boolean(force) }), refreshUsage && !host ? refreshCodexUsage() : null]);
+        const [all] = await Promise.all([availablePlatforms({ force: Boolean(force) }), refreshUsage && !host ? Promise.all([refreshCodexUsage(), refreshClaudeUsage(true)]) : null]);
+        // A plain list with no Claude windows known yet starts a probe in the background (the next list has them).
+        if (!host && !refreshUsage && !currentPlanLimits("claude")) void refreshClaudeUsage();
         if (!host) return withLimits(all);
         // Plain-SSH Space: list what the HOST has (Claude Code / Codex run there over SSH).
         const found = await probeHost(host, Boolean(force));

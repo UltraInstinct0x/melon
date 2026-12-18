@@ -12,7 +12,8 @@ import { access, constants, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
-import type { ModelInfo, ProviderHealth } from "@melon/types";
+import type { AgentEvent, ModelInfo, ProviderHealth } from "@melon/types";
+import { claudePlanLimits } from "./claude.js";
 import { CodexRpcClient } from "./codexRpc.js";
 import { executableName, which } from "./util.js";
 
@@ -235,6 +236,48 @@ async function claudeInit(binary: string, env: NodeJS.ProcessEnv, timeoutMs: num
   const timer = setTimeout(() => abort.abort(), timeoutMs);
   try {
     return (await q.initializationResult()) as ClaudeInit;
+  } finally {
+    clearTimeout(timer);
+    abort.abort();
+  }
+}
+
+/**
+ * Asks Claude Code for the subscription's usage windows right now, with no session and no prompt: the same local
+ * handshake the status check does, then the SDK's `/usage` call (what T3 does for its meters). For a manual refresh
+ * and for a session that has not had a reply yet. Empty when Claude is missing, signed out or on an API key.
+ */
+export async function readClaudeLimits(env: NodeJS.ProcessEnv = process.env, timeoutMs = 25_000): Promise<AgentEvent[]> {
+  const binary = await findClaudeBinary();
+  if (!binary) return [];
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const mod: any = await import("@anthropic-ai/claude-agent-sdk");
+    // eslint-disable-next-line require-yield
+    const prompt = (async function* () {
+      await new Promise<void>((r) => abort.signal.addEventListener("abort", () => r(), { once: true }));
+    })();
+    const q = mod.query({
+      prompt,
+      options: {
+        abortController: abort,
+        pathToClaudeCodeExecutable: binary,
+        env: await withClaudeToken({ ...process.env, ...env }),
+        settingSources: ["user"],
+        settings: { disableAllHooks: true },
+        mcpServers: {},
+        allowedTools: [],
+        persistSession: false,
+      },
+    });
+    await q.initializationResult();
+    const read = q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+    if (typeof read !== "function") return [];
+    return claudePlanLimits(await read.call(q, { skipBehaviors: true }));
+  } catch {
+    return [];
   } finally {
     clearTimeout(timer);
     abort.abort();

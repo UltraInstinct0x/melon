@@ -1933,6 +1933,15 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   useEffect(() => {
     if (state === "done") refreshPlan();
   }, [state, refreshPlan]);
+  // A session that opens with no plan usage known (nothing has replied yet) asks the provider itself, once per session,
+  // then once more shortly after (the Core's first probe runs in the background).
+  const askedPlan = useRef<string | null>(null);
+  useEffect(() => {
+    const id = current?.adapter;
+    if (!id || plan.length || platforms.length === 0 || askedPlan.current === id) return;
+    askedPlan.current = id;
+    void refreshPlan(true, true);
+  }, [current?.adapter, plan.length, platforms.length, refreshPlan]);
   useEffect(() => {
     const onFront = () => {
       if (document.visibilityState === "visible") refreshPlan();

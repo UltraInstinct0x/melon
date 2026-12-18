@@ -50,7 +50,10 @@ final class AgentCatalog {
     func refreshPlan(force: Bool = false) async {
         if !force, let at = planFetchedAt, Date().timeIntervalSince(at) < 30 { return }
         planFetchedAt = Date()
-        guard let list = try? await session.call("agents.platforms", ["spaceId": .string(spaceId)]).array else { return }
+        // A forced refresh (the person tapped the meter) asks the providers themselves, not only what sessions reported.
+        var args: [String: JSON] = ["spaceId": .string(spaceId)]
+        if force || providers.allSatisfy({ $0.planLimits.isEmpty }) { args["refreshUsage"] = .bool(true) }
+        guard let list = try? await session.call("agents.platforms", .object(args)).array else { return }
         for j in list {
             guard let id = j["id"]?.string, let i = providers.firstIndex(where: { $0.id == id }) else { continue }
             let fresh = Self.planLimits(j)

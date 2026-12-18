@@ -27,7 +27,7 @@ export { imageMime } from "./util.js";
 export { createAdapter } from "./registry.js";
 export { MODELS, resolveModel, availableModels, harnessBinary, availablePlatforms, detectModels, CLAUDE_INSTALL_POSIX, type ModelSpec } from "./models.js";
 export { AsyncQueue, which, lineSplitter, spawnLines, type SpawnedProc } from "./util.js";
-export { quickAuth, type QuickAuth, probeProvider, probeClaude, probeCodex, probeOpenCode, findClaudeBinary, findCodexBinary, findOpenCodeBinary, parseVersion } from "./detect.js";
+export { quickAuth, type QuickAuth, probeProvider, probeClaude, probeCodex, probeOpenCode, findClaudeBinary, readClaudeLimits, findCodexBinary, findOpenCodeBinary, parseVersion } from "./detect.js";
 export { CodexRpcClient, CodexRpcError, isCodexActiveWriterError } from "./codexRpc.js";
 export { CodexRuntime, CodexThreadBusyError, localCodexLauncher, type CodexLauncher, type CodexRuntimeOptions, type CodexDispatchTurn } from "./codex/runtime.js";
 export { CodexMapper, patchChanges, diffCounts } from "./codex/map.js";
