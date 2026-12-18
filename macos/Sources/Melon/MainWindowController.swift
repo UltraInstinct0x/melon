@@ -145,6 +145,30 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         if let inst = Self.argValue("--melon-install"), #available(macOS 15.4, *) {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { WebExtensionsManager.shared.installFromWebStore(inst) }
         }
+        // Dev: --melon-new-tab <url> opens a tab in the active Space 6 s after launch (test).
+        if let u = Self.argValue("--melon-new-tab") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 14.0) { [weak self] in _ = self?.browser.newTab(url: URL(string: u)) }
+        }
+        // Dev: --melon-load-ext <folder> loads an unpacked extension a few seconds after launch (test).
+        if let dir = Self.argValue("--melon-load-ext") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 8.0) {
+                let e = EngineBridge.shared.engine
+                let id = e?.loadExtension?(fromPath: dir) ?? nil
+                NSLog("%@", "[Melon] load-ext \(dir): \(id ?? "nil")")
+                for d in [2.0, 10.0] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + d) {
+                        let l = e?.listExtensions() ?? []
+                        NSLog("%@", "[Melon] load-ext list after \(d)s: \(l.map { "\($0["name"] ?? "?"):enabled=\($0["enabled"] ?? "?")" })")
+                        if d > 5, let v = self.browser.activeTabId.flatMap({ self.browser.host(for: $0)?.view }) {
+                            for x in l {
+                                let popup = e?.makeExtensionPopupView?(forId: x["id"] as? String ?? "", inActiveView: v) ?? nil
+                                NSLog("%@", "[Melon] load-ext popup \(x["name"] ?? "?"): \(popup != nil ? "opened" : "none")")
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Dev: --melon-eval "<js>" runs JS in the active tab and writes the result to
         // --melon-eval-out (default /tmp/melon-eval.txt) — lets the agent drive/test pages.
         if let js = Self.argValue("--melon-eval") {
