@@ -65,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         DownloadArrival.shared.install()
+        LatinShortcutKeys.install()   // ⌘/⌃ shortcuts follow the key's place in layouts without Latin letters (Arabic…)
         DockBadge.shared.start()   // agents' badge on the Dock icon
         Diagnostics.shared.start()   // first, so the log file catches everything after it
         TestKeys.startIfAsked()
