@@ -4,7 +4,7 @@
  * triggers the "unusual line terminators" warning and corrupts the file). Markdown / SVG / HTML are text,
  * so they edit in Monaco but also render a live preview (Code · Preview · Split). Everything else is text.
  */
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Marked, Renderer } from "marked";
 import { locateTokens, tableRowLines, withSourceLines, type LineSpan } from "./mdSourceMap.js";
 import DOMPurify from "dompurify";
@@ -14,6 +14,7 @@ import { toolURL } from "../toolUrl.js";
 import { useClient } from "@melon/client";
 import type { SpaceId } from "@melon/types";
 import { getHljs, loadHljs } from "./agents/hljs.js";
+import { HTML_PREVIEW_SANDBOX, sandboxedHtml, type LocalAssets } from "./htmlSandbox.js";
 import { codeLanguage, copyButtonHtml, copyCodeFrom, highlightCode } from "./codeBlock.js";
 
 /** The preview's own Markdown renderer (not the shared `marked`, which agent replies configure their own way): code
@@ -62,8 +63,10 @@ function readLocalImage(
 
 export type FileKind = "image" | "svg" | "markdown" | "html" | "pdf" | "video" | "audio" | "binary" | "text";
 /** Text kinds that also have a rendered preview (Code · Preview · Split toggle in the status bar).
- *  HTML is intentionally EXCLUDED — it's source first, so it always opens as code (user request). */
-export const PREVIEWABLE_TEXT: FileKind[] = ["markdown", "svg"];
+ *  HTML has the toggle too, but it's source first: it always opens as code, and Preview runs it in a sandbox. */
+export const PREVIEWABLE_TEXT: FileKind[] = ["markdown", "svg", "html"];
+/** Kinds that open in Preview rather than Code. */
+export const PREVIEW_FIRST: FileKind[] = ["markdown", "svg"];
 /** Kinds that are NOT editable — shown only as a preview, loaded as base64 bytes. */
 export const MEDIA_KINDS: FileKind[] = ["image", "pdf", "video", "audio", "binary"];
 
@@ -273,6 +276,79 @@ function previewLinkHandler(filePath: string | undefined, spaceId: string | unde
     window.open(toolURL("editor", params), "_blank");
   };
 }
+/** An HTML file run in a sandboxed frame (see htmlSandbox.ts): no calls out, no reach into Melon; local files it names are inlined. */
+function SandboxedHtml({ text, path, spaceId }: { text: string; path?: string; spaceId?: string }): ReactNode {
+  const client = useClient();
+  const [doc, setDoc] = useState<string | null>(null);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const ready = useRef(false);
+  const [ver, setVer] = useState(0); // a new frame for each version of the page: it starts clean
+  useEffect(() => {
+    let live = true;
+    const timer = setTimeout(() => {
+      const assets: LocalAssets | undefined = spaceId
+        ? {
+            dataUrl: (ref) => {
+              const full = resolveFromFile(decodeRef(ref), path);
+              return full ? readLocalImage(client, spaceId, full) : Promise.resolve(null);
+            },
+            text: (ref) => {
+              const full = resolveFromFile(decodeRef(ref), path);
+              if (!full) return Promise.resolve(null);
+              return client
+                .call("fs.read", { spaceId: spaceId as SpaceId, path: full })
+                .then((r) => r.content)
+                .catch(() => null);
+            },
+          }
+        : undefined;
+      void sandboxedHtml(text, assets).then((d) => {
+        if (!live) return;
+        ready.current = false;
+        setDoc(d);
+        setVer((v) => v + 1);
+      });
+    }, 150);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [text, path, spaceId, client]);
+  const send = useCallback(() => {
+    if (ready.current && doc != null) frame.current?.contentWindow?.postMessage({ doc }, "*");
+  }, [doc]);
+  useEffect(() => {
+    const on = (e: MessageEvent) => {
+      if (e.source !== frame.current?.contentWindow || !e.data?.ready) return;
+      ready.current = true;
+      send();
+    };
+    window.addEventListener("message", on);
+    return () => window.removeEventListener("message", on);
+  }, [send]);
+  useEffect(send, [send]);
+  // Its own document (with its own policy: a frame made from a string would inherit this page's, which allows no
+  // inline script), told what to show.
+  return (
+    <iframe
+      key={ver}
+      ref={frame}
+      className="ed-preview-frame"
+      sandbox={HTML_PREVIEW_SANDBOX}
+      referrerPolicy="no-referrer"
+      src={new URL("html-sandbox.html", window.location.href).toString()}
+      title="preview"
+    />
+  );
+}
+function decodeRef(ref: string): string {
+  try {
+    return decodeURI(ref);
+  } catch {
+    return ref;
+  }
+}
+
 const slug = (s: string) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}\s-]/gu, "").replace(/\s+/g, "-");
 
 /** Live preview for a previewable TEXT file (markdown / svg / html) given its source text. */
@@ -333,9 +409,7 @@ export function TextPreview({
     }
     onLink(e);
   };
-  if (kind === "html") {
-    return <iframe className="ed-preview-frame" sandbox="allow-same-origin" srcDoc={text} title="preview" />;
-  }
+  if (kind === "html") return <SandboxedHtml text={text} path={path} spaceId={spaceId} />;
   if (kind === "svg") {
     return (
       <div className="ed-preview-svg">

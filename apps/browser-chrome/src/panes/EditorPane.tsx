@@ -36,6 +36,7 @@ import {
   MEDIA_KINDS,
   PREVIEW_CSS,
   PREVIEWABLE_TEXT,
+  PREVIEW_FIRST,
   TextPreview,
   type FileKind,
   type LoadProgress,
@@ -115,7 +116,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
   const previewable = PREVIEWABLE_TEXT.includes(kind);
   // An explicit line target means "show me the code", so a Markdown link to a line opens in Edit.
   const [view, setView] = useState<View>(() =>
-    path && PREVIEWABLE_TEXT.includes(classifyByExt(path)) && !line ? "preview" : "code",
+    path && PREVIEW_FIRST.includes(classifyByExt(path)) && !line ? "preview" : "code",
   );
   const previewText = useDeferredValue(value);
   const [minimap, setMinimap] = useState(readMinimapPref);

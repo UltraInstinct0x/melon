@@ -66,6 +66,10 @@ struct FileEditorView: View {
     private var name: String { (shownPath as NSString).lastPathComponent }
     private var language: SyntaxLanguage { if case .text(let l) = kind { l } else { .plain } }
     private var isMarkdown: Bool { language == .markdown }
+    private var isHTML: Bool { ["html", "htm"].contains((shownPath as NSString).pathExtension.lowercased()) }
+    /// An HTML file opens as its source; Preview runs it in a sandbox.
+    @State private var htmlPreview = false
+    private var showsHTMLPreview: Bool { isHTML && htmlPreview && !editing }
     private var showsMarkdownPreview: Bool { isMarkdown && (editing ? markdownEditPreview : !markdownSource) }
 
     var body: some View {
@@ -87,6 +91,9 @@ struct FileEditorView: View {
                     }
                     if showsMarkdownPreview {
                         MarkdownPreview(source: editing ? controller.text : content, ctx: ctx, path: shownPath)
+                    }
+                    if showsHTMLPreview {
+                        HTMLPreview(source: content, ctx: ctx, path: shownPath).ignoresSafeArea(.container, edges: .bottom)
                     }
                 }
             case .confirm:
@@ -161,6 +168,12 @@ struct FileEditorView: View {
                         Image(systemName: showsMarkdownPreview ? "doc.plaintext" : "doc.richtext")
                     }
                     .accessibilityLabel(showsMarkdownPreview ? "Show Source" : "Show Preview")
+                }
+            }
+            if isHTML, !editing {
+                ToolbarItem(placement: .primaryAction) {
+                    Button { htmlPreview.toggle() } label: { Image(systemName: htmlPreview ? "doc.plaintext" : "safari") }
+                        .accessibilityLabel(htmlPreview ? "Show Source" : "Show Preview")
                 }
             }
             ToolbarItem(placement: .primaryAction) {

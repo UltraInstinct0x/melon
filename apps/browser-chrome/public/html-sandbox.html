@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>preview</title>
+<script>
+// The HTML preview's frame: it waits for the editor to hand it the page, then becomes that page. (Served with its own
+// Content-Security-Policy and shown sandboxed; see core/src/sync/server.ts.)
+addEventListener("message", function (e) {
+  if (e.source !== parent || !e.data || typeof e.data.doc !== "string") return;
+  document.open();
+  document.write(e.data.doc);
+  document.close();
+});
+parent.postMessage({ ready: true }, "*");
+</script></head><body></body></html>
