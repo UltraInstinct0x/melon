@@ -9,5 +9,7 @@
     "composite": false,
     "noEmit": true
   },
-  "include": ["src/**/*"]
+  "include": ["src/**/*"],
+  // Runs core/src/browser/scripts.ts (the page-side scripts of the browser MCP tools) against a DOM; core compiles it.
+  "exclude": ["src/browserAgentScripts.dom.test.ts"]
 }
