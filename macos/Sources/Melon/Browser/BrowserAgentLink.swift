@@ -21,7 +21,7 @@ final class BrowserAgentLink {
     private func loop() async {
         while running {
             do {
-                let data = try await client.callRaw("browser.next", params: ["wait": 20], timeout: 40)
+                let data = try await client.callRaw("browser.next", params: ["wait": 20_000], timeout: 40)
                 guard let cmd = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let id = cmd["id"] as? String, let op = cmd["op"] as? String else { continue }   // an empty poll
                 let args = cmd["args"] as? [String: Any] ?? [:]

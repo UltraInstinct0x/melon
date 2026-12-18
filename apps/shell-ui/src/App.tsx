@@ -5,6 +5,7 @@ import { extensionMenu, pageControlsMore, paneMenu } from "./menus/contextMenus.
 import { useMenus, type MenuBase } from "./menus/useMenus.js";
 import "./menus/menus.css";
 import type { Host, Material } from "@melon/bridge";
+import { useBrowserAgent } from "./browserAgent.js";
 import { canSplitPane, isAwayFromHome, leaves, onScreen, paneFrames, resolveInput, type Divider } from "@melon/shell-model";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { IS_PRIVATE, PRIVATE_SPACE, WINDOW_ROLE } from "./windowRole.js";
@@ -160,6 +161,7 @@ export function App({ host }: { host: Host }) {
   const keepMaterial = useCallback((_: Material) => {}, []);
   const { settings, change } = useSettings(keepMaterial, host);
   const { tabs, pages, extensions, maximized, windowState, wallpaper, passwords, passwordAct, permissions, downloads, found, answer, dispatch, command, discard, answerDiscard } = useShell(host, spaces, settings.archiveHours);
+  useBrowserAgent(host, tabs, pages, dispatch);
   useCloudSync(host, tabs, spaces, dispatch, reload);
   useCloudSession(host, spaces);
   // A Favorite's or pinned tab keeps its page: the engine opens a link to another site in Little Melon (macOS keepsHomePage).

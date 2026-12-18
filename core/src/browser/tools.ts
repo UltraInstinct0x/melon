@@ -332,12 +332,12 @@ export const BROWSER_TOOLS: BrowserToolDef[] = [
       let drawn = 0;
       if (a.marks === true) drawn = (await evalIn<{ drawn: number }>(env, tab.id, marksOn).catch(() => ({ drawn: 0 }))).drawn;
       try {
-        const r = await bridge(env).request<{ png: string; width: number; height: number }>("tab.screenshot", { tabId: tab.id, scale }, 30_000);
+        const r = await bridge(env).request<{ png: string; width: number; height: number; mime?: string }>("tab.screenshot", { tabId: tab.id, scale }, 30_000);
         if (!r?.png) throw new RpcError("internal", "The browser couldn't capture that tab.");
         return {
           data: { tabId: tab.id, width: r.width, height: r.height, marks: drawn },
           text: `Screenshot of tab ${tab.id}, ${r.width}×${r.height}${drawn ? `, ${drawn} element numbers drawn` : ""}.`,
-          images: [{ data: r.png, mimeType: "image/png" }],
+          images: [{ data: r.png, mimeType: r.mime === "image/jpeg" ? "image/jpeg" : "image/png" }],
         };
       } finally {
         if (a.marks === true) await evalIn(env, tab.id, marksOff).catch(() => undefined);

@@ -60,12 +60,13 @@ gesture so popups and `window.open` work; they are script events, not OS input.
 - `core/src/browser/` — `bridge.ts` (the channel and agent-tab ownership), `tools.ts` (the MCP tools), `scripts.ts` (the
   page-side scripts), `fence.ts` (untrusted-text fencing); `core/src/modules/browser.ts` (the two RPCs).
 - macOS shell: `macos/Sources/Melon/Browser/BrowserAgentLink.swift`.
+- Windows / Linux shell: `apps/shell-ui/src/browserAgent.ts` (a hook in the UI; it runs script with the engine's `translate.eval`, an isolated world on http(s) pages only, and takes pictures with `page.thumbnail` at 1280 px, JPEG). Needs the engine's `browser.` core-call prefix and the thumbnail `width` option (shell_view.cc), so an older engine can't drive it. Not exercised on a real Windows/Linux build yet.
 - Tests: `core/test/browser-tools.test.ts` (channel, tools, access, fencing — with a fake shell) and
   `apps/browser-chrome/src/browserAgentScripts.dom.test.ts` (the scripts against a DOM).
 - Dev flags for a manual run: `--melon-new-tab <url>`.
 
 ## Not yet
 
-- Windows and Linux shells (the same eight ops over `browser.next`).
+- `file:` pages on Windows / Linux (the script evaluator only runs on http(s)); background tabs there are not laid out at the content size.
 - Typing and clicking are script events (`isTrusted` is false): a site that insists on real input won't take them.
 - iframes (cross-origin ones) aren't in snapshots; open shadow roots are.

@@ -20,7 +20,7 @@ export type Material = "none" | "mica" | "mica-alt" | "acrylic" | "vibrancy" | "
  * the MCP clients allowed to manage Melon's agents (Settings ▸ Agents), what runs where (the agents' badges), and a
  * Space's files (Melon's file picker).
  */
-export type CoreMethod = `${"spaces" | "profiles" | "remote" | "ssh" | "pairing" | "devices" | "cloud" | "appupdate" | "agentMcp" | "activity" | "fs" | "search" | "local"}.${string}`;
+export type CoreMethod = `${"spaces" | "profiles" | "remote" | "ssh" | "pairing" | "devices" | "cloud" | "appupdate" | "agentMcp" | "browser" | "activity" | "fs" | "search" | "local"}.${string}`;
 
 export type CaptureMode = "viewport" | "window" | "fullPage" | "region" | "element";
 
@@ -199,7 +199,7 @@ export type Command =
   | { type: "window.mode"; mode: "guide" | "browser" }
   /** The browsers Chrome's importer finds here (answered by "import.sources"), and an import from one of them. */
   /** A small JPEG of what the page shows (answered by "page.thumbnail"), for the tab switcher. */
-  | { type: "page.thumbnail"; page: PageId }
+  | { type: "page.thumbnail"; page: PageId; /** Pixels across (480 by default; up to 1600): the browser agent asks for a legible one. */ width?: number }
   /** The page at full size saved to Downloads as a PNG (answered by "page.screenshot" with its file URL). */
   | { type: "page.screenshot"; page: PageId }
   /**

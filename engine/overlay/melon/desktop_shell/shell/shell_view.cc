@@ -2830,7 +2830,8 @@ void ShellView::HandleCommand(const base::DictValue& command) {
       content::RenderWidgetHostView* rwhv = page->contents()->GetRenderWidgetHostView();
       if (rwhv && rwhv->IsSurfaceAvailableForCopy()) {
         const gfx::Size view = rwhv->GetViewBounds().size();
-        const int width = 480;
+        // 480 across for the tab switcher; the browser agent asks for a legible one (up to 1600).
+        const int width = std::clamp(command.FindInt("width").value_or(480), 240, 1600);
         const int height = view.width() > 0 ? width * view.height() / view.width() : 300;
         rwhv->CopyFromSurface(
             gfx::Rect(), gfx::Size(width, height), base::Seconds(2),
@@ -3093,7 +3094,7 @@ void ShellView::CallFromUI(const base::DictValue& command) {
   const std::string method = String(command, "method");
   const std::string id = String(command, "id");
   // The shell UI is the only caller; the Core still gates each method by this origin.
-  static constexpr std::string_view kPrefixes[] = {"spaces.", "remote.", "ssh.", "pairing.", "devices.", "cloud.", "appupdate.", "agentMcp.", "activity.", "fs.", "search.", "profiles.", "local."};
+  static constexpr std::string_view kPrefixes[] = {"spaces.", "remote.", "ssh.", "pairing.", "devices.", "cloud.", "appupdate.", "agentMcp.", "browser.", "activity.", "fs.", "search.", "profiles.", "local."};
   bool allowed = false;
   for (std::string_view prefix : kPrefixes) {
     allowed = allowed || method.starts_with(prefix);
