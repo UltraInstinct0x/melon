@@ -387,6 +387,24 @@ struct SidebarView: View {
         .onChange(of: pinDropTargeted) { over in
             if over { favoritesReorder.entered("zone") } else { favoritesReorder.exited("zone") }
         }
+        // A drag that ends somewhere else (a file dropped into a page after passing over the grid) never tells the grid it
+        // left: once the mouse button is up, the outline goes.
+        .task(id: pinDropTargeted || favoritesDrop.target != nil) {
+            guard pinDropTargeted || favoritesDrop.target != nil else { return }
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            while !Task.isCancelled {
+                if NSEvent.pressedMouseButtons == 0 {
+                    try? await Task.sleep(nanoseconds: 150_000_000)   // a drop on the grid handles itself first
+                    if NSEvent.pressedMouseButtons == 0 {
+                        pinDropTargeted = false
+                        FavoritesDropIndicator.shared.clear()
+                        favoritesReorder.exited("zone")
+                        return
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+        }
         // Outlined while a tab from the list is over the grid (over a tile too, so it doesn't blink between tiles).
         .background(
             RoundedRectangle(cornerRadius: 10)
