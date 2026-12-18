@@ -804,7 +804,10 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
 
   /** Several items, one download each (folders as archives), one after the other. */
   const downloadMany = async (paths: string[]) => {
-    for (const p of paths) await download(entryFor(p));
+    for (const [i, p] of paths.entries()) {
+      if (i > 0) await new Promise((r) => setTimeout(r, 700)); // downloads started back to back get dropped as a flood
+      await download(entryFor(p));
+    }
   };
   const entryFor = (p: string): FsEntry =>
     (byPathRef.current.get(p)?.entry ?? { path: p, name: p === "." ? rootLabel : baseName(p), kind: "file" }) as FsEntry;
@@ -822,15 +825,36 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       if ((err as DOMException)?.name === "AbortError") return; // cancelled
       return downloadMany(entries.map((e) => e.path));
     }
+    // A name not taken in `into` yet: "report.pdf" → "report (1).pdf" → "report (2).pdf", so nothing is overwritten.
+    const exists = async (into: DirHandle, name: string): Promise<boolean> => {
+      for (const probe of [() => into.getFileHandle(name), () => into.getDirectoryHandle(name)]) {
+        try {
+          await probe();
+          return true;
+        } catch {
+          /* not that kind, or not there */
+        }
+      }
+      return false;
+    };
+    const freeName = async (into: DirHandle, name: string): Promise<string> => {
+      if (!(await exists(into, name))) return name;
+      const dot = name.lastIndexOf(".");
+      const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
+      for (let n = 1; ; n++) {
+        const candidate = `${stem} (${n})${ext}`;
+        if (!(await exists(into, candidate))) return candidate;
+      }
+    };
     const write = async (into: DirHandle, e: FsEntry): Promise<void> => {
       if (e.kind === "dir") {
-        const sub = await into.getDirectoryHandle(e.path === "." ? rootLabel : e.name, { create: true });
+        const sub = await into.getDirectoryHandle(await freeName(into, e.path === "." ? rootLabel : e.name), { create: true });
         const kids = await client.call("fs.tree", { spaceId, dir: e.path });
         for (const k of kids) await write(sub, k);
         return;
       }
       const r = await fileStore(client).get(spaceId, e.path);
-      const fh = await into.getFileHandle(e.name, { create: true });
+      const fh = await into.getFileHandle(await freeName(into, e.name), { create: true });
       const w = await fh.createWritable();
       await w.write(r.blob);
       await w.close();
