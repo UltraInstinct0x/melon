@@ -472,7 +472,12 @@
 .downloads-button.busy .dl-track {
   opacity: 0.28;
 }
+.downloads-button.busy .dl-track {
+  stroke-width: 2;
+}
 .downloads-button .dl-fill {
+  stroke: var(--accent, currentColor);
+  stroke-width: 2;
   transform: rotate(-90deg);
   transform-origin: 8px 8px;
   transition: stroke-dasharray 0.3s ease-out;

@@ -3628,8 +3628,8 @@ private struct DownloadGlyph: View {
     var color: Color
     var ring: Color
     @State private var spin = false
-    private let d: CGFloat = 15.5
-    private let line: CGFloat = 1.4
+    private let d: CGFloat = 16.5
+    private var line: CGFloat { running ? 2 : 1.4 }
 
     var body: some View {
         ZStack {
@@ -3637,7 +3637,7 @@ private struct DownloadGlyph: View {
             if running {
                 if let progress {
                     Circle().inset(by: line / 2).trim(from: 0, to: max(0.02, min(1, progress)))
-                        .stroke(color, style: StrokeStyle(lineWidth: line, lineCap: .round))
+                        .stroke(ring, style: StrokeStyle(lineWidth: line, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                         .animation(Motion.anim(.easeOut(duration: 0.3)), value: progress)
                 } else {

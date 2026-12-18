@@ -27,7 +27,10 @@ struct DownloadsPopover: View {
         present(from: view, model: model, browser: browser, accentHex: accentHex)
     }
 
+    static var isListShowing: Bool { InWindowPanel.isShowing(panelOwner) }
+
     static func present(from view: NSView, model: DownloadsManager, browser: BrowserModel?, accentHex: String?) {
+        DownloadArrival.shared.dismissToast()
         InWindowPanel.show(owner: panelOwner, from: view, width: 384, veil: 0.58,
                            glassTint: Theme.accent(accentHex).opacity(Theme.isLight ? 0.10 : 0.16),
                            onClose: { DownloadsQuickLook.shared.close() }) {

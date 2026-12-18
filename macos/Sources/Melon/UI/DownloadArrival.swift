@@ -41,6 +41,9 @@ final class DownloadArrival {
         return (v, w)
     }
 
+    /// The small card for a download that just started goes away (the full list is being opened).
+    func dismissToast() { toast.dismissNow() }
+
     private func arrived(attempt: Int = 0) {
         guard let id = DownloadsManager.shared.lastArrivalId,
               let item = DownloadsManager.shared.items.first(where: { $0.id == id }) else { return }
@@ -52,6 +55,8 @@ final class DownloadArrival {
         if !A11y.reduceMotion { fly(item, toward: anchor, in: window) }
         DispatchQueue.main.asyncAfter(deadline: .now() + (A11y.reduceMotion ? 0 : 0.55)) { [weak self] in
             guard let self, let live = self.liveAnchor() else { return }
+            // The full list is already open: it has this download, and the card would sit over it.
+            guard !DownloadsPopover.isListShowing else { return }
             self.toast.show(itemId: item.id, under: live.view)
         }
     }
@@ -202,6 +207,16 @@ final class DownloadToast {
         }
         hideWork = w
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: w)
+    }
+
+    /// Gone at once (no fade): the full list is opening where this card is.
+    func dismissNow() {
+        hideWork?.cancel()
+        hovering = false
+        guard let panel else { return }
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+        panel.alphaValue = 1
     }
 
     func hide() {
