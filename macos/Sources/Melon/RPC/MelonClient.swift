@@ -58,7 +58,7 @@ final class MelonClient: NSObject {
 
     /// Methods that legitimately run long (agent turns, installs, clones, remote connects); they get a
     /// longer idle timeout than the default.
-    private static let longMethodPrefixes = ["agents.", "ssh.", "remote.", "git.clone", "extensions.", "search."]
+    private static let longMethodPrefixes = ["agents.", "ssh.", "remote.", "git.clone", "extensions.", "search.", "browser."]
     static func defaultTimeout(for method: String) -> TimeInterval {
         longMethodPrefixes.contains { method.hasPrefix($0) } ? 180 : 30
     }
