@@ -36,6 +36,26 @@ export async function canExportWithVideoFlow(w: number, h: number): Promise<bool
   }
 }
 
+/** The AVC encoder runs on the GPU only up to a size (Apple's is about 4096×2304 and wants the height under it; others
+ *  differ). Beyond it the browser quietly uses a SOFTWARE encoder, 5–10× slower (or refuses, and the export falls back to
+ *  real-time recording). Returns the largest size, with the same proportions, that this machine's hardware encoder
+ *  accepts; the size itself when it already does, or when there is no hardware encoder at all (nothing to fit to). */
+export async function fitEncodableSize(w: number, h: number): Promise<{ w: number; h: number }> {
+  if (typeof VideoEncoder === "undefined") return { w, h };
+  const hw = (ww: number, hh: number) => canEncodeVideo("avc", { width: ww, height: hh, hardwareAcceleration: "prefer-hardware" }).catch(() => false);
+  if (await hw(w, h)) return { w, h };
+  if (!(await hw(1280, 720))) return { w, h };
+  const even = (n: number) => Math.max(2, Math.round(n) - (Math.round(n) % 2));
+  let lo = 0.25;
+  let hi = 1;
+  for (let i = 0; i < 7; i++) {
+    const mid = (lo + hi) / 2;
+    if (await hw(even(w * mid), even(h * mid))) lo = mid;
+    else hi = mid;
+  }
+  return { w: even(w * lo), h: even(h * lo) };
+}
+
 /** Render the scene to an MP4 (H.264 + AAC when there's sound), as fast as the machine allows. */
 export async function exportScene(json: VideoJSON, opts: ExportOptions = {}): Promise<Blob> {
   installMelonLayers();

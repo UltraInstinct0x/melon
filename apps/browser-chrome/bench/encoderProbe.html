@@ -1,0 +1,30 @@
+<!doctype html><meta charset="utf-8"><title>encoder probe</title><pre id="log"></pre>
+<script type="module">
+const post = "http://127.0.0.1:8767";
+const out = [];
+const log = (s) => { out.push(s); document.getElementById("log").textContent += s + "\n"; };
+const codecs = { avc: "avc1.640033", avc5: "avc1.640034", avc52: "avc1.640034", hevc: "hvc1.1.6.L153.B0", vp9: "vp09.00.50.08", av1: "av01.0.12M.08" };
+const sizes = [[1920,1080],[2560,1906],[3200,2382],[3840,2160],[3840,2860],[2924,2282]];
+async function bench(codec, w, h, hw, frames = 60) {
+  const cfg = { codec, width: w, height: h, bitrate: 20_000_000, framerate: 30, hardwareAcceleration: hw, latencyMode: "quality" };
+  let sup; try { sup = await VideoEncoder.isConfigSupported(cfg); } catch (e) { return `${codec} ${w}x${h} ${hw}: error ${e.message}`; }
+  if (!sup.supported) return `${codec} ${w}x${h} ${hw}: unsupported`;
+  const canvas = new OffscreenCanvas(w, h); const ctx = canvas.getContext("2d");
+  let done = 0, err = null;
+  const enc = new VideoEncoder({ output: () => { done++; }, error: (e) => { err = e; } });
+  enc.configure(cfg);
+  const t = performance.now();
+  for (let i = 0; i < frames; i++) {
+    const g = ctx.createLinearGradient(0, 0, w, h); g.addColorStop(0, `hsl(${i*4},70%,50%)`); g.addColorStop(1, `hsl(${i*4+90},70%,40%)`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, w, h); ctx.fillStyle = "#fff"; ctx.fillRect((i*37)%w, (i*23)%h, 300, 200);
+    const f = new VideoFrame(canvas, { timestamp: i * 33333 });
+    enc.encode(f, { keyFrame: i % 30 === 0 }); f.close();
+    while (enc.encodeQueueSize > 4) await new Promise((r) => setTimeout(r, 1));
+  }
+  await enc.flush(); const ms = performance.now() - t; enc.close();
+  return `${codec} ${w}x${h} ${hw}: ${(frames / (ms / 1000)).toFixed(0)} fps${err ? " ERR " + err.message : ""}`;
+}
+for (const [w, h] of sizes) for (const [name, c] of Object.entries(codecs)) if (name !== "avc5" && name !== "avc52") for (const hw of ["prefer-hardware", "prefer-software"]) log(await bench(c, w, h, hw));
+await fetch(post + "/result-encprobe.json", { method: "POST", body: out.join("\n") });
+document.title = "DONE";
+</script>

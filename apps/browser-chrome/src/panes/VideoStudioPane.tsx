@@ -694,7 +694,10 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   useEffect(() => {
     let alive = true;
     void loadVf()
-      .then((m) => m.canExportWithVideoFlow(out.w, out.h))
+      .then(async (m) => {
+        const fit = await m.fitEncodableSize(out.w, out.h);
+        return m.canExportWithVideoFlow(fit.w, fit.h);
+      })
       .then((ok) => alive && setVfExport(ok));
     return () => {
       alive = false;
@@ -737,8 +740,10 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       // The title must be drawn in the chosen face: wait for it (re-measuring the text if it only just loaded).
       const late = await ensureStyleFonts(style);
       const g = late ? computeGeo(sw, sh, frameOpts) : geo;
-      const o = late ? exportSize(g.w, g.h, aspect, { maxLong: VIDEO_MAX_LONG, even: true }) : out;
       const m = vf();
+      // Scaled to what the GPU encoder accepts: a 4K+ recording would otherwise be encoded in software, or in real time.
+      const wanted = late ? exportSize(g.w, g.h, aspect, { maxLong: VIDEO_MAX_LONG, even: true }) : out;
+      const o = await m.fitEncodableSize(wanted.w, wanted.h);
       const parts = paintStatic(o, g, frameOpts, sw, sh, annotations, false);
       if (parts.bg) m.setSceneCanvas("x:bg", parts.bg);
       if (parts.glass) m.setSceneCanvas("x:glass", parts.glass);
