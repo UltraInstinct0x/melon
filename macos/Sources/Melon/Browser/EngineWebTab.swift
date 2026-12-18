@@ -51,6 +51,23 @@ final class EngineWebTab: NSObject, WebTabHosting {
         }
     }
 
+    /// Shows the page again if it's on screen: the view re-laid-out at its size (a navigation that
+    /// committed while the tab was switched to can leave the new page's view transparent until another switch).
+    private func reviveIfOnScreen() {
+        guard info.kind == .web, webUIView == nil else { return }
+        for delay in [0.05, 0.4] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self else { return }
+                let v = self.contentsView
+                guard v.window != nil, !v.isHiddenOrHasHiddenAncestor, v.frame.width > 2 else { return }
+                let size = v.frame.size
+                v.setFrameSize(NSSize(width: size.width + 1, height: size.height))
+                v.setFrameSize(size)
+                v.needsDisplay = true
+            }
+        }
+    }
+
     /// The page's context: its tab's Space and the theme (see MelonEngineProtocol.setPageContext). Read by the engine at
     /// each request, so a change applies from the page's next load.
     func setPageSpace(_ spaceId: String?) {
@@ -197,7 +214,13 @@ final class EngineWebTab: NSObject, WebTabHosting {
                 info.faviconCandidates = ranked.isEmpty ? nil : ranked
             }
         }
-        if let l = s["isLoading"] as? Bool { info.isLoading = l }
+        if let l = s["isLoading"] as? Bool {
+            // A page that finished loading while its tab was on screen (the person switched to it mid-load): the
+            // view the navigation committed into can be left blank until the next tab switch, so show it again.
+            let finished = info.isLoading && !l
+            info.isLoading = l
+            if finished { reviveIfOnScreen() }
+        }
         if let p = s["progress"] as? Double { info.progress = p }
         if let b = s["canGoBack"] as? Bool { info.canGoBack = b }
         if let f = s["canGoForward"] as? Bool { info.canGoForward = f }
