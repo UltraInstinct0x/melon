@@ -88,6 +88,11 @@ final class DownloadsManager: NSObject, ObservableObject, WKDownloadDelegate {
         let before = Dictionary(uniqueKeysWithValues: old.map { ($0.id, $0.state) })
         var finished = false
         for d in items {
+            // A download first seen already finished is history the engine replays at launch: it has no arrival to show.
+            if !arrivedIds.contains(d.id), before[d.id] == nil, d.state == .done {
+                arrivedIds.insert(d.id)
+                continue
+            }
             if !arrivedIds.contains(d.id), d.localURL != nil, d.state != .failed {
                 arrivedIds.insert(d.id)
                 A11y.announce("Download started: \(d.filename)")
