@@ -6,15 +6,13 @@ import WebKit
 /// `width=device-width` (most sites now) still lays out at phone width, and a page wider than 980 px isn't shrunk to fit.
 /// `pageZoom` below 100% doesn't help a page laid out at a fixed 980 px either: WebKit fits that width to the screen again,
 /// so 50% looks like 100%. So the page's viewport is set here instead:
-/// - desktop site: always 1,280 px divided by the zoom, widened once to the page's content if that is wider;
+/// - desktop site: always 1,200 px divided by the zoom, widened once to the page's content if that is wider;
 /// - mobile site at a zoom other than 100%: only a page with no viewport of its own (a desktop-only page) gets
-///   1,280 px divided by the zoom. Pages that follow the device width zoom through `pageZoom`.
+///   1,200 px divided by the zoom. Pages that follow the device width zoom through `pageZoom`.
 enum DesktopViewport {
-    /// The desktop layout width at 100% (Safari lays a desktop site out wider than WebKit's 980 px default, which sits
-    /// under the 1,012 px where GitHub and many others leave their tablet layout).
-    static let desktopWidth = 1280.0
-    /// The zoom a site gets when it is first asked for as the desktop site: a layout of about 1,110 px.
-    static let autoZoom = 1.15
+    /// The desktop layout width at 100% (wider than WebKit's 980 px default, which sits under the 1,012 px where GitHub
+    /// and many others leave their tablet layout). A zoom of 50% doubles it, 200% halves it.
+    static let desktopWidth = 1200.0
 
     /// The script for a page at `zoom`, as the desktop site or not. Running it again on a loaded page (`source`) moves
     /// that page to the new width.
@@ -65,6 +63,21 @@ enum DesktopViewport {
           };
           // Content wider than the layout (a site fixed at 1200 px) is shrunk to fit. Measured against the layout width
           // at the time, so a zoomed-out layout isn't taken for wide content.
+          // WebKit takes a viewport that is changed while the page is still being parsed without laying out again: the
+          // meta says 1,200 but the page stays phone wide. A value that differs a little, then the real one, makes it.
+          vp.settle = () => {
+            const m = meta();
+            if (!vp.active || !vp.desktop || !m || !m.dataset.melon || Math.abs(innerWidth - target()) <= 8) return;
+            // A fresh element is what WebKit lays out for.
+            const content = m.content;
+            m.remove();
+            const n = document.createElement('meta');
+            n.name = 'viewport';
+            n.dataset.melon = '1';
+            if (m.dataset.melonOwn !== undefined) n.dataset.melonOwn = m.dataset.melonOwn;
+            n.content = content;
+            document.head.prepend(n);
+          };
           vp.measure = () => {
             const w = Math.ceil(document.documentElement.scrollWidth);
             if (vp.desktop && w > innerWidth + 8 && w > target()) { vp.fit = w; vp.apply(); }
@@ -74,8 +87,8 @@ enum DesktopViewport {
             // The desktop site's viewport wins over the page's, also one the page adds or changes later.
             new MutationObserver(() => { if (vp.active && vp.desktop) vp.apply(); })
               .observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['content'] });
-            addEventListener('DOMContentLoaded', () => vp.apply(), { once: true });
-            addEventListener('load', () => vp.measure(), { once: true });
+            addEventListener('DOMContentLoaded', () => { vp.apply(); vp.settle(); }, { once: true });
+            addEventListener('load', () => { vp.settle(); vp.measure(); }, { once: true });
           }
           vp.apply();
         })();
