@@ -11,6 +11,9 @@ import { SinglePane } from "./SinglePane.js";
 import { AppProvider } from "./store.js";
 import { isSinglePane, pageContext } from "./toolUrl.js";
 import { applyTheme, getTheme } from "./theme.js";
+import { installImageMenu } from "./imageMenu.js";
+
+installImageMenu();
 
 // The native shell gives the theme in the page's context (per-tool origins share no storage) and pushes changes through
 // window.__melonSetTheme; the dev host takes it from the URL, else its own persisted value.
