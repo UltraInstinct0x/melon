@@ -220,6 +220,51 @@ export function exportProgress(start: number, end: number, current: number, elap
   return { fraction, elapsedSec, remainingSec };
 }
 
+/**
+ * Export progress with a steadier "time left". The whole-run average (`exportProgress`) is thrown off by the start
+ * (decoders warming up) and by a section that renders slower than the rest, so this one follows the speed of the last
+ * few seconds, eases from one estimate to the next, and counts down in between instead of jumping about.
+ */
+export function createEtaTracker(): (fraction: number, nowMs: number) => ExportProgress {
+  const samples: { t: number; f: number }[] = [];
+  let t0: number | null = null;
+  let shown: { at: number; left: number } | null = null;
+  return (fraction, nowMs) => {
+    const f = Math.max(0, Math.min(1, fraction));
+    if (t0 == null) t0 = nowMs;
+    const elapsedSec = Math.max(0, (nowMs - t0) / 1000);
+    if (f >= 1) return { fraction: 1, elapsedSec, remainingSec: 0 };
+    samples.push({ t: nowMs, f });
+    while (samples.length > 2 && nowMs - samples[0]!.t > 12_000) samples.shift();
+    const first = samples[0]!;
+    const recentRate = nowMs - first.t >= 3000 ? (f - first.f) / ((nowMs - first.t) / 1000) : 0; // fraction per second
+    const overallRate = elapsedSec > 0 ? f / elapsedSec : 0;
+    const rate = recentRate > 0 ? recentRate : overallRate;
+    let remainingSec: number | null = null;
+    if (elapsedSec >= 3 && f >= 0.02 && rate > 0) {
+      const raw = (1 - f) / rate;
+      if (shown) {
+        const counted = Math.max(0, shown.left - (nowMs - shown.at) / 1000);
+        shown = { at: nowMs, left: counted * 0.5 + raw * 0.5 };
+      } else shown = { at: nowMs, left: raw };
+      remainingSec = shown.left;
+    }
+    return { fraction: f, elapsedSec, remainingSec };
+  };
+}
+
+/** "45 s" / "2 min 10 s" / "1 h 5 min": a length of time in words, for "about … left". */
+export function fmtLeft(sec: number): string {
+  const s = Math.max(1, Math.round(sec));
+  if (s < 60) return `${s < 10 ? s : Math.round(s / 5) * 5} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) {
+    const r = Math.round((s % 60) / 10) * 10;
+    return r === 0 || r === 60 ? `${r === 60 ? m + 1 : m} min` : `${m} min ${r} s`;
+  }
+  return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
 /** "0:07" style duration for the progress UI. */
 export function fmtDuration(sec: number): string {
   const s = Math.max(0, Math.round(sec));

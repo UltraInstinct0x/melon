@@ -23,8 +23,8 @@ import { Timeline, TIMELINE_CSS, fmtShort } from "./VideoTimeline.js";
 import { HideSection, useHideMode } from "./HideSection.js";
 import { FindSensitive } from "./FindSensitive.js";
 import { CaptionsSection, type CaptionSource } from "./CaptionsSection.js";
-import { mapCaptions, toSrt, type Caption } from "./captions.js";
-import { DEFAULT_LOOK, parseCaptionLook, type CaptionLook } from "./captionStyles.js";
+import { captionAt, mapCaptions, toSrt, type Caption } from "./captions.js";
+import { captionBox, DEFAULT_LOOK, parseCaptionLook, type CaptionLook } from "./captionStyles.js";
 import type { HideBox } from "./videoScene.js";
 import { KIND_LABEL } from "./sensitive.js";
 import { HIDE_MODES, type HideMode } from "./hideRegions.js";
@@ -61,7 +61,7 @@ import {
 } from "./editorCompose.js";
 import { EDITOR_CONTROLS_CSS } from "./editorControls.js";
 import { isTransparentBg } from "./studioBackgrounds.js";
-import { aspectById, exportProgress, exportSize, fmtDuration, pickMime, type ExportProgress } from "./studioStyle.js";
+import { aspectById, createEtaTracker, exportSize, fmtDuration, fmtLeft, pickMime, type ExportProgress } from "./studioStyle.js";
 import {
   FrameSection,
   PresetSection,
@@ -172,6 +172,9 @@ function extFor(type: string): string {
   return "mp4";
 }
 
+/** Frames sampled for the timeline's thumbnails: the strip repeats the nearest one, so more of them means less repeating. */
+const FILM_N = 48;
+
 export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const { resourceId } = paneParams(props);
   const q = new URLSearchParams(window.location.search);
@@ -232,6 +235,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const flashRef = useRef(flash);
   flashRef.current = flash;
   const [filmstrip, setFilmstrip] = useState<string | null>(null);
+  const filmAspect = clip && clip.h ? clip.w / clip.h : 16 / 9;
   // The camera bubble over the recording: its style, size (share of the video's shorter side) and where it is (its
   // centre as shares of the recording; dragged on the video). It starts where it was while recording.
   const [camStyle, setCamStyle] = useState<CamStyle>(voiceOnly ? "off" : "circle-ring");
@@ -270,6 +274,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const [hideSel, setHideSel] = useState<string | null>(null);
   // Captions (in the recording's own time) and how they look (remembered between recordings).
   const [caps, setCaps] = useState<Caption[]>([]);
+  const [capUi, setCapUi] = useState<{ box: { x: number; y: number; w: number; h: number }; v: boolean; h: boolean } | null>(null);
   const [capLook, setCapLookState] = useState<CaptionLook>(() => {
     try {
       return parseCaptionLook(localStorage.getItem("melon.studio.captionLook"));
@@ -412,7 +417,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     fv.src = clip.objectUrl;
     fv.muted = true;
     fv.playsInline = true;
-    const N = 14,
+    const N = FILM_N,
       thumbH = 56;
     const thumbW = Math.max(40, Math.round(thumbH * (clip.w / clip.h)));
     const strip = document.createElement("canvas");
@@ -630,7 +635,19 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       if (p.dom.playing) {
         const next = playableFrom(t);
         if (Math.abs(next - t) > 1e-6) {
-          void p.dom.seek(frameAtSrc(next));
+          // Jump over a cut piece (or back to the start) without the player or its button ever looking stopped: seek()
+          // stops and restarts playback, and the play() that was running reports "not playing" in between.
+          if (!skipping.current) {
+            skipping.current = true;
+            void p.dom
+              .seek(frameAtSrc(next))
+              .then(() => (p.dom.playing ? null : p.dom.play()))
+              .catch(() => {})
+              .finally(() => {
+                skipping.current = false;
+                setPlaying(p.dom.playing);
+              });
+          }
           return;
         }
         if (now - lastUi < 66) return;
@@ -644,6 +661,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, fps, firstFrame, duration]);
 
+  const skipping = useRef(false);
   const stopPlayback = () => {
     const p = previewRef.current;
     if (p?.dom.playing) {
@@ -665,7 +683,8 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       if (from !== t) await p.dom.seek(frameAtSrc(from));
       setPlaying(true);
       await p.dom.play();
-      setPlaying(p.dom.playing);
+      // A jump over a cut piece restarts playback inside; its own handler sets the state when it has.
+      if (!skipping.current) setPlaying(p.dom.playing);
     };
     void start();
   };
@@ -724,10 +743,35 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         ? { kind: "hide", mode: sel.mode, a: { x: sel.x * sw, y: sel.y * sh }, b: { x: (sel.x + sel.w) * sw, y: (sel.y + sel.h) * sh } }
         : null;
     const shown = [pendingAnn, draft, selOutline].filter((a): a is Annotation => a != null);
-    if (!shown.length) return;
+    if (!shown.length && !capUi) return;
     ctx.scale(view.scale * dpr, view.scale * dpr);
-    paintAnnotations(ctx, { geo, mediaW: sw, mediaH: sh, crop: null, annotations: shown, draft: null });
-  }, [draft, pendingAnn, view, geo, sw, sh, hides, hideSel, tool]);
+    if (capUi) {
+      // While a caption is dragged: its box, and a line through the middle where it has been pulled onto it.
+      const k = 1 / view.scale;
+      ctx.save();
+      ctx.lineWidth = 1.5 * k;
+      ctx.strokeStyle = "rgba(255,255,255,.85)";
+      ctx.setLineDash([5 * k, 4 * k]);
+      ctx.strokeRect(capUi.box.x, capUi.box.y, capUi.box.w, capUi.box.h);
+      ctx.setLineDash([]);
+      ctx.strokeStyle = "#FF4FA3";
+      ctx.lineWidth = 1.5 * k;
+      if (capUi.v) {
+        ctx.beginPath();
+        ctx.moveTo(geo.w / 2, 0);
+        ctx.lineTo(geo.w / 2, geo.h);
+        ctx.stroke();
+      }
+      if (capUi.h) {
+        ctx.beginPath();
+        ctx.moveTo(0, geo.h / 2);
+        ctx.lineTo(geo.w, geo.h / 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (shown.length) paintAnnotations(ctx, { geo, mediaW: sw, mediaH: sh, crop: null, annotations: shown, draft: null });
+  }, [draft, pendingAnn, view, geo, sw, sh, hides, hideSel, tool, capUi]);
 
   // Annotation drawing (coords in VIDEO-pixel space, offset by the video's placement in the frame).
   const toImg = (e: React.PointerEvent): Pt => {
@@ -739,6 +783,20 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const camBox: Rect = { x: geo.imgX, y: geo.imgY, w: sw, h: sh };
   const camBounds: Rect = { x: 0, y: 0, w: geo.w, h: geo.h };
   const camDrag = useRef<{ start: Pt; at: { x: number; y: number } } | null>(null);
+  // Captions are dragged on the video too: the box of the caption in view (or the nearest one), with a pull onto the middle.
+  const capDrag = useRef<{ start: Pt; x: number; y: number } | null>(null);
+  const capBox = (look: CaptionLook = capLook) => {
+    if (!caps.length) return null;
+    const t = curRef.current;
+    const cap = captionAt(caps, t) ?? caps.reduce((best, c) => (Math.abs(c.t0 - t) < Math.abs(best.t0 - t) ? c : best), caps[0]!);
+    return captionBox(geo.w, geo.h, cap, look);
+  };
+  const onCaption = (p: Pt): boolean => {
+    if (tool !== "none" || !firstFrame) return false;
+    const b = capBox();
+    const pad = 10 / view.scale;
+    return !!b && p.x >= b.x - pad && p.x <= b.x + b.w + pad && p.y >= b.y - pad && p.y <= b.y + b.h + pad;
+  };
   const [camCursor, setCamCursor] = useState<"grab" | "grabbing" | null>(null);
   const toFrame = (e: React.PointerEvent): Pt => {
     const r = canvasRef.current!.getBoundingClientRect();
@@ -756,6 +814,14 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       (e.target as Element).setPointerCapture?.(e.pointerId);
       camDrag.current = { start: f, at: clampCameraAt(camBox, camSize / 100, camAt, camBounds) };
       setCamCursor("grabbing");
+      return;
+    }
+    if (onCaption(f)) {
+      (e.target as Element).setPointerCapture?.(e.pointerId);
+      const b = capBox()!;
+      capDrag.current = { start: f, x: (b.x + b.w / 2) / geo.w, y: (b.y + b.h / 2) / geo.h };
+      setCamCursor("grabbing");
+      setCapUi({ box: b, v: false, h: false });
       return;
     }
     if (tool === "none") return;
@@ -777,8 +843,25 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       setCamAt(snapCameraAt(camBox, camSize / 100, at, camBounds));
       return;
     }
+    const cd = capDrag.current;
+    if (cd) {
+      const f = toFrame(e);
+      let x = Math.min(1, Math.max(0, cd.x + (f.x - cd.start.x) / geo.w));
+      let y = Math.min(1, Math.max(0, cd.y + (f.y - cd.start.y) / geo.h));
+      // A pull onto the middle of the picture, each way on its own (8 screen pixels).
+      const v = Math.abs(x - 0.5) * geo.w * view.scale < 8;
+      const h = Math.abs(y - 0.5) * geo.h * view.scale < 8;
+      if (v) x = 0.5;
+      if (h) y = 0.5;
+      const look = { ...capLook, x, y };
+      setCapLookState(look);
+      const b = capBox(look);
+      if (b) setCapUi({ box: b, v, h });
+      return;
+    }
     if (!draft) {
-      setCamCursor(onCamera(toFrame(e)) ? "grab" : null);
+      const f = toFrame(e);
+      setCamCursor(onCamera(f) || onCaption(f) ? "grab" : null);
       return;
     }
     const p = toImg(e);
@@ -786,6 +869,13 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     else setDraft({ ...draft, b: p });
   };
   const onUp = () => {
+    if (capDrag.current) {
+      capDrag.current = null;
+      setCapLook(capLook);
+      setCamCursor("grab");
+      setCapUi(null);
+      return;
+    }
     if (camDrag.current) {
       camDrag.current = null;
       setCamCursor("grab");
@@ -889,18 +979,19 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         kept(segsRef.current),
       );
       const t0 = performance.now();
+      const eta = createEtaTracker();
       let lastUi = 0;
       const onProgress = (f: number) => {
         const now = performance.now();
         if (now - lastUi < 120 && f < 1) return;
         lastUi = now;
-        setProgress(exportProgress(0, 1, f, now - t0));
+        setProgress(eta(f, now));
       };
       const blob = fallback
         ? await m.recordSceneRealtime(json, fallback.mime, { signal: ac.signal, onProgress })
         : await m.exportScene(json, { signal: ac.signal, onProgress });
       if (ac.signal.aborted) throw new DOMException("Render aborted", "AbortError");
-      setProgress(exportProgress(0, 1, 1, performance.now() - t0));
+      setProgress(eta(1, performance.now()));
       downloadBlob(blob, filename);
       flash("Video downloaded");
     } catch {
@@ -1027,7 +1118,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
               onPointerMove={onMove}
               onPointerUp={onUp}
               onPointerCancel={onUp}
-              onPointerLeave={() => !camDrag.current && setCamCursor(null)}
+              onPointerLeave={() => !camDrag.current && !capDrag.current && setCamCursor(null)}
             />
           </div>
           {showSkeleton && (
@@ -1221,6 +1312,8 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         selT={selT}
         playing={playing}
         filmstrip={filmstrip}
+        filmCount={FILM_N}
+        filmAspect={filmAspect}
         disabled={exporting || !ready}
         outDuration={keptLen}
         onTogglePlay={togglePlay}
@@ -1264,8 +1357,8 @@ function ExportCard({
         </div>
         <div className="vx-card__meta">
           <span>
-            {fmtDuration(progress.elapsedSec)} elapsed
-            {progress.remainingSec != null && ` · about ${fmtDuration(progress.remainingSec)} left`}
+            {fmtLeft(progress.elapsedSec)} elapsed
+            {progress.remainingSec != null && ` · about ${fmtLeft(progress.remainingSec)} left`}
           </span>
           <span>{size}</span>
         </div>
@@ -1353,6 +1446,7 @@ const VIDEO_CSS = `
 .vx-cap-swatches{display:flex;gap:8px}
 .vx-cap-sw{width:20px;height:20px;border-radius:50%;border:1px solid rgba(128,128,128,.5);cursor:pointer;padding:0}
 .vx-cap-sw.on{outline:2px solid var(--accent);outline-offset:2px}
+.vx-cap-pos{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--text-muted)}
 .vx-caps{display:flex;flex-direction:column;gap:3px;max-height:240px;overflow:auto}
 .vx-cap{display:flex;align-items:center;gap:6px}
 .vx-cap-t{font:inherit;font-size:11px;color:var(--text-dim);background:none;border:none;cursor:pointer;min-width:30px;text-align:left;padding:0}

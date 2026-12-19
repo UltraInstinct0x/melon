@@ -23,6 +23,12 @@ export const fmtShort = (t: number): string => {
 export const fmtSpeed = (s: number): string => `${Number.isInteger(s) ? s : +s.toFixed(2)}×`;
 
 const MAX_ZOOM = 40;
+/** How close (px) the playhead has to get to snap to a piece edge, and to the edge of a cut piece. */
+const MAGNET_PX = 8;
+const MAGNET_CUT_PX = 18;
+/** The track's inner height (56px less its border). */
+const TRACK_H = 54;
+const trackPxForSlots = (viewW: number, zoom: number): number => viewW * zoom;
 const TICK_STEPS = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
 
 export interface TimelineProps {
@@ -34,6 +40,9 @@ export interface TimelineProps {
   selT: number | null;
   playing: boolean;
   filmstrip: string | null;
+  /** The strip holds this many frames side by side, each `filmAspect` (width / height) wide. */
+  filmCount?: number;
+  filmAspect?: number;
   disabled?: boolean;
   /** Seconds the whole edit lasts, as exported. */
   outDuration: number;
@@ -50,6 +59,74 @@ export interface TimelineProps {
   hideSel?: string | null;
   onHideSelect?: (id: string | null) => void;
   onHideSpan?: (id: string, t0: number, t1: number) => void;
+}
+
+/** The speed of the picked piece: a button showing it, with the usual speeds and a typed one in a menu. */
+function SpeedMenu({ speed, onPick }: { speed: number; onPick: (v: number) => void }): ReactNode {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
+    document.addEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [open]);
+  const standard = SPEEDS.some((s) => Math.abs(s - speed) < 1e-6);
+  const commit = () => {
+    const v = Number(text);
+    if (text.trim() && v >= MIN_SPEED && v <= MAX_SPEED) {
+      onPick(v);
+      setOpen(false);
+    }
+  };
+  return (
+    <div className="vid-speedmenu" ref={box}>
+      <button className="vid-tool" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open} title="Playback speed of this part">
+        <Icon name="gauge" size={14} /> {fmtSpeed(speed)} <Icon name="chevron-down" size={12} />
+      </button>
+      {open && (
+        <div className="vid-speedpop" role="menu">
+          {SPEEDS.map((s) => (
+            <button
+              key={s}
+              role="menuitemradio"
+              aria-checked={Math.abs(speed - s) < 1e-6}
+              className={`vid-speeditem${Math.abs(speed - s) < 1e-6 ? " on" : ""}`}
+              onClick={() => {
+                onPick(s);
+                setOpen(false);
+              }}
+            >
+              <span>{fmtSpeed(s)}</span>
+              {s === 1 && <small>Normal</small>}
+            </button>
+          ))}
+          <div className={`vid-speedcustom${standard ? "" : " on"}`}>
+            <input
+              type="number"
+              min={MIN_SPEED}
+              max={MAX_SPEED}
+              step={0.25}
+              placeholder={standard ? "Custom" : String(+speed.toFixed(2))}
+              value={text}
+              aria-label="Custom speed"
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => e.key === "Enter" && commit()}
+            />
+            <button className="vid-tool" onClick={commit} disabled={!text.trim()}>
+              Set
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function Timeline(p: TimelineProps): ReactNode {
@@ -121,7 +198,27 @@ export function Timeline(p: TimelineProps): ReactNode {
   const apply = (mode: "start" | "end" | "scrub", t: number) => {
     if (mode === "start") p.onTrimStart(t);
     else if (mode === "end") p.onTrimEnd(t);
-    else p.onSeek(Math.min(Math.max(t, 0), dur));
+    else p.onSeek(magnet(Math.min(Math.max(t, 0), dur)));
+  };
+  // The playhead sticks to where pieces start and end, and a little more to the edges of a cut piece.
+  const magnet = (t: number): number => {
+    const pps = (viewW * zoom) / dur; // pixels per second
+    let best = t;
+    let bestD = Infinity;
+    const consider = (at: number, reachPx: number) => {
+      const d = Math.abs(t - at) * pps;
+      if (d <= reachPx && d < bestD) {
+        best = at;
+        bestD = d;
+      }
+    };
+    consider(0, MAGNET_PX);
+    consider(dur, MAGNET_PX);
+    segs.forEach((s, i) => {
+      consider(s.a, s.cut || segs[i - 1]?.cut ? MAGNET_CUT_PX : MAGNET_PX);
+      consider(s.b, s.cut || segs[i + 1]?.cut ? MAGNET_CUT_PX : MAGNET_PX);
+    });
+    return best;
   };
   const down = (mode: "start" | "end" | "scrub", pick?: number) => (e: React.PointerEvent) => {
     e.preventDefault();
@@ -161,6 +258,11 @@ export function Timeline(p: TimelineProps): ReactNode {
     }
   };
 
+  // Thumbnails keep their shape: as many fit side by side as the (zoomed) track is wide, each the nearest sampled frame.
+  const filmN = Math.max(1, p.filmCount ?? 1);
+  const slotW = Math.max(16, Math.round(TRACK_H * (p.filmAspect ?? 16 / 9)));
+  const slots = p.filmstrip ? Math.min(600, Math.ceil(trackPxForSlots(viewW, zoom) / slotW)) : 0;
+
   // Ruler: ticks at a step that keeps them ~70px apart.
   const trackPx = viewW * zoom;
   const step = TICK_STEPS.find((s) => (s / dur) * trackPx >= 70) ?? TICK_STEPS[TICK_STEPS.length - 1]!;
@@ -186,31 +288,7 @@ export function Timeline(p: TimelineProps): ReactNode {
               {fmtShort(sel.a)} – {fmtShort(sel.b)}
             </span>
             {!sel.cut && (
-              <div className="vid-speeds" role="group" aria-label="Speed">
-                {SPEEDS.map((s) => (
-                  <button
-                    key={s}
-                    className={`vid-chip${Math.abs(sel.speed - s) < 1e-6 ? " on" : ""}`}
-                    onClick={() => p.onSpeed(selIndex, s)}
-                    title={`Play this part at ${fmtSpeed(s)}`}
-                  >
-                    {fmtSpeed(s)}
-                  </button>
-                ))}
-                <input
-                  className="vid-speedin"
-                  type="number"
-                  min={MIN_SPEED}
-                  max={MAX_SPEED}
-                  step={0.25}
-                  value={+sel.speed.toFixed(2)}
-                  aria-label="Custom speed"
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (v >= MIN_SPEED && v <= MAX_SPEED) p.onSpeed(selIndex, v);
-                  }}
-                />
-              </div>
+              <SpeedMenu speed={sel.speed} onPick={(v) => p.onSpeed(selIndex, v)} />
             )}
             <button
               className={`vid-tool${sel.cut ? "" : " danger"}`}
@@ -254,11 +332,23 @@ export function Timeline(p: TimelineProps): ReactNode {
             ))}
           </div>
           <div className="vid-track" ref={trackRef} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp}>
-            <div
-              className="vid-strip"
-              style={p.filmstrip ? { backgroundImage: `url(${p.filmstrip})` } : undefined}
-              onPointerDown={down("scrub")}
-            />
+            <div className="vid-strip" onPointerDown={down("scrub")}>
+              {p.filmstrip &&
+                Array.from({ length: slots }, (_, j) => {
+                  const idx = Math.min(filmN - 1, Math.floor((((j + 0.5) * slotW) / trackPx) * filmN));
+                  return (
+                    <span
+                      key={j}
+                      style={{
+                        width: slotW,
+                        backgroundImage: `url(${p.filmstrip})`,
+                        backgroundSize: `${filmN * 100}% 100%`,
+                        backgroundPosition: `${filmN > 1 ? (idx / (filmN - 1)) * 100 : 0}% 0`,
+                      }}
+                    />
+                  );
+                })}
+            </div>
             {segs.map((s, i) => (
               <div
                 key={`${s.a}-${i}`}
@@ -325,7 +415,16 @@ export const TIMELINE_CSS = `
 .vid-tool:focus-visible,.vid-chip:focus-visible{outline:none;box-shadow:var(--ring)}
 .vid-segbar{display:flex;align-items:center;gap:8px;padding:3px 4px 3px 10px;border-radius:10px;background:var(--bg-sunken);border:1px solid var(--border)}
 .vid-seglabel{font:12px/1 var(--font-mono);color:var(--text-muted);font-variant-numeric:tabular-nums}
-.vid-speeds{display:flex;align-items:center;gap:2px}
+.vid-speedmenu{position:relative}
+.vid-speedpop{position:absolute;bottom:calc(100% + 6px);left:0;z-index:20;min-width:150px;padding:4px;border-radius:10px;border:1px solid var(--border);background:var(--bg-elevated,var(--bg-panel));box-shadow:var(--shadow-md,0 8px 24px rgba(0,0,0,.35));display:flex;flex-direction:column;gap:1px}
+.vid-speeditem{display:flex;align-items:center;justify-content:space-between;gap:12px;height:28px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--text);font:600 12px/1 var(--font-mono);cursor:pointer;text-align:left}
+.vid-speeditem small{font:11px/1 var(--font-ui,inherit);color:var(--text-faint)}
+.vid-speeditem:hover{background:var(--bg-hover)}
+.vid-speeditem.on{background:var(--accent);color:var(--on-accent)}
+.vid-speeditem.on small{color:inherit;opacity:.8}
+.vid-speedcustom{display:flex;gap:6px;padding:6px 4px 2px;margin-top:3px;border-top:1px solid var(--border-subtle)}
+.vid-speedcustom input{flex:1;min-width:0;height:26px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:12px/1 var(--font-mono);padding:0 6px}
+.vid-speedcustom.on input{border-color:var(--accent)}
 .vid-chip{height:24px;min-width:34px;padding:0 6px;border-radius:6px;border:0;background:transparent;color:var(--text-muted);font:600 12px/1 var(--font-mono);cursor:pointer}
 .vid-chip:hover{background:var(--bg-hover);color:var(--text)}
 .vid-chip.on{background:var(--accent);color:var(--on-accent)}
@@ -337,7 +436,8 @@ export const TIMELINE_CSS = `
 .vid-ruler{position:relative;height:14px;font:10px/14px var(--font-mono);color:var(--text-faint);user-select:none;pointer-events:none}
 .vid-ruler span{position:absolute;top:0;padding-left:3px;border-left:1px solid var(--border);white-space:nowrap}
 .vid-track{position:relative;height:56px;border-radius:10px;overflow:hidden;cursor:pointer;background:var(--bg-sunken);border:1px solid var(--border)}
-.vid-strip{position:absolute;inset:0;background-size:100% 100%;background-repeat:no-repeat}
+.vid-strip{position:absolute;inset:0;display:flex;overflow:hidden}
+.vid-strip span{flex:none;height:100%;background-repeat:no-repeat}
 .vid-seg{position:absolute;top:0;bottom:0;box-sizing:border-box;border-left:1px solid color-mix(in srgb,var(--text) 35%,transparent)}
 .vid-seg:first-of-type{border-left:0}
 .vid-seg.cut{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--bg-sunken) 82%,transparent) 0 6px,color-mix(in srgb,var(--bg-sunken) 60%,transparent) 6px 12px)}

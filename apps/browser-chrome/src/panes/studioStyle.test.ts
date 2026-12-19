@@ -3,7 +3,9 @@ import {
   ASPECTS,
   DEFAULT_STYLE,
   aspectById,
+  createEtaTracker,
   exportProgress,
+  fmtLeft,
   exportSize,
   fmtDuration,
   normalizeStyle,
@@ -122,5 +124,29 @@ describe("video export container", () => {
   it("falls back to WebM (Opus for a voice)", () => {
     expect(pickMime(true, only("video/webm;codecs=vp9,opus", "video/webm")).mime).toBe("video/webm;codecs=vp9,opus");
     expect(pickMime(false, () => false)).toEqual({ mime: "video/webm", ext: "webm" });
+  });
+});
+
+describe("the steadier time left", () => {
+  it("follows the recent speed, not the slow start", () => {
+    const eta = createEtaTracker();
+    // 10 s of warming up at 1%, then 2% per second.
+    let r = eta(0.01, 0);
+    for (let s = 1; s <= 10; s++) r = eta(0.01, s * 1000);
+    for (let s = 11; s <= 20; s++) r = eta(0.01 + (s - 10) * 0.02, s * 1000);
+    expect(r.remainingSec!).toBeGreaterThan(30);
+    expect(r.remainingSec!).toBeLessThan(60); // 0.79 left at 2%/s is ~40 s; the whole-run average would say ~100 s
+  });
+  it("says nothing before there is a signal and 0 at the end", () => {
+    const eta = createEtaTracker();
+    expect(eta(0.001, 100).remainingSec).toBeNull();
+    expect(eta(1, 9000).remainingSec).toBe(0);
+  });
+  it("writes a time in words", () => {
+    expect(fmtLeft(4)).toBe("4 s");
+    expect(fmtLeft(47)).toBe("45 s");
+    expect(fmtLeft(60)).toBe("1 min");
+    expect(fmtLeft(135)).toBe("2 min 20 s");
+    expect(fmtLeft(3900)).toBe("1 h 5 min");
   });
 });

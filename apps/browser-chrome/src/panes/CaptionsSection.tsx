@@ -4,7 +4,7 @@ import { useOptionalClient } from "@melon/client";
 import { Row, Section } from "./studioUi.js";
 import { ensureModel, fmtBytes, type ModelCaller } from "./modelHost.js";
 import { groupWords, retext, textOf, type CapWord, type Caption } from "./captions.js";
-import { CAPTION_ACCENTS, CAPTION_STYLES, drawCaption, type CaptionLook, type CaptionPlace, type CaptionSize, type CaptionStyleId } from "./captionStyles.js";
+import { CAPTION_ACCENTS, CAPTION_STYLES, drawCaption, type CaptionLook, type CaptionSize, type CaptionStyleId } from "./captionStyles.js";
 
 export type CaptionSource = "mic" | "system";
 
@@ -46,7 +46,7 @@ function StyleTile(props: { style: CaptionStyleId; look: CaptionLook; on: boolea
     const k = h / 54;
     g.save();
     g.scale(k, k);
-    drawCaption(g, w / k, 54 / 0.9, { id: "p", t0: 0, t1: 9, words }, 1.5, { ...props.look, style: props.style, size: "m", place: "middle", maxChars: 30 });
+    drawCaption(g, w / k, 54 / 0.9, { id: "p", t0: 0, t1: 9, words }, 1.5, { ...props.look, style: props.style, size: "m", place: "middle", maxChars: 30, x: undefined, y: undefined });
     g.restore();
   }, [props.style, props.look.accent]);
   return (
@@ -233,16 +233,13 @@ export function CaptionsSection(props: {
                 onChange={(size) => props.setLook({ ...look, size })}
               />
             </Row>
-            <Row label="Place">
-              <Segmented<CaptionPlace>
-                options={[
-                  { value: "top", label: "Top" },
-                  { value: "middle", label: "Middle" },
-                  { value: "bottom", label: "Bottom" },
-                ]}
-                value={look.place}
-                onChange={(place) => props.setLook({ ...look, place })}
-              />
+            <Row label="Position">
+              <div className="vx-cap-pos">
+                <span>Drag the captions on the video</span>
+                <button className="mln-btn" disabled={look.x === undefined} onClick={() => props.setLook({ ...look, x: undefined, y: undefined })}>
+                  Reset
+                </button>
+              </div>
             </Row>
             {look.style !== "clean" && look.style !== "minimal" && (
               <Row label="Colour">

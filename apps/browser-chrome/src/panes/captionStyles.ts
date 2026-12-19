@@ -15,6 +15,9 @@ export interface CaptionLook {
   accent: string;
   /** Letters per line a caption is written to (the layout wraps at this). */
   maxChars: number;
+  /** Where the caption's middle sits, as shares of the picture (0–1), once it has been dragged there. Until then `place`. */
+  x?: number;
+  y?: number;
 }
 
 export const CAPTION_STYLES: { value: CaptionStyleId; label: string; note: string }[] = [
@@ -49,6 +52,7 @@ export function parseCaptionLook(raw: string | null | undefined): CaptionLook {
       place: o.place === "top" || o.place === "middle" || o.place === "bottom" ? o.place : DEFAULT_LOOK.place,
       accent: typeof o.accent === "string" && /^#[0-9a-f]{6}$/i.test(o.accent) ? o.accent : DEFAULT_LOOK.accent,
       maxChars: Number.isFinite(o.maxChars) ? Math.min(60, Math.max(10, Math.round(o.maxChars!))) : DEFAULT_LOOK.maxChars,
+      ...(Number.isFinite(o.x) && Number.isFinite(o.y) ? { x: clamp01(o.x!), y: clamp01(o.y!) } : {}),
     };
   } catch {
     return DEFAULT_LOOK;
@@ -75,33 +79,70 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.closePath();
 }
 
-/** Paint `cap` as it looks at time `t` (the same clock as the caption's words). Nothing is drawn outside its span. */
-export function drawCaption(ctx: CanvasRenderingContext2D, W: number, H: number, cap: Caption, t: number, look: CaptionLook): void {
-  if (!cap.words.length || t < cap.t0 || t >= cap.t1) return;
+interface Layout {
+  px: number;
+  style: CaptionStyleId;
+  lines: string[][];
+  lh: number;
+  blockH: number;
+  widest: number;
+  /** Middle of the block and its top edge, in picture pixels. */
+  cx: number;
+  top: number;
+  setFont: () => void;
+  measureLine: (l: string[]) => number;
+}
+
+/** Where and how big a caption is on a W×H picture (the context only measures; its font is set here). */
+function layoutCaption(ctx: CanvasRenderingContext2D, W: number, H: number, cap: Caption, look: CaptionLook): Layout {
   const style = look.style;
   const upper = style === "pop";
   let px = Math.max(14, H * SIZE[look.size]);
   const weight = style === "pop" || style === "highlight" ? 800 : style === "minimal" ? 500 : 700;
   const texts = cap.words.map((w) => (upper ? w.text.toUpperCase() : w.text));
   const lines = wrapWords(texts, look.maxChars);
-  ctx.save();
-  ctx.textBaseline = "alphabetic";
   const setFont = () => (ctx.font = `${weight} ${px}px ${FONT}`);
   // Shrink to fit the picture's width.
   const maxW = W * 0.9;
   setFont();
   const measureLine = (l: string[]) => ctx.measureText(l.join(" ")).width;
-  const widest = Math.max(...lines.map(measureLine));
+  let widest = Math.max(...lines.map(measureLine));
   if (widest > maxW) {
     px = Math.max(10, px * (maxW / widest));
     setFont();
+    widest = Math.max(...lines.map(measureLine));
   }
-  const space = ctx.measureText(" ").width;
   const lh = px * 1.28;
   const blockH = lines.length * lh;
   const margin = H * 0.07;
-  const top = look.place === "top" ? margin : look.place === "middle" ? (H - blockH) / 2 : H - margin - blockH;
+  let top = look.place === "top" ? margin : look.place === "middle" ? (H - blockH) / 2 : H - margin - blockH;
+  let cx = W / 2;
+  if (look.x !== undefined && look.y !== undefined) {
+    // Dragged there: the block's middle, kept inside the picture.
+    const half = (widest + px * 0.6) / 2;
+    cx = Math.min(Math.max(look.x * W, half), Math.max(half, W - half));
+    top = Math.min(Math.max(look.y * H - blockH / 2, 0), Math.max(0, H - blockH));
+  }
+  return { px, style, lines, lh, blockH, widest, cx, top, setFont, measureLine };
+}
 
+/** The box a caption takes on a W×H picture, in picture pixels (for dragging it). */
+export function captionBox(W: number, H: number, cap: Caption, look: CaptionLook): { x: number; y: number; w: number; h: number } | null {
+  if (!cap.words.length || typeof document === "undefined") return null;
+  const ctx = document.createElement("canvas").getContext("2d");
+  if (!ctx) return null;
+  const L = layoutCaption(ctx, W, H, cap, look);
+  const w = L.widest + L.px * 1.2;
+  return { x: L.cx - w / 2, y: L.top - L.px * 0.15, w, h: L.blockH + L.px * 0.3 };
+}
+
+/** Paint `cap` as it looks at time `t` (the same clock as the caption's words). Nothing is drawn outside its span. */
+export function drawCaption(ctx: CanvasRenderingContext2D, W: number, H: number, cap: Caption, t: number, look: CaptionLook): void {
+  if (!cap.words.length || t < cap.t0 || t >= cap.t1) return;
+  ctx.save();
+  ctx.textBaseline = "alphabetic";
+  const { px, style, lines, lh, blockH, cx, top, measureLine } = layoutCaption(ctx, W, H, cap, look);
+  const space = ctx.measureText(" ").width;
   // Entry and exit: fade, with a small rise.
   const inP = easeOut(clamp01((t - cap.t0) / 0.18));
   const outP = clamp01((cap.t1 - t) / 0.14);
@@ -112,7 +153,7 @@ export function drawCaption(ctx: CanvasRenderingContext2D, W: number, H: number,
   let idx = 0;
   lines.forEach((line, li) => {
     const lw = measureLine(line);
-    let x = (W - lw) / 2;
+    let x = cx - lw / 2;
     const y = top + li * lh + px * 0.98 + rise;
     for (const text of line) {
       const w = ctx.measureText(text).width;
@@ -125,7 +166,7 @@ export function drawCaption(ctx: CanvasRenderingContext2D, W: number, H: number,
     const bw = Math.max(...lines.map(measureLine)) + px * 1.2;
     ctx.globalAlpha = alpha * 0.66;
     ctx.fillStyle = "#000";
-    roundRect(ctx, (W - bw) / 2, top + rise - px * 0.15, bw, blockH + px * 0.3, px * 0.45);
+    roundRect(ctx, cx - bw / 2, top + rise - px * 0.15, bw, blockH + px * 0.3, px * 0.45);
     ctx.fill();
   }
 

@@ -266,6 +266,13 @@ const ICONS: Record<string, ReactNode> = {
       <path d="M8 8l12 9M8 16L20 7" />
     </>
   ),
+  gauge: (
+    <>
+      <path d="M4 17a8 8 0 1 1 16 0" />
+      <path d="M12 17l4-5" />
+    </>
+  ),
+  "chevron-down": <path d="M6 9l6 6 6-6" />,
   plus: <path d="M12 5v14M5 12h14" />,
   minus: <path d="M5 12h14" />,
   trash: <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V4h6v3" />,

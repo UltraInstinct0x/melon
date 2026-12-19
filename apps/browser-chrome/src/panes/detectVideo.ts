@@ -119,7 +119,7 @@ export async function detectInVideo(o: DetectOptions): Promise<Found[]> {
     const srcH = o.stacked ? Math.floor(track.displayHeight / 2) : track.displayHeight;
     const width = Math.min(srcW, 1600);
     const scale = width / srcW;
-    const sink = new CanvasSink(track, { width, height: Math.round((o.stacked ? srcH * 2 : srcH) * scale) });
+    const sink = new CanvasSink(track, { width, height: Math.round((o.stacked ? srcH * 2 : srcH) * scale), fit: "fill" });
     const step = 1 / (o.rate ?? 2);
     const times: number[] = [];
     for (let t = 0; t < o.duration; t += step) times.push(Math.min(t, Math.max(0, o.duration - 0.01)));
