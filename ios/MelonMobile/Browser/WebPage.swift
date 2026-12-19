@@ -143,6 +143,8 @@ final class WebPage: NSObject {
         var request = URLRequest(url: url)
         // A server that drops port 443 never answers: don't wait the full minute before trying http.
         if httpFallback != nil { request.timeoutInterval = 15 }
+        // The site's version (and the user agent that goes with it) before the first request leaves.
+        applyViewport(for: url, live: false)
         webView.load(request)
     }
 
@@ -174,6 +176,10 @@ final class WebPage: NSObject {
     func setDesktopSite(_ on: Bool) {
         SiteSettings.shared.setDesktop(on, for: url)
         desktopSite = on
+        // Asking for the desktop site picks a readable zoom too (the layout is a little over 1,100 px wide, past the
+        // 1,012 px at which sites such as GitHub switch to their desktop layout); going back puts that zoom away.
+        if on, abs(zoom - 1) < 0.001 { zoom = DesktopViewport.autoZoom; SiteSettings.shared.setZoom(zoom, for: url) }
+        else if !on, abs(zoom - DesktopViewport.autoZoom) < 0.001 { zoom = 1; SiteSettings.shared.setZoom(1, for: url) }
         applyViewport(for: url, live: false)
         webView.reloadFromOrigin()
     }
@@ -189,6 +195,9 @@ final class WebPage: NSObject {
         ucc.addUserScript(DesktopViewport.script(desktop: desktop, zoom: z))
         let pz = DesktopViewport.pageZoom(desktop: desktop, zoom: z)
         if abs(webView.pageZoom - pz) > 0.001 { webView.pageZoom = pz }
+        // The desktop user agent without WebKit's own "Mobile" suffix, which a desktop content mode would still carry.
+        let agent = desktop ? SafariUserAgent.desktop : nil
+        if (webView.customUserAgent ?? "") != (agent ?? "") { webView.customUserAgent = agent }
         if live { webView.evaluateJavaScript(DesktopViewport.source(desktop: desktop, zoom: z), completionHandler: nil) }
     }
     func goBack() { webView.goBack() }

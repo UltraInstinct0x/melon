@@ -6,12 +6,15 @@ import WebKit
 /// `width=device-width` (most sites now) still lays out at phone width, and a page wider than 980 px isn't shrunk to fit.
 /// `pageZoom` below 100% doesn't help a page laid out at a fixed 980 px either: WebKit fits that width to the screen again,
 /// so 50% looks like 100%. So the page's viewport is set here instead:
-/// - desktop site: always 980 px divided by the zoom, widened once to the page's content if that is wider;
+/// - desktop site: always 1,280 px divided by the zoom, widened once to the page's content if that is wider;
 /// - mobile site at a zoom other than 100%: only a page with no viewport of its own (a desktop-only page) gets
-///   980 px divided by the zoom. Pages that follow the device width zoom through `pageZoom`.
+///   1,280 px divided by the zoom. Pages that follow the device width zoom through `pageZoom`.
 enum DesktopViewport {
-    /// The width WebKit lays out a page with no viewport of its own at.
-    static let desktopWidth = 980.0
+    /// The desktop layout width at 100% (Safari lays a desktop site out wider than WebKit's 980 px default, which sits
+    /// under the 1,012 px where GitHub and many others leave their tablet layout).
+    static let desktopWidth = 1280.0
+    /// The zoom a site gets when it is first asked for as the desktop site: a layout of about 1,110 px.
+    static let autoZoom = 1.15
 
     /// The script for a page at `zoom`, as the desktop site or not. Running it again on a loaded page (`source`) moves
     /// that page to the new width.

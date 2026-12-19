@@ -108,14 +108,14 @@ struct PageOptionsSheet: View {
                 Text("Page Zoom")
                 Spacer()
                 HStack(spacing: 0) {
-                    Button { page.zoomOut() } label: { Image(systemName: "minus").frame(width: 44, height: 34) }
+                    Button { page.zoomOut() } label: { Image(systemName: "minus").frame(width: 48, height: 40).contentShape(Rectangle()) }
                         .disabled(page.zoom <= SiteSettings.zoomSteps.first! + 0.001)
                         .accessibilityLabel("Zoom out")
                     Button { page.setZoom(1) } label: {
-                        Text("\(Int((page.zoom * 100).rounded()))%").font(.callout.monospacedDigit()).frame(minWidth: 54, minHeight: 34)
+                        Text("\(Int((page.zoom * 100).rounded()))%").font(.callout.monospacedDigit()).frame(minWidth: 54, minHeight: 40).contentShape(Rectangle())
                     }
                     .accessibilityLabel("Reset zoom")
-                    Button { page.zoomIn() } label: { Image(systemName: "plus").frame(width: 44, height: 34) }
+                    Button { page.zoomIn() } label: { Image(systemName: "plus").frame(width: 48, height: 40).contentShape(Rectangle()) }
                         .disabled(page.zoom >= SiteSettings.zoomSteps.last! - 0.001)
                         .accessibilityLabel("Zoom in")
                 }
