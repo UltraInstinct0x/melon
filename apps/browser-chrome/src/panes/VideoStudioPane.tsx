@@ -22,6 +22,9 @@ import { downloadBlob, fileStamp } from "./save.js";
 import { Timeline, TIMELINE_CSS, fmtShort } from "./VideoTimeline.js";
 import { HideSection, useHideMode } from "./HideSection.js";
 import { FindSensitive } from "./FindSensitive.js";
+import { CaptionsSection, type CaptionSource } from "./CaptionsSection.js";
+import { mapCaptions, toSrt, type Caption } from "./captions.js";
+import { DEFAULT_LOOK, parseCaptionLook, type CaptionLook } from "./captionStyles.js";
 import type { HideBox } from "./videoScene.js";
 import { KIND_LABEL } from "./sensitive.js";
 import { HIDE_MODES, type HideMode } from "./hideRegions.js";
@@ -38,6 +41,7 @@ import {
   srcTimeAll,
   totalDurationAll,
   trimBounds,
+  starts,
   trimEnd,
   trimStart,
   type Seg,
@@ -264,6 +268,23 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   // Hidden areas of the recording (blur / pixelate / solid), each over a span of the recording's time.
   const [hides, setHides] = useState<HideBox[]>([]);
   const [hideSel, setHideSel] = useState<string | null>(null);
+  // Captions (in the recording's own time) and how they look (remembered between recordings).
+  const [caps, setCaps] = useState<Caption[]>([]);
+  const [capLook, setCapLookState] = useState<CaptionLook>(() => {
+    try {
+      return parseCaptionLook(localStorage.getItem("melon.studio.captionLook"));
+    } catch {
+      return DEFAULT_LOOK;
+    }
+  });
+  const setCapLook = (l: CaptionLook) => {
+    setCapLookState(l);
+    try {
+      localStorage.setItem("melon.studio.captionLook", JSON.stringify(l));
+    } catch {
+      /* this session only */
+    }
+  };
   const [hideMode, setHideMode] = useHideMode();
   const [redo, setRedo] = useState<Annotation[]>([]);
   const [draft, setDraft] = useState<Annotation | null>(null);
@@ -484,6 +505,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         range,
         segments,
         hides,
+        captions: caps.length ? { items: caps, look: capLook } : null,
         rec: { url: clipUrl!, duration, alpha: stacked, sound: withSystem, level: sysGain },
         rect: { x: g.imgX * k, y: g.imgY * k, w: sw * k, h: sh * k },
         radius: g.clip ? g.radius * k : 0,
@@ -503,7 +525,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         canvases: parts,
       });
     },
-    [fps, clipUrl, duration, stacked, hides, sw, sh, cam, camUrl, camOffset, camStyle, cutout, cutoutUrl, camSize, camAt, withVoice, withSystem, sysGain],
+    [fps, clipUrl, duration, stacked, hides, caps, capLook, sw, sh, cam, camUrl, camOffset, camStyle, cutout, cutoutUrl, camSize, camAt, withVoice, withSystem, sysGain],
   );
 
   // ── Live preview ──────────────────────────────────────────────────────────────────────────────────────
@@ -822,7 +844,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       cameraShown,
       voice: !!cam && withVoice,
       soundChanged: sysHasAudio && (!sysOn || sysLevel !== 100),
-      annotations: annotations.length + hides.length,
+      annotations: annotations.length + hides.length + (caps.length ? 1 : 0),
     });
 
   const save = async () => {
@@ -1156,6 +1178,24 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
               </div>
             )}
           </HideSection>
+          {(camHasAudio || sysHasAudio) && (
+            <CaptionsSection
+              caps={caps}
+              setCaps={setCaps}
+              look={capLook}
+              setLook={setCapLook}
+              hasMic={camHasAudio}
+              hasSystem={sysHasAudio}
+              sourceOf={(src: CaptionSource) => (src === "mic" ? (camUrl ? { url: camUrl, offset: camOffset } : null) : clipUrl ? { url: clipUrl, offset: 0 } : null)}
+              onSeek={seek}
+              srt={() => {
+                const list = kept(segsRef.current);
+                const st = starts(list);
+                const pieces = list.map((x, k) => ({ at: st[k]!, a: x.a, b: x.b, speed: x.speed }));
+                return toSrt(mapCaptions(caps, pieces), capLook.maxChars);
+              }}
+            />
+          )}
           <TextSection
             title={title}
             caption={caption}
@@ -1306,6 +1346,18 @@ function CamStylePicker(props: {
 /** m:ss.cs timecode (centiseconds) for the timeline. */
 const VIDEO_CSS = `
 .vx-hides{display:flex;flex-direction:column;gap:4px}
+.vx-cap-tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.vx-cap-tile{display:flex;flex-direction:column;gap:4px;align-items:stretch;padding:3px;border:1px solid var(--border);border-radius:8px;background:var(--bg-elevated);color:var(--text);font:inherit;font-size:11px;cursor:pointer}
+.vx-cap-tile canvas{width:100%;height:46px;border-radius:5px;display:block}
+.vx-cap-tile.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.vx-cap-swatches{display:flex;gap:8px}
+.vx-cap-sw{width:20px;height:20px;border-radius:50%;border:1px solid rgba(128,128,128,.5);cursor:pointer;padding:0}
+.vx-cap-sw.on{outline:2px solid var(--accent);outline-offset:2px}
+.vx-caps{display:flex;flex-direction:column;gap:3px;max-height:240px;overflow:auto}
+.vx-cap{display:flex;align-items:center;gap:6px}
+.vx-cap-t{font:inherit;font-size:11px;color:var(--text-dim);background:none;border:none;cursor:pointer;min-width:30px;text-align:left;padding:0}
+.vx-cap-in{flex:1;min-width:0;font:inherit;font-size:12px;padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:var(--bg-elevated);color:var(--text)}
+.vx-cap-actions{display:flex;gap:6px;flex-wrap:wrap}
 .vx-hide{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;border:1px solid var(--border);cursor:pointer;font-size:12px}
 .vx-hide.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
 .vx-hide-name{font-weight:600;color:var(--text)}

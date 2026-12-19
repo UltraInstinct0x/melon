@@ -33,6 +33,7 @@ import { ALL_FORMATS, BlobSource, Input, VideoSampleSink, type VideoSample } fro
 import { StackedAlphaUnpacker } from "./stackedAlpha.js";
 import { stretchChannels } from "./audioStretch.js";
 import { drawHidden } from "./hideRegions.js";
+import { drawCaption } from "./captionStyles.js";
 import type { AudioPiece, MelonLayerSpec, Rect } from "./videoScene.js";
 
 type VideoSpec = Extract<MelonLayerSpec, { role: "video" }>;
@@ -92,6 +93,23 @@ class MelonCanvasLayer extends RuntimeMediaLayer {
       this.drawnKey = key;
     }
     return super.renderFrame(frame);
+  }
+}
+
+/** The captions, drawn fresh every frame (they move with the word being said). */
+class MelonCaptionLayer extends MelonCanvasLayer {
+  override async renderFrame(frame: number): Promise<void> {
+    const spec = specOf(this);
+    const ctx = this.ctx;
+    if (ctx) {
+      ctx.clearRect(0, 0, this.projectWidth, this.projectHeight);
+      if (spec?.role === "captions") {
+        const t = frame / this.fps;
+        const cap = spec.items.find((c) => t >= c.t0 && t < c.t1);
+        if (cap) drawCaption(ctx, this.projectWidth, this.projectHeight, cap, t, spec.look);
+      }
+    }
+    return RuntimeMediaLayer.prototype.renderFrame.call(this, frame);
   }
 }
 
@@ -441,6 +459,7 @@ export function installMelonLayers(): void {
   RuntimeGroupLayer.setChildFactory(
     (json: LayerJSON, fps: number, width: number, height: number, renderer: ILayerRenderer): RuntimeBaseLayer => {
       const role = (json.settings as { melon?: MelonLayerSpec }).melon?.role;
+      if (role === "captions") return new MelonCaptionLayer(json, fps, width, height, renderer);
       if (role === "canvas") return new MelonCanvasLayer(json, fps, width, height, renderer);
       if (role === "video") return new MelonVideoLayer(json, fps, width, height, renderer);
       if (role === "audio") return new MelonAudioMixLayer(json, fps, width, height, renderer);

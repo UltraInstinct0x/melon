@@ -1,0 +1,294 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Icon, Segmented, Slider, TextButton } from "@melon/ui";
+import { useOptionalClient } from "@melon/client";
+import { Row, Section } from "./studioUi.js";
+import { ensureModel, fmtBytes, type ModelCaller } from "./modelHost.js";
+import { groupWords, retext, textOf, type CapWord, type Caption } from "./captions.js";
+import { CAPTION_ACCENTS, CAPTION_STYLES, drawCaption, type CaptionLook, type CaptionPlace, type CaptionSize, type CaptionStyleId } from "./captionStyles.js";
+
+export type CaptionSource = "mic" | "system";
+
+const LINES_KEY = "melon.studio.captionLines";
+const readLines = (): number => {
+  try {
+    return localStorage.getItem(LINES_KEY) === "2" ? 2 : 1;
+  } catch {
+    return 1;
+  }
+};
+
+/** A few words, the second one being said, drawn in one style. */
+function StyleTile(props: { style: CaptionStyleId; look: CaptionLook; on: boolean; label: string; note: string; onPick: () => void }): ReactNode {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const cv = ref.current;
+    if (!cv) return;
+    const dpr = window.devicePixelRatio || 1;
+    const w = cv.clientWidth || 120;
+    const h = cv.clientHeight || 56;
+    cv.width = Math.round(w * dpr);
+    cv.height = Math.round(h * dpr);
+    const g = cv.getContext("2d")!;
+    g.scale(dpr, dpr);
+    g.fillStyle = "#2b2f3a";
+    g.fillRect(0, 0, w, h);
+    const grad = g.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, "#4b5568");
+    grad.addColorStop(1, "#1f2430");
+    g.fillStyle = grad;
+    g.fillRect(0, 0, w, h);
+    const words: CapWord[] = [
+      { text: "Hello", t0: 0, t1: 1 },
+      { text: "there", t0: 1, t1: 2 },
+      { text: "world", t0: 2, t1: 3 },
+    ];
+    // The preview is a mock "screen" 3.4× the tile's height, scaled down.
+    const k = h / 54;
+    g.save();
+    g.scale(k, k);
+    drawCaption(g, w / k, 54 / 0.9, { id: "p", t0: 0, t1: 9, words }, 1.5, { ...props.look, style: props.style, size: "m", place: "middle", maxChars: 30 });
+    g.restore();
+  }, [props.style, props.look.accent]);
+  return (
+    <button className={`vx-cap-tile${props.on ? " on" : ""}`} onClick={props.onPick} title={props.note} aria-pressed={props.on}>
+      <canvas ref={ref} />
+      <span>{props.label}</span>
+    </button>
+  );
+}
+
+/**
+ * The "Captions" section: make captions from the recording's sound (Whisper, downloaded the first time), choose how
+ * they look and how long they run, fix the words, and save them as an .srt.
+ */
+export function CaptionsSection(props: {
+  caps: Caption[];
+  setCaps: (c: Caption[]) => void;
+  look: CaptionLook;
+  setLook: (l: CaptionLook) => void;
+  hasMic: boolean;
+  hasSystem: boolean;
+  /** The file holding that sound and how many seconds into the recording it starts. */
+  sourceOf: (s: CaptionSource) => { url: string; offset: number } | null;
+  onSeek: (t: number) => void;
+  /** The .srt text for the current captions as exported. */
+  srt: () => string;
+}): ReactNode {
+  const { caps, look } = props;
+  const client = useOptionalClient();
+  const [source, setSource] = useState<CaptionSource>(props.hasMic ? "mic" : "system");
+  const [lines, setLinesState] = useState<number>(readLines);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [pct, setPct] = useState<number | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  useEffect(() => () => abort.current?.abort(), []);
+  useEffect(() => {
+    if (source === "mic" && !props.hasMic && props.hasSystem) setSource("system");
+  }, [props.hasMic, props.hasSystem, source]);
+
+  const regroup = (maxChars: number, maxLines: number) => {
+    if (!caps.length) return;
+    props.setCaps(groupWords(caps.flatMap((c) => c.words), maxChars, maxLines));
+  };
+  const setChars = (n: number) => {
+    props.setLook({ ...look, maxChars: n });
+    regroup(n, lines);
+  };
+  const setLines = (n: number) => {
+    setLinesState(n);
+    try {
+      localStorage.setItem(LINES_KEY, String(n));
+    } catch {
+      /* this session only */
+    }
+    regroup(look.maxChars, n);
+  };
+
+  const generate = async () => {
+    const src = props.sourceOf(source);
+    if (!src) return;
+    const ac = new AbortController();
+    abort.current = ac;
+    setNote(null);
+    setPct(null);
+    setBusy("Getting ready…");
+    try {
+      await ensureModel(
+        client as unknown as ModelCaller | null,
+        "whisper-base",
+        (s) => {
+          if (s.state === "downloading") {
+            setBusy(`Downloading the speech model (${fmtBytes(s.total)}, once)…`);
+            setPct(s.total ? s.received / s.total : null);
+          }
+        },
+        ac.signal,
+      );
+      setBusy("Reading the sound…");
+      setPct(null);
+      const { audioOf, hasSpeechLevel, transcribe } = await import("./transcribe.js");
+      const blob = await (await fetch(src.url)).blob();
+      const audio = await audioOf(blob);
+      if (!audio || !hasSpeechLevel(audio)) {
+        setNote("No speech found in that sound.");
+        return;
+      }
+      const words = await transcribe(audio, {
+        signal: ac.signal,
+        onStatus: (s) => {
+          setBusy(s);
+          setPct(null);
+        },
+        onProgress: (d, t) => setPct(t ? d / t : null),
+      });
+      if (!words.length) {
+        setNote("No speech found in that sound.");
+        return;
+      }
+      props.setCaps(groupWords(words.map((w) => ({ ...w, t0: w.t0 + src.offset, t1: w.t1 + src.offset })), look.maxChars, lines));
+    } catch (e) {
+      if (!(e instanceof DOMException && e.name === "AbortError")) setNote(e instanceof Error ? e.message : "Couldn't make captions.");
+    } finally {
+      setBusy(null);
+      setPct(null);
+      abort.current = null;
+    }
+  };
+
+  const saveSrt = () => {
+    const url = URL.createObjectURL(new Blob([props.srt()], { type: "application/x-subrip" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "Melon Captions.srt";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+
+  const canMake = props.hasMic || props.hasSystem;
+  return (
+    <Section title="Captions">
+      <div className="sx-stack">
+        {!caps.length && (
+          <>
+            {props.hasMic && props.hasSystem && (
+              <Row label="Listen to">
+                <Segmented<CaptionSource>
+                  options={[
+                    { value: "mic", label: "Microphone" },
+                    { value: "system", label: "Computer" },
+                  ]}
+                  value={source}
+                  onChange={setSource}
+                />
+              </Row>
+            )}
+            {busy ? (
+              <>
+                <div className="vx-trimnote">
+                  {busy}
+                  {pct != null ? ` ${Math.round(pct * 100)}%` : ""}
+                </div>
+                <TextButton onClick={() => abort.current?.abort()}>Cancel</TextButton>
+              </>
+            ) : canMake ? (
+              <TextButton variant="primary" onClick={() => void generate()} title="Writes what is said, on this Mac">
+                <Icon name="captions" size={14} /> Generate captions
+              </TextButton>
+            ) : (
+              <div className="vx-trimnote">This recording has no sound to caption.</div>
+            )}
+            {!busy && canMake && <div className="vx-trimnote">Runs on this Mac. The speech model (about 80 MB) downloads the first time.</div>}
+            {note && <div className="vx-trimnote">{note}</div>}
+          </>
+        )}
+        {caps.length > 0 && (
+          <>
+            <div className="vx-cap-tiles">
+              {CAPTION_STYLES.map((s) => (
+                <StyleTile key={s.value} style={s.value} look={look} on={look.style === s.value} label={s.label} note={s.note} onPick={() => props.setLook({ ...look, style: s.value })} />
+              ))}
+            </div>
+            <Row label="Letters per line" value={String(look.maxChars)}>
+              <Slider value={look.maxChars} min={12} max={48} onChange={setChars} />
+            </Row>
+            <Row label="Lines">
+              <Segmented<"1" | "2">
+                options={[
+                  { value: "1", label: "1" },
+                  { value: "2", label: "2" },
+                ]}
+                value={String(lines) as "1" | "2"}
+                onChange={(v) => setLines(Number(v))}
+              />
+            </Row>
+            <Row label="Size">
+              <Segmented<CaptionSize>
+                options={[
+                  { value: "s", label: "S" },
+                  { value: "m", label: "M" },
+                  { value: "l", label: "L" },
+                ]}
+                value={look.size}
+                onChange={(size) => props.setLook({ ...look, size })}
+              />
+            </Row>
+            <Row label="Place">
+              <Segmented<CaptionPlace>
+                options={[
+                  { value: "top", label: "Top" },
+                  { value: "middle", label: "Middle" },
+                  { value: "bottom", label: "Bottom" },
+                ]}
+                value={look.place}
+                onChange={(place) => props.setLook({ ...look, place })}
+              />
+            </Row>
+            {look.style !== "clean" && look.style !== "minimal" && (
+              <Row label="Colour">
+                <div className="vx-cap-swatches">
+                  {CAPTION_ACCENTS.map((c) => (
+                    <button key={c} className={`vx-cap-sw${look.accent === c ? " on" : ""}`} style={{ background: c }} aria-label={c} onClick={() => props.setLook({ ...look, accent: c })} />
+                  ))}
+                </div>
+              </Row>
+            )}
+            <div className="vx-caps" role="list">
+              {caps.map((c) => (
+                <div key={c.id} className="vx-cap" role="listitem">
+                  <button className="vx-cap-t" onClick={() => props.onSeek(c.t0)} title="Go to this caption">
+                    {fmt(c.t0)}
+                  </button>
+                  <input
+                    className="vx-cap-in"
+                    defaultValue={textOf(c)}
+                    key={`${c.id}:${textOf(c)}`}
+                    aria-label="Caption text"
+                    onBlur={(e) => {
+                      const v = e.target.value.trim();
+                      if (v === textOf(c)) return;
+                      props.setCaps(v ? caps.map((x) => (x.id === c.id ? retext(x, v) : x)) : caps.filter((x) => x.id !== c.id));
+                    }}
+                    onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                  />
+                  <button className="vx-hide-x" aria-label="Remove caption" title="Remove" onClick={() => props.setCaps(caps.filter((x) => x.id !== c.id))}>
+                    <Icon name="close" size={12} />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="vx-cap-actions">
+              <TextButton onClick={saveSrt}>Save .srt</TextButton>
+              <TextButton onClick={() => props.setCaps([])}>Remove captions</TextButton>
+            </div>
+          </>
+        )}
+      </div>
+    </Section>
+  );
+}
+
+function fmt(t: number): string {
+  const s = Math.max(0, Math.round(t));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}

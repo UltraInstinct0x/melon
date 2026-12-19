@@ -41,5 +41,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+Optional on-device models Melon downloads on first use (they are not part of the app): OpenAI Whisper (base, MIT
+License; ONNX conversion by onnx-community, MIT), run with Transformers.js (Apache License 2.0) and ONNX Runtime Web
+(MIT License); Tesseract OCR with its English data (Apache License 2.0) through tesseract.js (Apache License 2.0).
+
 "Melon" and the Melon logo are trademarks of The Melon Authors and are not licensed under the
 Apache License.

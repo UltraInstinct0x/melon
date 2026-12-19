@@ -15,6 +15,8 @@
 import type { LayerJSON, VideoJSON } from "@videoflow/core/types";
 import { starts, totalDurationAll, type Seg } from "./videoSegments.js";
 import type { HideMode } from "./hideRegions.js";
+import { mapCaptions, type Caption } from "./captions.js";
+import type { CaptionLook } from "./captionStyles.js";
 
 export interface Rect {
   x: number;
@@ -55,6 +57,12 @@ export interface AudioPiece {
 /** Our per-layer extension block (`settings.melon`), read by the custom runtime layers in vfLayers. */
 export type MelonLayerSpec =
   | { role: "canvas"; key: string }
+  | {
+      /** Captions on the project's timeline, drawn per frame in `look`. */
+      role: "captions";
+      items: Caption[];
+      look: CaptionLook;
+    }
   | {
       /** The sound of a file for a cut-up recording: its pieces mixed back to back on the output timeline, each at its
        *  speed with the pitch kept (built in the layer, see vfLayers). */
@@ -118,6 +126,8 @@ export interface SceneInput {
   range: [number, number];
   /** Areas of the recording to hide, with their time spans (source seconds). */
   hides?: HideBox[];
+  /** Captions in the recording's own time, and how they look (none = no caption layer). */
+  captions?: { items: Caption[]; look: CaptionLook } | null;
   /** The pieces to lay out back to back, each its own speed (the export passes the kept ones; the preview all of them). */
   segments?: Seg[];
   /** `sound`: the recording's own audio (the system's sound, when it was recorded) is mixed in, at `level` (0…1). */
@@ -350,6 +360,10 @@ export function buildScene(i: SceneInput): VideoJSON {
     }
   }
   if (i.canvases.overlay) children.push(canvasLayer("overlay", i.canvases.overlay, duration));
+  if (i.captions?.items.length) {
+    const melon: MelonLayerSpec = { role: "captions", items: mapCaptions(i.captions.items, pieces), look: i.captions.look };
+    children.push({ id: "captions", type: "image", settings: { enabled: true, startTime: 0, sourceDuration: duration, melon }, properties: { fit: "cover" }, animations: [] });
+  }
 
   return {
     name: i.name ?? "Melon Recording",

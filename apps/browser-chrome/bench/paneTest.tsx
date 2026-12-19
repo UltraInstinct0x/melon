@@ -39,6 +39,14 @@ createRoot(document.getElementById("root")!).render(<VideoStudioPane {...({ para
     fire(handle, "pointerdown", hr.left + hr.width / 2);
     fire(handle, "pointermove", r.left + r.width * 0.25);
     fire(handle, "pointerup", r.left + r.width * 0.25);
+  } else if (scn === "captions") {
+    const gen = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Generate captions")) as HTMLButtonElement;
+    gen.click();
+    for (let i = 0; i < 120 && !document.querySelector(".vx-cap"); i++) await sleep(500);
+    await sleep(800);
+    const rows = [...document.querySelectorAll(".vx-cap-in")].map((n) => (n as HTMLInputElement).value);
+    const tiles = document.querySelectorAll(".vx-cap-tile").length;
+    void fetch(`${post}/log3-${tag}.txt`, { method: "POST", body: JSON.stringify({ rows, tiles }) });
   } else if (scn === "hide") {
     await key("b");
     const cv = document.querySelector(".vx-draw") as HTMLElement;
