@@ -22,6 +22,18 @@ struct DrawerView: View {
                 SpacePage(spaceId: model.selectedSpaceId)
                     .id(model.selectedSpaceId)
                     .transition(.opacity)
+                    // Swipe sideways in the sidebar to move to the next or previous Space (as the phone's pages do).
+                    .simultaneousGesture(
+                        DragGesture(minimumDistance: 40, coordinateSpace: .local).onEnded { v in
+                            let dx = v.translation.width, dy = v.translation.height
+                            guard abs(dx) > 70, abs(dx) > abs(dy) * 2 else { return }
+                            let ids = model.spaceIds
+                            guard let i = ids.firstIndex(of: model.selectedSpaceId) else { return }
+                            let next = i + (dx < 0 ? 1 : -1)
+                            guard ids.indices.contains(next) else { return }
+                            withAnimation(reduceMotion ? nil : .snappy) { model.selectedSpaceId = ids[next] }
+                        }
+                    )
             } else {
                 TabView(selection: pageSelection) {
                     ForEach(model.spaceIds, id: \.self) { id in

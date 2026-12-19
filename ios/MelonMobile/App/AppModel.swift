@@ -336,7 +336,13 @@ final class AppModel {
         }
         let saved = (UserDefaults.standard.dictionary(forKey: Self.lastTabsKey) as? [String: String])?[spaceId]
         if let saved, let tab = directory.tab(id: saved), tab.spaceId == spaceId { open(synced: tab); return }
-        if let ref = tabOrder(spaceId: spaceId).first { open(ref, touch: false); return }
+        // Not a favorite that lives in another Space (shown here on its own page): opening it would select that Space and
+        // send the switch straight back.
+        let own = tabOrder(spaceId: spaceId).first { ref in
+            guard case .synced(let id) = ref, let tab = directory.tab(id: id) else { return true }
+            return tab.spaceId == spaceId
+        }
+        if let own { open(own, touch: false); return }
         route = nil
     }
 
@@ -465,9 +471,12 @@ final class AppModel {
 
     /// Opens a synced tab: web tabs in the phone's browser, tool tabs as mini-apps.
     func open(synced tab: SyncedTab) {
+        // A favorite shown in every Space (another Space's own page) stays in the Space it was opened from.
+        let staying = tab.foreign == true && spaceIds.contains(selectedSpaceId) ? selectedSpaceId : nil
         selectedSpaceId = tab.spaceId
         if tab.webURL != nil {
             open(.synced(tab.id))
+            if let staying { selectedSpaceId = staying }
         } else {
             route = .tool(tabId: tab.id)
             isAddressEntryActive = false
