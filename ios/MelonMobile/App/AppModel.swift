@@ -55,7 +55,15 @@ final class AppModel {
     let notes: NotesStore
 
     /// The Space the drawer opens on and new tabs go to.
-    var selectedSpaceId: String = AppModel.phoneSpaceId
+    var selectedSpaceId: String = AppModel.phoneSpaceId {
+        didSet {
+            // Which way the iPad's sidebar slides: toward the Space's place in the switcher.
+            let ids = spaceIds
+            if let a = ids.firstIndex(of: oldValue), let b = ids.firstIndex(of: selectedSpaceId), a != b { padSlideForward = b > a }
+        }
+    }
+    /// The next Space is to the right of the one that was showing (so the sidebar slides in from the right).
+    @ObservationIgnored var padSlideForward = true
     private(set) var route: Route? {
         willSet { if route != newValue { snapshotCurrentPage() } }
         // Any switch but an address-bar swipe drops a pending swipe run (its tab isn't moved up).

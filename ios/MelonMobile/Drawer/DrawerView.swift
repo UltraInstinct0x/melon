@@ -19,9 +19,13 @@ struct DrawerView: View {
             }
             if model.padLayout {
                 // The sidebar shows one Space at a time; the switcher along its bottom changes it.
+                ZStack {
                 SpacePage(spaceId: model.selectedSpaceId)
                     .id(model.selectedSpaceId)
-                    .transition(.opacity)
+                    // The page slides sideways as the Space changes, as on the Mac.
+                    .transition(reduceMotion ? .opacity : .asymmetric(
+                        insertion: .move(edge: model.padSlideForward ? .trailing : .leading).combined(with: .opacity),
+                        removal: .move(edge: model.padSlideForward ? .leading : .trailing).combined(with: .opacity)))
                     // Swipe sideways in the sidebar to move to the next or previous Space (as the phone's pages do).
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 40, coordinateSpace: .local).onEnded { v in
@@ -34,6 +38,8 @@ struct DrawerView: View {
                             withAnimation(reduceMotion ? nil : .snappy) { model.selectedSpaceId = ids[next] }
                         }
                     )
+                }
+                .clipped()
             } else {
                 TabView(selection: pageSelection) {
                     ForEach(model.spaceIds, id: \.self) { id in
@@ -48,7 +54,7 @@ struct DrawerView: View {
                 .scrollEdgeEffectHidden(true, for: .all)
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: model.selectedSpaceId)
+        .animation(reduceMotion ? nil : (model.padLayout ? .spring(response: 0.34, dampingFraction: 0.92) : .easeInOut(duration: 0.3)), value: model.selectedSpaceId)
         .overlay(alignment: .bottom) {
             UndoCloseToast()
                 .environment(\.colorScheme, theme.colorScheme)
