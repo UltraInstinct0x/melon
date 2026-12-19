@@ -60,6 +60,7 @@ final class PhoneToolDirectory: SpaceDirectory {
         if local.contains(where: { $0.id == id }) { local.removeAll { $0.id == id } } else { base.closeTab(id: id) }
     }
     func setEverywhere(id: String, _ on: Bool) { base.setEverywhere(id: id, on) }
+    func setPlacement(id: String, _ placement: SidebarPlacement) { base.setPlacement(id: id, placement) }
     func refresh() async { await base.refresh() }
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool) { base.setAvailableOnAllDevices(spaceId: spaceId, on) }
 

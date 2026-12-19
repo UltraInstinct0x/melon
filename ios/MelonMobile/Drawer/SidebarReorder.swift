@@ -179,8 +179,20 @@ private struct RowDrop: DropDelegate {
             let after = horizontal ? info.location.x > size.width / 2 : info.location.y > size.height / 2
             return d.id == row.id ? nil : .init(row: row, after: after)
         }
-        guard let folder = folders.first(where: { $0.group == d.group }) else { return nil }
-        return .init(row: folder, after: true)
+        if let folder = folders.first(where: { $0.group == d.group }) { return .init(row: folder, after: true) }
+        // Another section: a web tab dropped on a row of Favorites, Pinned or Today moves into that section.
+        guard Self.movableWebTab(d.id, model: model), row.id.hasPrefix("tab-") else { return nil }
+        switch row.group {
+        case .favorites, .today, .pinned(folderId: nil): break
+        default: return nil
+        }
+        let after = horizontal ? info.location.x > size.width / 2 : info.location.y > size.height / 2
+        return .init(row: row, after: after)
+    }
+
+    private static func movableWebTab(_ rowId: String, model: AppModel) -> Bool {
+        guard rowId.hasPrefix("tab-") else { return false }
+        return model.directory.tab(id: String(rowId.dropFirst(4)))?.webURL != nil
     }
 
     func validateDrop(info: DropInfo) -> Bool { landing(info) != nil }
@@ -198,6 +210,14 @@ private struct RowDrop: DropDelegate {
     func performDrop(info: DropInfo) -> Bool {
         defer { state.mark = nil; state.dragged = nil }
         guard let mark = landing(info), let d = state.dragged else { return false }
+        if d.group != mark.row.group, !mark.row.id.hasPrefix("folder-") {
+            let placement: SidebarPlacement = switch mark.row.group {
+            case .favorites: .favorite
+            case .today: .today
+            default: .pinned
+            }
+            model.directory.setPlacement(id: String(d.id.dropFirst(4)), placement)
+        }
         model.moveRow(d.id, to: mark.row.id, after: mark.after, group: mark.row.group, spaceId: mark.row.spaceId)
         return true
     }

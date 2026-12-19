@@ -600,6 +600,26 @@ final class SyncService: SyncImpl {
         write(key, d)
     }
 
+    func setPlacement(id: String, _ placement: SidebarPlacement, store: SyncedSpacesStore) {
+        let key = "tabs/\(id)"
+        guard active, var d = cache.records[key]?.data, let sid = d["spaceId"]?.string,
+              canWriteTabs(in: sid, store: store) else { return }
+        d[set: "folderId"] = nil
+        d[set: "everywhere"] = .bool(false)
+        d[set: "order"] = .number(nextTodayOrder(in: sid))
+        switch placement {
+        case .today:
+            d[set: "pinned"] = .bool(false)
+            d[set: "listPinned"] = .bool(false)
+        case .pinned, .favorite:
+            d[set: "pinned"] = .bool(placement == .favorite)
+            d[set: "listPinned"] = .bool(placement == .pinned)
+            if let url = d["url"] { d[set: "pinnedURL"] = url }
+            if let title = d["title"] { d[set: "pinnedTitle"] = title }
+        }
+        write(key, d)
+    }
+
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool, store: SyncedSpacesStore) { setAccountAccess(spaceId: spaceId, on: on) }
 
     /// Closing a tab on the phone closes it on every device (a tombstone): web tabs, and tool tabs too (the owner

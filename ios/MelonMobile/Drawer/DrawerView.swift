@@ -676,6 +676,7 @@ private struct SyncedTabRow: View {
             if let url = tab.webURL {
                 ShareLink(item: url)
                 Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
+                PlacementMenu(tab: tab)
                 EverywhereToggle(tab: tab)
                 Button("Close Tab", systemImage: "xmark", role: .destructive) { model.close(.synced(tab.id)) }
             } else {
@@ -892,6 +893,24 @@ struct SyncedFavoritesStrip: View {
                 .contextMenu { EverywhereToggle(tab: tab) }
                 .sidebarReorder(tab.foreign == true ? nil : reorder, id: "tab-\(tab.id)", group: .favorites, spaceId: tab.spaceId, horizontal: true)
             }
+        }
+    }
+}
+
+/// Pin / Favorite / Unpin for a synced web tab (long-press menu).
+private struct PlacementMenu: View {
+    var tab: SyncedTab
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if tab.pinned || tab.listPinned || tab.folderId != nil {
+            Button("Unpin", systemImage: "pin.slash") { Haptics.tap(); model.directory.setPlacement(id: tab.id, .today) }
+        }
+        if !tab.listPinned || tab.pinned {
+            Button("Pin", systemImage: "pin") { Haptics.tap(); model.directory.setPlacement(id: tab.id, .pinned) }
+        }
+        if !(tab.pinned && !tab.listPinned) {
+            Button("Add to Favorites", systemImage: "star") { Haptics.tap(); model.directory.setPlacement(id: tab.id, .favorite) }
         }
     }
 }

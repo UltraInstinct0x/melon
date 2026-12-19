@@ -366,6 +366,12 @@ struct PhoneTabMenu: View {
     var body: some View {
         let ref = TabRef.phone(tab.id)
         Button(tab.pinned ? "Unpin" : "Pin", systemImage: tab.pinned ? "pin.slash" : "pin") { Haptics.tap(); model.phone.setPinned(!tab.pinned, id: tab.id) }
+        if URL(string: tab.url)?.scheme?.hasPrefix("http") == true {
+            let fav = model.phone.isFavorite(tab.url)
+            Button(fav ? "Remove from Favorites" : "Add to Favorites", systemImage: fav ? "star.slash" : "star") {
+                Haptics.tap(); model.phone.toggleFavorite(url: tab.url, title: tab.title)
+            }
+        }
         if let url = URL(string: tab.url) {
             ShareLink(item: url)
             Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }

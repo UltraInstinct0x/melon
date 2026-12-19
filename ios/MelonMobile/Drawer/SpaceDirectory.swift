@@ -27,6 +27,8 @@ protocol SpaceDirectory: AnyObject {
     func closeTab(id: String)
     /// "Show in All Spaces" on a web tab.
     func setEverywhere(id: String, _ on: Bool)
+    /// Pin / Favorite / unpin a web tab.
+    func setPlacement(id: String, _ placement: SidebarPlacement)
     func refresh() async
     /// "Available on all my devices" (docs/ACCOUNT-ACCESS.md), written into the Space's encrypted record.
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool)
@@ -74,6 +76,7 @@ final class LiveSpaceDirectory: SpaceDirectory {
     }
     func closeTab(id: String) { services.spaces.closeTab(id: id) }
     func setEverywhere(id: String, _ on: Bool) { services.spaces.setEverywhere(id: id, on) }
+    func setPlacement(id: String, _ placement: SidebarPlacement) { services.spaces.setPlacement(id: id, placement) }
     func refresh() async { await services.spaces.refresh() }
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool) { services.spaces.setAvailableOnAllDevices(spaceId: spaceId, on) }
 
@@ -222,6 +225,13 @@ final class DemoSpaceDirectory: SpaceDirectory {
         guard let i = allTabs.firstIndex(where: { $0.id == EverywhereFavorites.primaryId(id) }) else { return }
         allTabs[i].everywhere = on
         if on { allTabs[i].pinned = true; allTabs[i].listPinned = false; allTabs[i].folderId = nil }
+    }
+    func setPlacement(id: String, _ placement: SidebarPlacement) {
+        guard let i = allTabs.firstIndex(where: { $0.id == EverywhereFavorites.primaryId(id) }) else { return }
+        allTabs[i].folderId = nil; allTabs[i].everywhere = false
+        allTabs[i].order = (allTabs.map(\.order).max() ?? 0) + 1
+        allTabs[i].pinned = placement == .favorite
+        allTabs[i].listPinned = placement == .pinned
     }
     func refresh() async {}
     func setAvailableOnAllDevices(spaceId: String, _ on: Bool) {

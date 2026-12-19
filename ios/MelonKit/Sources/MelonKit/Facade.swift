@@ -196,6 +196,8 @@ public final class SyncedSpacesStore {
     /// "Show in All Spaces" on a web tab: it becomes a Favorite of every Space, or (off) stays one of its own only.
     public func setEverywhere(id: String, _ on: Bool) { impl?.setEverywhere(id: EverywhereFavorites.primaryId(id), on, store: self) }
     public func closeTab(id: String) { impl?.closeTab(id: EverywhereFavorites.primaryId(id), store: self) }
+    /// Moves a web tab between the Space's Favorites, its Pinned section and Today (what the desktop's Pin / Favorite do).
+    public func setPlacement(id: String, _ placement: SidebarPlacement) { impl?.setPlacement(id: EverywhereFavorites.primaryId(id), placement, store: self) }
 
     /// Switch a synced Space's "Available on all my devices" (docs/ACCOUNT-ACCESS.md). Written into its encrypted record;
     /// turning it off also narrows the server's account access, signing out the devices that were let in that way.
@@ -212,7 +214,11 @@ public final class SyncedSpacesStore {
                      store: SyncedSpacesStore) -> SyncedTab?
     func closeTab(id: String, store: SyncedSpacesStore)
     func setEverywhere(id: String, _ on: Bool, store: SyncedSpacesStore)
+    func setPlacement(id: String, _ placement: SidebarPlacement, store: SyncedSpacesStore)
 }
+
+/// Where a web tab sits in a Space's sidebar.
+public enum SidebarPlacement: Sendable { case today, pinned, favorite }
 
 // MARK: - End-to-end encrypted sync (vault v1, docs/SYNC-E2E.md)
 
