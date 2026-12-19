@@ -101,15 +101,15 @@ final class TabSwitcher {
         panel.acceptsMouseMovedEvents = true
         clickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .mouseMoved]) { [weak self] e in
             guard let self, let p = self.panel, e.window === p else { return e }
+            // The card under the pointer, by where each was laid out: the space above, below and between cards is not one.
+            let h = p.contentView?.bounds.height ?? p.frame.height
+            let pt = CGPoint(x: e.locationInWindow.x, y: h - e.locationInWindow.y)
+            let hit = self.sel.frames.first { $0.value.contains(pt) }?.key
             if e.type == .mouseMoved {   // hovering a card moves the highlight to it
-                let x = e.locationInWindow.x - self.firstLeft
-                let i = Int((x / self.cardStep).rounded(.down))
-                if x >= 0, x - CGFloat(i) * self.cardStep <= self.cardOuter, self.items.indices.contains(i), self.sel.index != i { self.sel.index = i }
+                if let i = hit, self.items.indices.contains(i), self.sel.index != i { self.sel.index = i }
                 return e
             }
-            let i = Int((e.locationInWindow.x - self.firstLeft) / self.cardStep)
-            let within = (e.locationInWindow.x - self.firstLeft) - CGFloat(i) * self.cardStep <= self.cardOuter
-            if within, self.items.indices.contains(i) { self.sel.index = i; self.commit(); return nil }
+            if let i = hit, self.items.indices.contains(i) { self.sel.index = i; self.commit(); return nil }
             return e
         }
         return true
@@ -125,7 +125,16 @@ final class TabSwitcher {
 }
 
 /// The live selection index, observed by the SwiftUI row so stepping re-highlights without rebuilding.
-private final class SwitcherSelection: ObservableObject { @Published var index = 0 }
+private final class SwitcherSelection: ObservableObject {
+    @Published var index = 0
+    /// Where each card is, in the switcher view's own space (top left origin), as laid out.
+    var frames: [Int: CGRect] = [:]
+}
+
+private struct CardFrames: PreferenceKey {
+    static var defaultValue: [Int: CGRect] = [:]
+    static func reduce(value: inout [Int: CGRect], nextValue: () -> [Int: CGRect]) { value.merge(nextValue()) { $1 } }
+}
 
 private struct SwitcherRoot: View {
     let items: [TabInfo]
@@ -142,6 +151,7 @@ private struct SwitcherRoot: View {
                 SwitcherCard(tab: tab, image: thumbs[tab.id], selected: i == sel.index, accent: accent,
                              space: elsewhere[tab.id], reserveSpaceLine: !elsewhere.isEmpty)
                     .contentShape(RoundedRectangle(cornerRadius: 12))
+                    .background(GeometryReader { g in Color.clear.preference(key: CardFrames.self, value: [i: g.frame(in: .named("switcher"))]) })
                     .onTapGesture { pick(i) }
                     .a11yButton(elsewhere[tab.id].map { "\(tab.displayTitle), in \($0.name)" } ?? tab.displayTitle, hint: "Switch to this tab", selected: i == sel.index,
                                 activate: { pick(i) })
@@ -158,6 +168,8 @@ private struct SwitcherRoot: View {
         // Room around the card for its shadow (the panel is sized to this view, and clipped the shadow to an edge).
         .padding(28)
         .fixedSize()
+        .coordinateSpace(name: "switcher")
+        .onPreferenceChange(CardFrames.self) { sel.frames = $0 }
     }
 }
 
