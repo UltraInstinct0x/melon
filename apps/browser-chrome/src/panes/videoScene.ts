@@ -14,6 +14,7 @@
  */
 import type { LayerJSON, VideoJSON } from "@videoflow/core/types";
 import { starts, totalDurationAll, type Seg } from "./videoSegments.js";
+import type { HideMode } from "./hideRegions.js";
 
 export interface Rect {
   x: number;
@@ -28,6 +29,18 @@ export type CamStyle = "circle-ring" | "circle" | "squircle-ring" | "squircle" |
 
 /** A squircle's corner radius as a share of its side: as large as Apple's continuous corners allow on a square. */
 export const SQUIRCLE_RADIUS = 0.32;
+
+/** A hidden area of the recording: a box in shares of the frame (from its top left), over a span of source time. */
+export interface HideBox {
+  id: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  t0: number;
+  t1: number;
+  mode: HideMode;
+}
 
 /** A stretch of a file's sound: source seconds `a`…`b`, played at `speed`, starting `at` seconds into the project. */
 export interface AudioPiece {
@@ -72,6 +85,8 @@ export type MelonLayerSpec =
       visible: boolean;
       /** Take part in the audio mix. */
       audio: boolean;
+      /** Areas of the picture to hide (the recording only). */
+      hides?: HideBox[];
     };
 
 export interface SceneCamera {
@@ -99,6 +114,8 @@ export interface SceneInput {
   background: string;
   /** The recording's source range in seconds (the trim; the preview uses the whole clip). Ignored when `segments` is given. */
   range: [number, number];
+  /** Areas of the recording to hide, with their time spans (source seconds). */
+  hides?: HideBox[];
   /** The pieces to lay out back to back, each its own speed (the export passes the kept ones; the preview all of them). */
   segments?: Seg[];
   /** `sound`: the recording's own audio (the system's sound, when it was recorded) is mixed in, at `level` (0…1). */
@@ -249,6 +266,7 @@ export function buildScene(i: SceneInput): VideoJSON {
     // (a held picture would paint over the pieces before it).
     hold: pieces.length === 1,
     visible: true,
+    ...(i.hides?.length ? { hides: i.hides } : {}),
     // With pieces the sound comes from one mixed layer per file (a pitch-kept stretch), not from the pictures.
     audio: !i.segments && !!i.rec.sound,
   };

@@ -45,6 +45,11 @@ export interface TimelineProps {
   onSplit: () => void;
   onSpeed: (i: number, speed: number) => void;
   onCut: (i: number, cut: boolean) => void;
+  /** Hidden areas: each shows as a bar under the track, over the time it hides. */
+  hides?: { id: string; t0: number; t1: number; label: string }[];
+  hideSel?: string | null;
+  onHideSelect?: (id: string | null) => void;
+  onHideSpan?: (id: string, t0: number, t1: number) => void;
 }
 
 export function Timeline(p: TimelineProps): ReactNode {
@@ -131,6 +136,29 @@ export function Timeline(p: TimelineProps): ReactNode {
   };
   const onUp = () => {
     dragRef.current = null;
+    laneDrag.current = null;
+  };
+  // Hidden-area bars: drag an end to change when it hides, or the middle to slide it.
+  const laneDrag = useRef<null | { id: string; mode: "s" | "e" | "m"; from: number; t0: number; t1: number }>(null);
+  const laneDown = (id: string, mode: "s" | "e" | "m", t0: number, t1: number) => (e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    p.onHideSelect?.(id);
+    laneDrag.current = { id, mode, from: timeAt(e.clientX), t0, t1 };
+  };
+  const laneMove = (e: React.PointerEvent) => {
+    const d = laneDrag.current;
+    if (!d || !p.onHideSpan) return;
+    const t = timeAt(e.clientX);
+    const MIN = 0.2;
+    if (d.mode === "s") p.onHideSpan(d.id, Math.min(t, d.t1 - MIN), d.t1);
+    else if (d.mode === "e") p.onHideSpan(d.id, d.t0, Math.max(t, d.t0 + MIN));
+    else {
+      const len = d.t1 - d.t0;
+      const a = Math.min(Math.max(0, d.t0 + (t - d.from)), dur - len);
+      p.onHideSpan(d.id, a, a + len);
+    }
   };
 
   // Ruler: ticks at a step that keeps them ~70px apart.
@@ -252,6 +280,24 @@ export function Timeline(p: TimelineProps): ReactNode {
             </div>
             <div className="vid-playhead" style={{ left: pct(cur) }} />
           </div>
+          {(p.hides?.length ?? 0) > 0 && (
+            <div className="vid-lanes" onPointerMove={laneMove} onPointerUp={onUp}>
+              {p.hides!.map((h) => (
+                <div className="vid-lane" key={h.id}>
+                  <div
+                    className={`vid-hbar${h.id === p.hideSel ? " on" : ""}`}
+                    style={{ left: pct(h.t0), width: `${Math.max(0.5, ((h.t1 - h.t0) / dur) * 100)}%` }}
+                    onPointerDown={laneDown(h.id, "m", h.t0, h.t1)}
+                    title="Drag to move when it hides"
+                  >
+                    <span className="vid-hgrip s" onPointerDown={laneDown(h.id, "s", h.t0, h.t1)} title="Hide from here" />
+                    <span className="vid-hlabel">{h.label}</span>
+                    <span className="vid-hgrip e" onPointerDown={laneDown(h.id, "e", h.t0, h.t1)} title="Hide until here" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -301,6 +347,12 @@ export const TIMELINE_CSS = `
 .vid-handle{position:absolute;top:0;bottom:0;width:14px;margin-left:-7px;display:grid;place-items:center;cursor:ew-resize;z-index:3}
 .vid-handle span{display:block;width:6px;height:56%;border-radius:3px;background:var(--accent);box-shadow:var(--shadow-sm)}
 .vid-handle:hover span{filter:brightness(1.15)}
+.vid-lanes{display:flex;flex-direction:column;gap:3px;margin-top:4px;max-height:84px;overflow-y:auto}
+.vid-lane{position:relative;height:20px;flex:none;border-radius:6px;background:color-mix(in srgb,var(--bg-sunken) 70%,transparent)}
+.vid-hbar{position:absolute;top:0;bottom:0;display:flex;align-items:center;border-radius:6px;background:color-mix(in srgb,var(--accent) 45%,var(--bg-sunken));cursor:grab;overflow:hidden;min-width:10px}
+.vid-hbar.on{background:var(--accent);color:var(--on-accent)}
+.vid-hlabel{flex:1;text-align:center;font:600 10px/1 var(--font-ui,inherit);pointer-events:none;white-space:nowrap;overflow:hidden}
+.vid-hgrip{width:8px;align-self:stretch;cursor:ew-resize;background:color-mix(in srgb,var(--text) 35%,transparent);flex:none}
 .vid-playhead{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;background:var(--text);pointer-events:none;box-shadow:0 0 0 1px color-mix(in srgb,var(--bg) 60%,transparent);z-index:4}
 .vid-playhead::before{content:"";position:absolute;top:-1px;left:-4px;width:10px;height:6px;border-radius:2px;background:var(--text)}
 `;

@@ -20,6 +20,9 @@ import { paneParams } from "./util.js";
 import { keys } from "./keyHints.js";
 import { downloadBlob, fileStamp } from "./save.js";
 import { Timeline, TIMELINE_CSS, fmtShort } from "./VideoTimeline.js";
+import { HideSection, useHideMode } from "./HideSection.js";
+import type { HideBox } from "./videoScene.js";
+import { HIDE_MODES, type HideMode } from "./hideRegions.js";
 import {
   hasEdits,
   indexAt,
@@ -93,12 +96,13 @@ const loadVf = (): Promise<VF> => (vfModule ??= import("./vfRender.js"));
 let VF_: VF | null = null; // set once loaded (everything that needs it runs after the clip loaded through it)
 const vf = (): VF => VF_!;
 
-type Tool = "none" | "pen" | "highlight" | "arrow" | "rect";
+type Tool = "none" | "pen" | "highlight" | "arrow" | "rect" | "hide";
 const TOOLS: ToolDef<Tool>[] = [
   { id: "pen", icon: "pen", label: "Pen", key: "P" },
   { id: "highlight", icon: "highlight", label: "Highlighter", key: "H" },
   { id: "arrow", icon: "arrow", label: "Arrow", key: "A" },
   { id: "rect", icon: "rect", label: "Rectangle", key: "R" },
+  { id: "hide", icon: "hide", label: "Hide", key: "B" },
 ];
 // Encoders choke on huge frames: cap the long side (a Retina window recording + padding can exceed 4K).
 const VIDEO_MAX_LONG = 3840;
@@ -255,6 +259,10 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   // Annotations (a static overlay over every frame — the screenshot tools brought into video).
   const [tool, setTool] = useState<Tool>("none");
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  // Hidden areas of the recording (blur / pixelate / solid), each over a span of the recording's time.
+  const [hides, setHides] = useState<HideBox[]>([]);
+  const [hideSel, setHideSel] = useState<string | null>(null);
+  const [hideMode, setHideMode] = useHideMode();
   const [redo, setRedo] = useState<Annotation[]>([]);
   const [draft, setDraft] = useState<Annotation | null>(null);
   const doUndo = () =>
@@ -473,6 +481,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         background,
         range,
         segments,
+        hides,
         rec: { url: clipUrl!, duration, alpha: stacked, sound: withSystem, level: sysGain },
         rect: { x: g.imgX * k, y: g.imgY * k, w: sw * k, h: sh * k },
         radius: g.clip ? g.radius * k : 0,
@@ -492,7 +501,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         canvases: parts,
       });
     },
-    [fps, clipUrl, duration, stacked, sw, sh, cam, camUrl, camOffset, camStyle, cutout, cutoutUrl, camSize, camAt, withVoice, withSystem, sysGain],
+    [fps, clipUrl, duration, stacked, hides, sw, sh, cam, camUrl, camOffset, camStyle, cutout, cutoutUrl, camSize, camAt, withVoice, withSystem, sysGain],
   );
 
   // ── Live preview ──────────────────────────────────────────────────────────────────────────────────────
@@ -685,11 +694,16 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     cv.height = Math.max(1, Math.round(view.h * dpr));
     const ctx = cv.getContext("2d")!;
     ctx.clearRect(0, 0, cv.width, cv.height);
-    const shown = [pendingAnn, draft].filter((a): a is Annotation => a != null);
+    const sel = hides.find((h) => h.id === hideSel);
+    const selOutline: Annotation | null =
+      sel && tool === "hide"
+        ? { kind: "hide", mode: sel.mode, a: { x: sel.x * sw, y: sel.y * sh }, b: { x: (sel.x + sel.w) * sw, y: (sel.y + sel.h) * sh } }
+        : null;
+    const shown = [pendingAnn, draft, selOutline].filter((a): a is Annotation => a != null);
     if (!shown.length) return;
     ctx.scale(view.scale * dpr, view.scale * dpr);
     paintAnnotations(ctx, { geo, mediaW: sw, mediaH: sh, crop: null, annotations: shown, draft: null });
-  }, [draft, pendingAnn, view, geo, sw, sh]);
+  }, [draft, pendingAnn, view, geo, sw, sh, hides, hideSel, tool]);
 
   // Annotation drawing (coords in VIDEO-pixel space, offset by the video's placement in the frame).
   const toImg = (e: React.PointerEvent): Pt => {
@@ -729,6 +743,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     else if (tool === "highlight") setDraft({ kind: "highlight", color, width: w * 2.4, points: [p] });
     else if (tool === "arrow") setDraft({ kind: "arrow", color, width: w, a: p, b: p });
     else if (tool === "rect") setDraft({ kind: "rect", color, width: w, a: p, b: p });
+    else if (tool === "hide") setDraft({ kind: "hide", mode: hideMode, a: p, b: p });
   };
   const onMove = (e: React.PointerEvent) => {
     const d = camDrag.current;
@@ -757,7 +772,18 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         draft.kind === "pen" || draft.kind === "highlight"
           ? draft.points.length > 1
           : Math.hypot(draft.a.x - draft.b.x, draft.a.y - draft.b.y) > 4;
-      if (ok) {
+      if (ok && draft.kind === "hide") {
+        // Over the recording's frame, in shares; the whole video until its span is changed on the timeline.
+        const x0 = Math.max(0, Math.min(draft.a.x, draft.b.x) / sw),
+          y0 = Math.max(0, Math.min(draft.a.y, draft.b.y) / sh);
+        const x1 = Math.min(1, Math.max(draft.a.x, draft.b.x) / sw),
+          y1 = Math.min(1, Math.max(draft.a.y, draft.b.y) / sh);
+        if (x1 - x0 > 0.005 && y1 - y0 > 0.005) {
+          const box: HideBox = { id: `h${Date.now().toString(36)}${hides.length}`, x: x0, y: y0, w: x1 - x0, h: y1 - y0, t0: 0, t1: duration, mode: draft.mode };
+          setHides((l) => [...l, box]);
+          setHideSel(box.id);
+        }
+      } else if (ok) {
         setAnnotations((a) => [...a, draft]);
         setRedo([]);
       }
@@ -794,7 +820,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       cameraShown,
       voice: !!cam && withVoice,
       soundChanged: sysHasAudio && (!sysOn || sysLevel !== 100),
-      annotations: annotations.length,
+      annotations: annotations.length + hides.length,
     });
 
   const save = async () => {
@@ -1063,6 +1089,49 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
               </div>
             </Section>
           )}
+          <HideSection
+            mode={hideMode}
+            onMode={(m) => {
+              setHideMode(m);
+              if (hideSel) setHides((l) => l.map((h) => (h.id === hideSel ? { ...h, mode: m } : h)));
+            }}
+          >
+            {hides.length > 0 && (
+              <div className="vx-hides" role="list">
+                {hides.map((h, i) => (
+                  <div
+                    key={h.id}
+                    role="listitem"
+                    className={`vx-hide${h.id === hideSel ? " on" : ""}`}
+                    onClick={() => {
+                      setHideSel(h.id);
+                      seek(Math.min(Math.max(curRef.current, h.t0), h.t1 - 0.05));
+                    }}
+                  >
+                    <span className="vx-hide-name">
+                      {HIDE_MODES.find((m) => m.value === h.mode)?.label} {i + 1}
+                    </span>
+                    <span className="vx-hide-span">
+                      {h.t0 <= 0.05 && h.t1 >= duration - 0.05 ? "whole video" : `${fmtShort(h.t0)} – ${fmtShort(h.t1)}`}
+                    </span>
+                    <button
+                      className="vx-hide-x"
+                      aria-label="Remove hidden area"
+                      title="Remove"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setHides((l) => l.filter((x) => x.id !== h.id));
+                        if (hideSel === h.id) setHideSel(null);
+                      }}
+                    >
+                      <Icon name="close" size={12} />
+                    </button>
+                  </div>
+                ))}
+                <div className="vx-trimnote">Drag a bar under the timeline to choose when it hides.</div>
+              </div>
+            )}
+          </HideSection>
           <TextSection
             title={title}
             caption={caption}
@@ -1098,6 +1167,10 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         onSplit={splitHere}
         onSpeed={speedPiece}
         onCut={cutPiece}
+        hides={hides.map((h) => ({ id: h.id, t0: h.t0, t1: h.t1, label: HIDE_MODES.find((m) => m.value === h.mode)?.label ?? "" }))}
+        hideSel={hideSel}
+        onHideSelect={setHideSel}
+        onHideSpan={(id, t0, t1) => setHides((l) => l.map((h) => (h.id === id ? { ...h, t0, t1 } : h)))}
       />
       <Toast toast={toast} />
     </div>
@@ -1208,6 +1281,13 @@ function CamStylePicker(props: {
 
 /** m:ss.cs timecode (centiseconds) for the timeline. */
 const VIDEO_CSS = `
+.vx-hides{display:flex;flex-direction:column;gap:4px}
+.vx-hide{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;border:1px solid var(--border);cursor:pointer;font-size:12px}
+.vx-hide.on{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent)}
+.vx-hide-name{font-weight:600;color:var(--text)}
+.vx-hide-span{flex:1;color:var(--text-muted);font-variant-numeric:tabular-nums}
+.vx-hide-x{display:grid;place-items:center;width:20px;height:20px;border:0;border-radius:6px;background:transparent;color:var(--text-muted);cursor:pointer}
+.vx-hide-x:hover{background:var(--bg-hover);color:var(--text)}
 /* The player (VideoFlow's DOM renderer) and the drawing layer over it */
 .vx-player{position:absolute;inset:0;border-radius:inherit;overflow:hidden}
 .vx-draw{position:absolute;inset:0}

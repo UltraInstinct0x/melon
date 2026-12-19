@@ -13,6 +13,7 @@
  * Annotations (pen · highlighter · arrow · rectangle) and the crop are stored in SCREENSHOT pixels, so they stay pinned
  * to the shot whatever the frame does. The look (background, frame, fonts, ink) is remembered for the next capture.
  */
+import { HideSection, useHideMode } from "./HideSection.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { Icon } from "@melon/ui";
@@ -46,7 +47,7 @@ import {
   type ToolDef,
 } from "./studioUi.js";
 
-type Tool = "crop" | "pen" | "highlight" | "arrow" | "rect";
+type Tool = "crop" | "pen" | "highlight" | "arrow" | "rect" | "hide";
 type Crop = { x: number; y: number; w: number; h: number };
 interface EditorState {
   annotations: Annotation[];
@@ -59,6 +60,7 @@ const TOOLS: ToolDef<Tool>[] = [
   { id: "highlight", icon: "highlight", label: "Highlighter", key: "H" },
   { id: "arrow", icon: "arrow", label: "Arrow", key: "A" },
   { id: "rect", icon: "rect", label: "Rectangle", key: "R" },
+  { id: "hide", icon: "hide", label: "Hide", key: "B" },
 ];
 
 /** Typing in an inspector field must not trigger editor shortcuts. */
@@ -86,6 +88,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
 
   const [style, update] = useStudioStyle();
   const [tool, setTool] = useState<Tool>("arrow");
+  const [hideMode, setHideMode] = useHideMode();
   const [title, setTitle] = useState("");
   const [caption, setCaption] = useState("");
   const [toast, flash] = useToast();
@@ -234,13 +237,14 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
     else if (tool === "highlight") setDraft({ kind: "highlight", color, width: w * 2.4, points: [p] });
     else if (tool === "arrow") setDraft({ kind: "arrow", color, width: w, a: p, b: p });
     else if (tool === "rect") setDraft({ kind: "rect", color, width: w, a: p, b: p });
+    else if (tool === "hide") setDraft({ kind: "hide", mode: hideMode, a: p, b: p });
   };
   const onMove = (e: React.PointerEvent) => {
     if (!img) return;
     if (cropDraft) setCropDraft((c) => (c ? { ...c, b: toOut(e) } : c));
     else if (draft && (draft.kind === "pen" || draft.kind === "highlight"))
       setDraft({ ...draft, points: [...draft.points, toImg(e)] });
-    else if (draft && (draft.kind === "arrow" || draft.kind === "rect")) setDraft({ ...draft, b: toImg(e) });
+    else if (draft && (draft.kind === "arrow" || draft.kind === "rect" || draft.kind === "hide")) setDraft({ ...draft, b: toImg(e) });
   };
   const onUp = () => {
     if (cropDraft && img) {
@@ -425,6 +429,7 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
             style={style}
             update={update}
           />
+          <HideSection mode={hideMode} onMode={setHideMode} />
           {state.crop && (
             <Section title="Crop">
               <button className="mln-btn sx-act" onClick={() => commit({ ...state, crop: null })}>

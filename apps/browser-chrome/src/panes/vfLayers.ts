@@ -32,6 +32,7 @@ import {
 import { ALL_FORMATS, BlobSource, Input, VideoSampleSink, type VideoSample } from "mediabunny";
 import { StackedAlphaUnpacker } from "./stackedAlpha.js";
 import { stretchChannels } from "./audioStretch.js";
+import { drawHidden } from "./hideRegions.js";
 import type { AudioPiece, MelonLayerSpec, Rect } from "./videoScene.js";
 
 type VideoSpec = Extract<MelonLayerSpec, { role: "video" }>;
@@ -312,8 +313,9 @@ class MelonVideoLayer extends RuntimeMediaLayer {
     if (spec && this.ctx && this.cursor && f >= s && f < e && this.json.settings.enabled) {
       // A quarter frame of slack: the frame whose start is at (or just before) the project frame's time, robust to
       // the rounding of container timestamps. Never reaches the next source frame for sources up to 2× the fps.
-      const sample = spec.visible ? await this.cursor.at(this.sourceTimeAtFrame(f) + 0.25 / this.fps) : null;
-      this.paint(spec, sample);
+      const t = this.sourceTimeAtFrame(f);
+      const sample = spec.visible ? await this.cursor.at(t + 0.25 / this.fps) : null;
+      this.paint(spec, sample, t);
     }
     return super.renderFrame(f);
   }
@@ -324,7 +326,7 @@ class MelonVideoLayer extends RuntimeMediaLayer {
     this.dirty = null;
   }
 
-  private paint(spec: VideoSpec, sample: VideoSample | null): void {
+  private paint(spec: VideoSpec, sample: VideoSample | null, t: number): void {
     const ctx = this.ctx!;
     this.clear();
     if (!sample) return;
@@ -372,6 +374,19 @@ class MelonVideoLayer extends RuntimeMediaLayer {
       ctx.scale(-1, 1);
       ctx.drawImage(src, sx, sy, sw, sh, 0, 0, r.w, r.h);
     } else ctx.drawImage(src, sx, sy, sw, sh, r.x, r.y, r.w, r.h);
+    // Hidden areas, made from the picture itself (so nothing of them reaches the output in the clear).
+    if (spec.hides) {
+      for (const h of spec.hides) {
+        if (t < h.t0 - 1e-6 || t >= h.t1) continue;
+        drawHidden(
+          ctx,
+          src,
+          { x: sx + h.x * sw, y: sy + h.y * sh, w: h.w * sw, h: h.h * sh },
+          { x: r.x + h.x * r.w, y: r.y + h.y * r.h, w: h.w * r.w, h: h.h * r.h },
+          h.mode,
+        );
+      }
+    }
     ctx.restore();
     if (spec.ring) {
       ctx.save();

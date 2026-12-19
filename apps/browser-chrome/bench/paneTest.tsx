@@ -39,6 +39,20 @@ createRoot(document.getElementById("root")!).render(<VideoStudioPane {...({ para
     fire(handle, "pointerdown", hr.left + hr.width / 2);
     fire(handle, "pointermove", r.left + r.width * 0.25);
     fire(handle, "pointerup", r.left + r.width * 0.25);
+  } else if (scn === "hide") {
+    await key("b");
+    const cv = document.querySelector(".vx-draw") as HTMLElement;
+    const c = cv.getBoundingClientRect();
+    const at = (fx: number, fy: number) => ({ x: c.left + c.width * fx, y: c.top + c.height * fy });
+    const a = at(0.2, 0.3), b = at(0.45, 0.7);
+    const f2 = (type: string, pt: { x: number; y: number }) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: pt.x, clientY: pt.y, pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0 }));
+    f2("pointerdown", a);
+    await sleep(150);
+    f2("pointermove", b);
+    await sleep(150);
+    f2("pointerup", b);
+    await sleep(800);
+    void fetch(`${post}/log3-${tag}.txt`, { method: "POST", body: JSON.stringify({ tool: document.querySelector(".sx-tool.is-on")?.getAttribute("aria-label"), hides: document.querySelectorAll(".vx-hide").length, cv: [c.left, c.top, c.width, c.height] }) });
   } else {
     // 12 s clip: split at 4 s and 8 s; the middle piece at 2x; the last piece cut. Expect 4 + 2 = 6 s.
     await clickAt(4 / 12);

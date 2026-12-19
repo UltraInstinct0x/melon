@@ -21,11 +21,15 @@ export interface Pt {
   y: number;
 }
 
+import { drawHidden, type HideMode } from "./hideRegions.js";
+
 export type Annotation =
   | { kind: "pen"; color: string; width: number; points: Pt[] }
   | { kind: "highlight"; color: string; width: number; points: Pt[] }
   | { kind: "arrow"; color: string; width: number; a: Pt; b: Pt }
-  | { kind: "rect"; color: string; width: number; a: Pt; b: Pt };
+  | { kind: "rect"; color: string; width: number; a: Pt; b: Pt }
+  /** Hides what is under it (screenshots; a video keeps its hidden areas apart, with a time span). */
+  | { kind: "hide"; mode: HideMode; a: Pt; b: Pt };
 
 /** What the composition needs: the persisted style plus this capture's text/aspect and its own corners. */
 export interface FrameOpts {
@@ -281,6 +285,18 @@ export function paintComposition(ctx: CanvasRenderingContext2D, scale: number, a
   ctx.imageSmoothingQuality = "high";
   if (crop) ctx.drawImage(media, crop.x, crop.y, crop.w, crop.h, geo.imgX, geo.imgY, mediaW, mediaH);
   else ctx.drawImage(media, geo.imgX, geo.imgY, mediaW, mediaH);
+  // Hidden areas are made from the media itself, under every other mark.
+  for (const an of a.annotations) {
+    if (an.kind !== "hide") continue;
+    const x = Math.min(an.a.x, an.b.x),
+      y = Math.min(an.a.y, an.b.y);
+    const w = Math.abs(an.b.x - an.a.x),
+      h = Math.abs(an.b.y - an.a.y);
+    const k = crop ? mediaW / crop.w : 1;
+    const cx = crop?.x ?? 0,
+      cy = crop?.y ?? 0;
+    drawHidden(ctx, media, { x, y, w, h }, { x: geo.imgX + (x - cx) * k, y: geo.imgY + (y - cy) * k, w: w * k, h: h * k }, an.mode);
+  }
   ctx.restore();
 
   paintAnnotations(ctx, a);
@@ -343,7 +359,7 @@ export function paintAnnotations(
   }
   // Annotations live in the media's own coordinate space → offset into the placed media.
   ctx.translate(geo.imgX - (crop?.x ?? 0), geo.imgY - (crop?.y ?? 0));
-  for (const an of annotations) drawAnnotation(ctx, an);
+  for (const an of annotations) if (an.kind !== "hide") drawAnnotation(ctx, an);
   if (draft) drawAnnotation(ctx, draft);
   ctx.restore();
 }
@@ -632,6 +648,21 @@ export function drawAnnotation(ctx: CanvasRenderingContext2D, a: Annotation): vo
     ctx.stroke();
   } else if (a.kind === "arrow") {
     drawArrow(ctx, a.a, a.b, a.color, a.width);
+  } else if (a.kind === "hide") {
+    // Only ever seen while being drawn (a finished hidden area is the hidden picture itself).
+    const x = Math.min(a.a.x, a.b.x),
+      y = Math.min(a.a.y, a.b.y),
+      w = Math.abs(a.b.x - a.a.x),
+      h = Math.abs(a.b.y - a.a.y);
+    ctx.save();
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 6]);
+    ctx.strokeStyle = "rgba(0,0,0,0.55)";
+    ctx.strokeRect(x, y, w, h);
+    ctx.lineDashOffset = 7;
+    ctx.strokeStyle = "rgba(255,255,255,0.95)";
+    ctx.strokeRect(x, y, w, h);
+    ctx.restore();
   }
 }
 
