@@ -52,7 +52,7 @@ export const FILES_UI_CSS = `
 .fx-btn-danger{background:var(--danger);border-color:transparent;color:var(--on-accent)}
 .fx-btn-danger:hover{background:var(--danger);border-color:transparent;filter:brightness(1.08)}
 
-.fx-banner{display:flex;align-items:center;gap:8px;min-height:36px;flex:none;padding:4px 10px;border-bottom:1px solid var(--border-subtle);font-size:12.5px;color:var(--text);animation:fx-fade .16s var(--ease)}
+.fx-banner{position:relative;z-index:70;display:flex;align-items:center;gap:8px;min-height:36px;flex:none;padding:4px 10px;border-bottom:1px solid var(--border-subtle);font-size:12.5px;color:var(--text);animation:fx-fade .16s var(--ease)}
 .fx-banner.is-danger{background:color-mix(in srgb,var(--danger) 10%,transparent)}
 .fx-banner.is-warning{background:color-mix(in srgb,var(--warning) 10%,transparent)}
 .fx-banner.is-info{background:var(--accent-soft)}

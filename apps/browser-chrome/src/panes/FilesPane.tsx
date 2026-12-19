@@ -332,7 +332,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const [renaming, setRenaming] = useState<string | null>(null);
   const [creating, setCreating] = useState<Creating | null>(null);
   const [sheet, setSheet] = useState<Sheet | null>(null);
-  const [banner, setBanner] = useState<{ text: string; retry?: () => void } | null>(null);
+  const [banner, setBanner] = useState<{ text: string; retry?: () => void; save?: () => void; info?: boolean } | null>(null);
   // Paths being downloaded, with how far along (percent; null while that isn't known, as for an archive).
   const [downloading, setDownloading] = useState<Map<string, number | null>>(new Map());
   const downloadingRef = useRef(new Set<string>()); // one download of a path at a time, however many clicks
@@ -770,6 +770,12 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     }
     return parts;
   };
+  /** Save a finished read. A long read outlives the click that asked for it, and the browser drops a download with no
+   *  recent click behind it (silently, here): then the file is held ready and one more click saves it. */
+  const deliver = useCallback((blob: Blob, name: string) => {
+    if (navigator.userActivation && !navigator.userActivation.isActive) setBanner({ text: `${name} is ready to save.`, save: () => saveBlob(blob, name) });
+    else saveBlob(blob, name);
+  }, []);
   const download = useCallback(
     async (e: FsEntry) => {
       if (!spaceId || downloadingRef.current.has(e.path)) return;
@@ -783,14 +789,21 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             const parts = await readArchive(a, [e.path]);
             // The Core names the archive after the path, which is just "." at the root.
             const name = e.path === "." ? `${rootLabel}${a.filename.endsWith(".tar.gz") ? ".tar.gz" : ".zip"}` : a.filename;
-            saveBlob(new Blob(parts, { type: a.filename.endsWith(".zip") ? "application/zip" : "application/gzip" }), name);
+            deliver(new Blob(parts, { type: a.filename.endsWith(".zip") ? "application/zip" : "application/gzip" }), name);
           } finally {
             void client.call("fs.archiveDone", { spaceId, id: a.id }).catch(() => {});
           }
         } else {
-          // The preview's read of this file is the same one: what's there is used, what's under way is joined.
-          const r = await fileStore(client).get(spaceId, e.path, { onProgress: (done, total) => markDownload([e.path], percent(done, total)) });
-          saveBlob(r.blob, e.name);
+          // The Core copies the file into Downloads itself: a big video never passes through the page, and no
+          // click has to still be fresh when the bytes are ready. (A Core without it: the page saves the bytes.)
+          try {
+            const r = await client.call("fs.saveToFolder", { spaceId, path: e.path, dest: "downloads" });
+            setBanner({ text: `Saved ${r.name} to Downloads.`, info: true });
+          } catch (err) {
+            if (!/unknown method|not implemented|no such method/i.test(errorText(err))) throw err;
+            const r = await fileStore(client).get(spaceId, e.path, { onProgress: (done, total) => markDownload([e.path], percent(done, total)) });
+            deliver(r.blob, e.name);
+          }
         }
       } catch (err) {
         setBanner({ text: `Couldn't download ${e.name}: ${errorText(err)}`, retry: () => void download(e) });
@@ -799,7 +812,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
         unmarkDownload([e.path]);
       }
     },
-    [client, spaceId, rootLabel],
+    [client, spaceId, rootLabel, deliver],
   );
 
   /** Several items, one download each (folders as archives), one after the other. */
@@ -812,9 +825,40 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
   const entryFor = (p: string): FsEntry =>
     (byPathRef.current.get(p)?.entry ?? { path: p, name: p === "." ? rootLabel : baseName(p), kind: "file" }) as FsEntry;
 
+  /** Items (files and whole folders, as they are) into one folder. The system's folder dialog is asked once (by the
+   *  Core); it then writes every item there under a free name, so nothing is overwritten and nothing asks again. Where
+   *  the Core can't show a dialog, the page's own folder picker is tried, and failing that each item downloads alone. */
+  const downloadToFolder = async (entries: FsEntry[]) => {
+    if (!spaceId || !entries.length) return;
+    let dest: string | null;
+    try {
+      dest = (await client.call("fs.pickFolder", { title: entries.length === 1 ? `Save ${entries[0]!.name} to…` : `Save ${entries.length} items to…` })).path;
+    } catch {
+      return downloadToFolderInPage(entries);
+    }
+    if (!dest) return; // cancelled
+    const paths = entries.map((e) => e.path);
+    markDownload(paths, null);
+    const saved: string[] = [];
+    try {
+      for (const e of entries) {
+        saved.push((await client.call("fs.saveToFolder", { spaceId, path: e.path, dest })).name);
+      }
+      const where = baseName(dest) || dest;
+      setBanner({ text: saved.length === 1 ? `Saved ${saved[0]} to ${where}.` : `Saved ${saved.length} items to ${where}.`, info: true });
+    } catch (err) {
+      setBanner({
+        text: `Couldn't save to ${baseName(dest) || dest}: ${errorText(err)}${saved.length ? ` (${saved.length} of ${entries.length} saved)` : ""}`,
+        retry: () => void downloadToFolder(entries.slice(saved.length)),
+      });
+    } finally {
+      unmarkDownload(paths);
+    }
+  };
+
   /** Items (files and whole folders, as they are) into a folder picked on this Mac. Without a folder picker, each one
    *  downloads on its own as before. */
-  const downloadToFolder = async (entries: FsEntry[]) => {
+  const downloadToFolderInPage = async (entries: FsEntry[]) => {
     if (!spaceId || !entries.length) return;
     const picker = (window as unknown as { showDirectoryPicker?: (o: object) => Promise<DirHandle> }).showDirectoryPicker;
     if (!picker) return downloadMany(entries.map((e) => e.path));
@@ -863,7 +907,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
     try {
       for (const e of entries) await write(dest, e);
     } catch (err) {
-      setBanner({ text: `Couldn't download to ${dest.name}: ${errorText(err)}`, retry: () => void downloadToFolder(entries) });
+      setBanner({ text: `Couldn't download to ${dest.name}: ${errorText(err)}`, retry: () => void downloadToFolderInPage(entries) });
     } finally {
       unmarkDownload(entries.map((e) => e.path));
     }
@@ -879,7 +923,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
       const a = await client.call("fs.archiveStart", { spaceId, paths, name: entries.length === 1 ? entries[0]!.name : rootLabelOf(dir) });
       try {
         const parts = await readArchive(a, paths);
-        saveBlob(new Blob(parts, { type: a.filename.endsWith(".zip") ? "application/zip" : "application/gzip" }), a.filename);
+        deliver(new Blob(parts, { type: a.filename.endsWith(".zip") ? "application/zip" : "application/gzip" }), a.filename);
       } finally {
         void client.call("fs.archiveDone", { spaceId, id: a.id }).catch(() => {});
       }
@@ -2092,8 +2136,22 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
 
       {banner && (
         <Banner
+          tone={banner.save || banner.info ? "info" : "danger"}
+          icon={banner.save || banner.info ? "download" : "error"}
           actions={
-            banner.retry && (
+            banner.save ? (
+              <button
+                className="fx-banner-btn"
+                onClick={() => {
+                  const save = banner.save;
+                  setBanner(null);
+                  save?.();
+                }}
+              >
+                Save
+              </button>
+            ) : (
+              banner.retry && (
               <button
                 className="fx-banner-btn"
                 onClick={() => {
@@ -2104,6 +2162,7 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
               >
                 Retry
               </button>
+              )
             )
           }
           onDismiss={() => setBanner(null)}
