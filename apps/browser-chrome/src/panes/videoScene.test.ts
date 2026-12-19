@@ -201,13 +201,24 @@ describe("scene from pieces", () => {
     const recs = kids(base({ segments: segs })).filter((l) => l.id.startsWith("rec"));
     expect(recs.map((l) => l.id)).toEqual(["rec", "rec#1", "rec#2"]);
     expect(recs[1]!.settings).toMatchObject({ startTime: 2, sourceStart: 2, sourceDuration: 4, speed: 2 });
-    expect(recs[1]!.properties.pitch).toBeCloseTo(0.5);
+    expect(recs[1]!.properties.mute).toBe(true); // the sound comes from the mixed layer
     expect(recs[0]!.settings.speed).toBeUndefined();
     expect(recs[2]!.settings.startTime).toBeCloseTo(4);
   });
+  it("mixes the recording's sound once, from its pieces, at their speeds", () => {
+    const j = kids(base({ segments: segs, rec: { url: "/clip/r", duration: 10, alpha: false, sound: true, level: 0.5 } }));
+    const a = j.find((l) => l.id === "recaudio")!;
+    expect(a.type).toBe("audio");
+    expect(spec(a)).toMatchObject({ role: "audio", gain: 0.5 });
+    expect((spec(a) as { pieces: unknown[] }).pieces).toEqual([
+      { a: 0, b: 2, speed: 1, at: 0 },
+      { a: 2, b: 6, speed: 2, at: 2 },
+      { a: 6, b: 10, speed: 1, at: 4 },
+    ]);
+  });
   it("cuts the camera along with the recording", () => {
     const cam = { url: "/clip/c", offset: 0, duration: 10, style: "circle-ring" as const, size: 0.25, at: { x: 0.1, y: 0.9 }, voice: true };
-    const c = kids(base({ segments: segs, camera: cam })).filter((l) => l.id.startsWith("cam"));
+    const c = kids(base({ segments: segs, camera: cam })).filter((l) => l.id.startsWith("cam") && l.type === "video");
     expect(c).toHaveLength(3);
     expect(c[1]!.settings).toMatchObject({ startTime: 2, sourceStart: 2, sourceDuration: 4, speed: 2 });
   });
