@@ -701,6 +701,28 @@ export async function startSyncServer(
       w.end();
       return;
     }
+    if (path.startsWith("/models/") && method === "GET") {
+      // A downloaded model file (speech / text recognition), for the Studio pages: `/models/<id>/<path>`.
+      const rest = decodeURIComponent(path.slice("/models/".length));
+      const slash = rest.indexOf("/");
+      const file = slash > 0 ? ctx.runtime.models?.filePath(rest.slice(0, slash), rest.slice(slash + 1)) : null;
+      if (!file) {
+        w.head(404, { "content-type": "application/json", "cache-control": "no-store" });
+        w.write(Buffer.from(JSON.stringify({ error: "not downloaded" })));
+        w.end();
+        return;
+      }
+      const ext = extname(file).toLowerCase();
+      const type =
+        ext === ".wasm" ? "application/wasm" : ext === ".mjs" || ext === ".js" ? "text/javascript" : ext === ".json" ? "application/json" : ext === ".gz" ? "application/gzip" : "application/octet-stream";
+      w.head(200, { "content-type": type, "content-length": String(statSync(file).size), "cache-control": "no-cache" });
+      const stream = createReadStream(file);
+      stream.on("data", (c) => w.write(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+      stream.on("end", () => w.end());
+      stream.on("error", () => w.end());
+      w.onClose(() => stream.destroy());
+      return;
+    }
     if (path.startsWith("/clip/") && method === "GET" && clipFiles.has(url.slice(6).split("?")[0] ?? "")) {
       const id = url.slice(6).split("?")[0]!;
       const f = clipFiles.get(id)!;

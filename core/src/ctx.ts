@@ -14,6 +14,7 @@ import type { SpaceStore } from "./store/spaceStore.js";
 import { openDb, type Db } from "./remote/db.js";
 import { AgentSubscriptions } from "./agents/subscriptions.js";
 import type { BrowserBridge } from "./browser/bridge.js";
+import type { ModelStore } from "./models/store.js";
 import type { McpHub } from "./agents/mcp/server.js";
 import type { NotesCloudSession } from "./notes/sync.js";
 
@@ -44,6 +45,8 @@ export interface CoreRuntime {
   mcp?: McpHub;
   /** The command channel to the shell for agent browser control (core/src/browser/bridge.ts). */
   browser?: BrowserBridge;
+  /** On-demand model files (speech and text recognition). */
+  models?: ModelStore;
   /** Notes v2 cloud sync (set by the notes module, fed by `remote.cloudSession`); null = signed out. */
   notesCloud?: (session: NotesCloudSession | null) => void;
 }

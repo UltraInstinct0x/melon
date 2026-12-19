@@ -495,6 +495,11 @@ export interface RpcMethods {
    * (null after `wait` ms with none), and its answer. Local shell only; never offered to a remote device or a tool page.
    */
   "browser.next": { params: { /** ms to hold the poll open (at most 25 000) */ wait?: number }; result: { id: string; op: string; args: Record<string, unknown> } | null };
+  /** Speech / text recognition files (downloaded on first use). */
+  "models.status": { params: { id: string }; result: ModelStatusInfo };
+  "models.ensure": { params: { id: string }; result: ModelStatusInfo };
+  "models.cancel": { params: { id: string }; result: void };
+  "models.remove": { params: { id: string }; result: void };
   "browser.respond": { params: { id: string; ok: boolean; result?: unknown; error?: string }; result: void };
   "mcp.list": { params: { spaceId: SpaceId }; result: McpServerInfo[] };
   /** Connect to a configured MCP server and return it with its tool list. */
@@ -696,3 +701,13 @@ export interface RpcMethods {
 export type RpcMethodName = keyof RpcMethods;
 export type RpcParams<M extends RpcMethodName> = RpcMethods[M]["params"];
 export type RpcResult<M extends RpcMethodName> = RpcMethods[M]["result"];
+
+export interface ModelStatusInfo {
+  id: string;
+  title: string;
+  state: "missing" | "downloading" | "ready" | "error";
+  /** Bytes fetched so far, and in all. */
+  received: number;
+  total: number;
+  error?: string;
+}
