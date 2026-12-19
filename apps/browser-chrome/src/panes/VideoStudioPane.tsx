@@ -912,29 +912,45 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             ownCorners={mediaRadius > 0}
             outputLabel={ready ? `${out.w} × ${out.h}` : undefined}
           />
-          {sysHasAudio && (
+          {(sysHasAudio || camHasAudio) && (
             <Section title="Audio">
               <div className="sx-stack">
-                <Row label="System audio">
-                  <Segmented<"on" | "off">
-                    options={[
-                      { value: "on", label: "On" },
-                      { value: "off", label: "Muted" },
-                    ]}
-                    value={sysOn ? "on" : "off"}
-                    onChange={(v) => setSysOn(v === "on")}
-                  />
-                </Row>
-                {sysOn && (
-                  <Row label="Level" value={`${sysLevel}%`}>
-                    <Slider value={sysLevel} min={0} max={100} onChange={setSysLevel} />
+                {sysHasAudio && (
+                  <>
+                    <Row label="Computer sound">
+                      <Segmented<"on" | "off">
+                        options={[
+                          { value: "on", label: "On" },
+                          { value: "off", label: "Muted" },
+                        ]}
+                        value={sysOn ? "on" : "off"}
+                        onChange={(v) => setSysOn(v === "on")}
+                      />
+                    </Row>
+                    {sysOn && (
+                      <Row label="Level" value={`${sysLevel}%`}>
+                        <Slider value={sysLevel} min={0} max={100} onChange={setSysLevel} />
+                      </Row>
+                    )}
+                  </>
+                )}
+                {camHasAudio && (
+                  <Row label="Microphone">
+                    <Segmented<"on" | "off">
+                      options={[
+                        { value: "on", label: "On" },
+                        { value: "off", label: "Muted" },
+                      ]}
+                      value={voiceOn ? "on" : "off"}
+                      onChange={(v) => setVoiceOn(v === "on")}
+                    />
                   </Row>
                 )}
               </div>
             </Section>
           )}
-          {camId && (
-            <Section title={voiceOnly ? "Microphone" : "Camera"}>
+          {camId && !voiceOnly && (
+            <Section title="Camera">
               <div className="sx-stack">
                 {!voiceOnly && <CamStylePicker value={camStyle} onChange={setCamStyle} cutout={cutout} />}
                 {camStyle === "cutout" && cutout === "wait" && (
@@ -947,18 +963,6 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
                     </Row>
                     <div className="vx-trimnote">Drag the camera on the video to move it.</div>
                   </>
-                )}
-                {camHasAudio && (
-                  <Row label="Voice">
-                    <Segmented<"on" | "off">
-                      options={[
-                        { value: "on", label: "On" },
-                        { value: "off", label: "Muted" },
-                      ]}
-                      value={voiceOn ? "on" : "off"}
-                      onChange={(v) => setVoiceOn(v === "on")}
-                    />
-                  </Row>
                 )}
               </div>
             </Section>
