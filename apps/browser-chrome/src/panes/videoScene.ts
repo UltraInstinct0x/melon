@@ -40,6 +40,8 @@ export interface HideBox {
   t0: number;
   t1: number;
   mode: HideMode;
+  /** What the detector found there ("Email"); a hand-drawn area has none. */
+  label?: string;
 }
 
 /** A stretch of a file's sound: source seconds `a`…`b`, played at `speed`, starting `at` seconds into the project. */

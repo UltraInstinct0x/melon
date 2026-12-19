@@ -14,6 +14,8 @@
  * to the shot whatever the frame does. The look (background, frame, fonts, ink) is remembered for the next capture.
  */
 import { HideSection, useHideMode } from "./HideSection.js";
+import { FindSensitive } from "./FindSensitive.js";
+import { findSensitive } from "./sensitive.js";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { IDockviewPanelProps } from "dockview";
 import { Icon } from "@melon/ui";
@@ -95,6 +97,8 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
 
   // Editor state + history
   const [state, setState] = useState<EditorState>({ annotations: [], crop: null });
+  const stateRef = useRef(state);
+  stateRef.current = state;
   const undoStack = useRef<EditorState[]>([]);
   const redoStack = useRef<EditorState[]>([]);
   const commit = useCallback(
@@ -429,7 +433,35 @@ export function ScreenshotPane(props: IDockviewPanelProps): ReactNode {
             style={style}
             update={update}
           />
-          <HideSection mode={hideMode} onMode={setHideMode} />
+          <HideSection mode={hideMode} onMode={setHideMode}>
+            <FindSensitive
+              what="this screenshot"
+              task={async (recognize, progress, signal) => {
+                if (!img) return 0;
+                const c = document.createElement("canvas");
+                c.width = img.naturalWidth;
+                c.height = img.naturalHeight;
+                c.getContext("2d")!.drawImage(img, 0, 0);
+                progress(0, 1);
+                const lines = await recognize(c);
+                if (signal.aborted) throw new DOMException("canceled", "AbortError");
+                const pad = 3;
+                const hides: Annotation[] = findSensitive(lines).map((f) => ({
+                  kind: "hide",
+                  mode: hideMode,
+                  a: { x: Math.max(0, f.box.x0 - pad), y: Math.max(0, f.box.y0 - pad) },
+                  b: { x: Math.min(c.width, f.box.x1 + pad), y: Math.min(c.height, f.box.y1 + pad) },
+                }));
+                if (hides.length) {
+                  const cur = stateRef.current;
+                  undoStack.current.push(cur);
+                  redoStack.current = [];
+                  setState({ ...cur, annotations: [...cur.annotations, ...hides] });
+                }
+                return hides.length;
+              }}
+            />
+          </HideSection>
           {state.crop && (
             <Section title="Crop">
               <button className="mln-btn sx-act" onClick={() => commit({ ...state, crop: null })}>

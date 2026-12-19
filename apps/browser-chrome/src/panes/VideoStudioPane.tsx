@@ -21,7 +21,9 @@ import { keys } from "./keyHints.js";
 import { downloadBlob, fileStamp } from "./save.js";
 import { Timeline, TIMELINE_CSS, fmtShort } from "./VideoTimeline.js";
 import { HideSection, useHideMode } from "./HideSection.js";
+import { FindSensitive } from "./FindSensitive.js";
 import type { HideBox } from "./videoScene.js";
+import { KIND_LABEL } from "./sensitive.js";
 import { HIDE_MODES, type HideMode } from "./hideRegions.js";
 import {
   hasEdits,
@@ -1096,6 +1098,28 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
               if (hideSel) setHides((l) => l.map((h) => (h.id === hideSel ? { ...h, mode: m } : h)));
             }}
           >
+            <FindSensitive
+              what="this recording"
+              task={async (recognize, progress, signal) => {
+                const { detectInVideo } = await import("./detectVideo.js");
+                const blob = await (await fetch(clipUrl!)).blob();
+                const found = await detectInVideo({ blob, stacked, duration, recognize, onProgress: progress, signal });
+                const pad = 0.006;
+                const boxes: HideBox[] = found.map((f, i) => ({
+                  id: `a${Date.now().toString(36)}${i}`,
+                  x: Math.max(0, f.x - pad),
+                  y: Math.max(0, f.y - pad),
+                  w: Math.min(1, f.w + pad * 2),
+                  h: Math.min(1, f.h + pad * 2),
+                  t0: f.t0,
+                  t1: f.t1,
+                  mode: hideMode,
+                  label: KIND_LABEL[f.kind],
+                }));
+                setHides((l) => [...l, ...boxes]);
+                return boxes.length;
+              }}
+            />
             {hides.length > 0 && (
               <div className="vx-hides" role="list">
                 {hides.map((h, i) => (
@@ -1109,7 +1133,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
                     }}
                   >
                     <span className="vx-hide-name">
-                      {HIDE_MODES.find((m) => m.value === h.mode)?.label} {i + 1}
+                      {h.label ?? `${HIDE_MODES.find((m) => m.value === h.mode)?.label} ${i + 1}`}
                     </span>
                     <span className="vx-hide-span">
                       {h.t0 <= 0.05 && h.t1 >= duration - 0.05 ? "whole video" : `${fmtShort(h.t0)} – ${fmtShort(h.t1)}`}

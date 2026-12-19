@@ -33,6 +33,11 @@ export function useClient(): MelonClient {
   return client;
 }
 
+/** The client when there is one (a page opened outside the app, in a test harness, has none). */
+export function useOptionalClient(): MelonClient | null {
+  return useContext(ClientContext);
+}
+
 export function useConnected(): boolean {
   return useContext(ConnectedContext);
 }
