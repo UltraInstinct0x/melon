@@ -255,3 +255,7 @@
   color: #fff;
   background: #ff453a;
 }
+
+.capture-meter{position:relative;height:5px;border-radius:3px;background:var(--bg-elevated,rgba(128,128,128,.2));margin:2px 0 0 22px}
+.capture-meter-bar{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:#34c759;transition:width 60ms linear}
+.capture-meter-note{position:absolute;left:0;top:8px;font-size:11px;white-space:nowrap;color:var(--text-muted,#888)}

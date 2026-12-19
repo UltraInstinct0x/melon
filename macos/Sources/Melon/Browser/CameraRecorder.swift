@@ -386,6 +386,79 @@ final class CameraPreview: ObservableObject {
     }
 }
 
+/// A live level for the microphone the recording chooser shows, so the user sees it hears them before recording.
+/// Runs only while the chooser is open and a microphone is chosen (macOS shows its orange dot meanwhile).
+@MainActor
+final class MicMeter: NSObject, ObservableObject, AVCaptureAudioDataOutputSampleBufferDelegate {
+    /// 0…1, smoothed (fast attack, slow release).
+    @Published private(set) var level: Double = 0
+    /// No sound at all for a few seconds since the meter started: the microphone is muted, wrong or blocked.
+    @Published private(set) var silent = false
+    @Published private(set) var denied = false
+    private var session: AVCaptureSession?
+    private let queue = DispatchQueue(label: "surf.melon.micmeter")
+    private var startedAt = Date()
+    private var heard = false
+
+    func start() {
+        stop()
+        guard CameraRecorder.effectiveMicId != CameraRecorder.noMic else { return }
+        Task { @MainActor in
+            guard await CameraRecorder.requestMicAccess() else { denied = true; return }
+            denied = false
+            guard let device = CameraRecorder.chosenMicrophone(), let input = try? AVCaptureDeviceInput(device: device) else { return }
+            let s = AVCaptureSession()
+            let out = AVCaptureAudioDataOutput()
+            out.setSampleBufferDelegate(self, queue: queue)
+            guard s.canAddInput(input), s.canAddOutput(out) else { return }
+            s.addInput(input)
+            s.addOutput(out)
+            session = s
+            startedAt = Date()
+            heard = false
+            silent = false
+            queue.async { s.startRunning() }
+        }
+    }
+
+    func stop() {
+        guard let s = session else { level = 0; silent = false; return }
+        session = nil
+        level = 0
+        silent = false
+        queue.async { s.stopRunning() }
+    }
+
+    nonisolated func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        guard let block = CMSampleBufferGetDataBuffer(sampleBuffer),
+              let fmt = CMSampleBufferGetFormatDescription(sampleBuffer),
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(fmt)?.pointee else { return }
+        var length = 0
+        var ptr: UnsafeMutablePointer<Int8>?
+        guard CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &ptr) == kCMBlockBufferNoErr,
+              let ptr, length > 0 else { return }
+        var peak: Float = 0
+        if asbd.mFormatFlags & kAudioFormatFlagIsFloat != 0, asbd.mBitsPerChannel == 32 {
+            let n = length / 4
+            ptr.withMemoryRebound(to: Float.self, capacity: n) { p in for i in 0..<n { peak = max(peak, abs(p[i])) } }
+        } else if asbd.mBitsPerChannel == 16 {
+            let n = length / 2
+            ptr.withMemoryRebound(to: Int16.self, capacity: n) { p in for i in 0..<n { peak = max(peak, abs(Float(p[i])) / 32768) } }
+        } else { return }
+        // dB scale (-50…0) so quiet speech still moves the bar.
+        let db = 20 * log10(max(peak, 0.00001))
+        let v = Double(min(1, max(0, (db + 50) / 50)))
+        Task { @MainActor [weak self] in self?.push(v) }
+    }
+
+    private func push(_ v: Double) {
+        guard session != nil else { return }
+        level = v > level ? v : max(v, level * 0.85)
+        if v > 0.08 { heard = true; silent = false }
+        else if !heard, Date().timeIntervalSince(startedAt) > 3.5 { silent = true }
+    }
+}
+
 /// The preview layer for `CameraPreview`, mirrored like a mirror.
 struct CameraPreviewView: NSViewRepresentable {
     let session: AVCaptureSession?

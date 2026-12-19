@@ -170,6 +170,57 @@ function DevicePicker({
 /** Chrome's stand-ins for the system's choice ("Default - …", "Communications - …"): the real devices are listed. */
 const realDevice = (d: MediaDeviceInfo) => d.deviceId !== "default" && d.deviceId !== "communications" && d.deviceId !== "";
 
+/** The microphone's level (0…1) while `active`, and whether nothing has been heard for a few seconds: proof it works. */
+function useMicLevel(active: boolean, deviceName: string): { level: number; silent: boolean; blocked: boolean } {
+  const [state, setState] = useState({ level: 0, silent: false, blocked: false });
+  useEffect(() => {
+    if (!active) {
+      setState({ level: 0, silent: false, blocked: false });
+      return;
+    }
+    let gone = false;
+    let stream: MediaStream | null = null;
+    let ctx: AudioContext | null = null;
+    let raf = 0;
+    void (async () => {
+      try {
+        const all = await navigator.mediaDevices.enumerateDevices();
+        const id = all.find((d) => d.kind === "audioinput" && d.label === deviceName && realDevice(d))?.deviceId;
+        stream = await navigator.mediaDevices.getUserMedia({ audio: id ? { deviceId: { exact: id } } : true });
+        if (gone) return stream.getTracks().forEach((t) => t.stop());
+        ctx = new AudioContext();
+        const an = ctx.createAnalyser();
+        an.fftSize = 1024;
+        ctx.createMediaStreamSource(stream).connect(an);
+        const buf = new Float32Array(an.fftSize);
+        const t0 = performance.now();
+        let heard = false;
+        let level = 0;
+        const tick = () => {
+          an.getFloatTimeDomainData(buf);
+          let peak = 0;
+          for (const v of buf) peak = Math.max(peak, Math.abs(v));
+          const v = Math.min(1, Math.max(0, (20 * Math.log10(Math.max(peak, 1e-5)) + 50) / 50));
+          level = v > level ? v : Math.max(v, level * 0.85);
+          if (v > 0.08) heard = true;
+          setState({ level, silent: !heard && performance.now() - t0 > 3500, blocked: false });
+          raf = requestAnimationFrame(tick);
+        };
+        tick();
+      } catch {
+        if (!gone) setState({ level: 0, silent: false, blocked: true });
+      }
+    })();
+    return () => {
+      gone = true;
+      cancelAnimationFrame(raf);
+      stream?.getTracks().forEach((t) => t.stop());
+      void ctx?.close().catch(() => {});
+    };
+  }, [active, deviceName]);
+  return state;
+}
+
 /**
  * "Include camera" (RecordChooserView): the switch, and while it's on the camera live in a small circle with the camera
  * and microphone menus beside it. The preview lets go of the camera when the chooser closes, before the recording
@@ -225,6 +276,8 @@ function CameraRow() {
   const systemMic = devices.find((d) => d.kind === "audioinput" && d.deviceId === "default");
   const defaultMic = mics.find((m) => systemMic?.label.endsWith(m)) ?? mics[0] ?? NO_MIC;
   const remember = (key: string, value: string) => localStorage.setItem(key, value);
+  const micName = mic === NO_MIC || mics.includes(mic) ? mic : defaultMic;
+  const meter = useMicLevel(on && micName !== NO_MIC, micName);
 
   return (
     <>
@@ -267,6 +320,14 @@ function CameraRow() {
                 remember(PREF.mic, m);
               }}
             />
+            {micName !== NO_MIC && (
+              <div className="capture-meter" role="meter" aria-label="Microphone level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(meter.level * 100)}>
+                <span className="capture-meter-bar" style={{ width: `${Math.max(2, meter.level * 100)}%`, opacity: meter.level > 0.02 ? 1 : 0 }} />
+                {(meter.silent || meter.blocked) && (
+                  <span className="capture-meter-note">{meter.blocked ? "Microphone access is off" : "No sound detected"}</span>
+                )}
+              </div>
+            )}
           </div>
         </div>
       )}

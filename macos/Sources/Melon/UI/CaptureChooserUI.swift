@@ -74,6 +74,7 @@ struct RecordChooserView: View {
     @State private var cameraId = CameraRecorder.chosenCamera()?.uniqueID ?? ""
     @State private var micId = CameraRecorder.effectiveMicId
     @ObservedObject private var preview = CameraPreview.shared
+    @StateObject private var meter = MicMeter()
     private let cameras = CameraRecorder.cameras()
     private let microphones = CameraRecorder.microphones()
 
@@ -115,7 +116,20 @@ struct RecordChooserView: View {
                 .labelsHidden().pickerStyle(.menu).controlSize(.small)
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
-            .onChange(of: micId) { CameraRecorder.micId = $0 }
+            .onChange(of: micId) { CameraRecorder.micId = $0; meter.start() }
+            if micId != CameraRecorder.noMic {
+                // Proof the microphone works: the bar moves with the voice; silence for a few seconds says so.
+                HStack(spacing: 8) {
+                    MicLevelBar(level: meter.level).frame(height: 5)
+                    Text(meter.denied ? "Microphone access is off" : meter.silent ? "No sound detected" : "")
+                        .font(.system(size: 11)).foregroundStyle(Theme.textMuted)
+                        .fixedSize()
+                }
+                .padding(.leading, 22)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(meter.denied ? "Microphone access is off" : meter.silent ? "No sound detected" : "Microphone level")
+                .accessibilityValue("\(Int(meter.level * 100)) percent")
+            }
             HStack {
                 // The webcam in a bubble over the recording (placed, sized or hidden afterwards in the editor).
                 Toggle(isOn: $camera) {
@@ -153,7 +167,8 @@ struct RecordChooserView: View {
                 .onChange(of: cameraId) { CameraRecorder.cameraId = $0; preview.start() }
             }
         }
-        .onAppear { if camera { preview.start() } }
+        .onAppear { if camera { preview.start() }; meter.start() }
+        .onDisappear { meter.stop() }
         .padding(16)
         .frame(width: 380)
         .glassSurface(cornerRadius: 16, veil: 0)
@@ -168,6 +183,22 @@ struct RecordChooserView: View {
             .labelsHidden().pickerStyle(.menu).controlSize(.small)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+/// The microphone's level as a thin rounded bar.
+struct MicLevelBar: View {
+    let level: Double
+    var body: some View {
+        GeometryReader { g in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.elevated)
+                Capsule().fill(level > 0.85 ? Color.orange : Color.green)
+                    .frame(width: max(5, g.size.width * level))
+                    .opacity(level > 0.02 ? 1 : 0)
+            }
+        }
+        .animation(Motion.anim(.linear(duration: 0.06)), value: level)
     }
 }
 
