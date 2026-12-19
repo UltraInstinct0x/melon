@@ -259,6 +259,28 @@ const ICONS: Record<string, ReactNode> = {
   stop: <rect x="7" y="7" width="10" height="10" rx="2" />,
   play: <path d="M7 5l11 7-11 7z" />,
   text: <path d="M5 5h14M12 5v14M9 19h6" />,
+  scissors: (
+    <>
+      <circle cx="6" cy="6.5" r="2.6" />
+      <circle cx="6" cy="17.5" r="2.6" />
+      <path d="M8 8l12 9M8 16L20 7" />
+    </>
+  ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  minus: <path d="M5 12h14" />,
+  trash: <path d="M4 7h16M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V4h6v3" />,
+  captions: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="3" />
+      <path d="M8 11.5h3M8 15h6M14 11.5h2" />
+    </>
+  ),
+  hide: (
+    <>
+      <rect x="3.5" y="5.5" width="17" height="13" rx="2.5" />
+      <path d="M7 10h4M7 14h8M13 10h4" strokeDasharray="1.5 2" />
+    </>
+  ),
 };
 
 export function Icon(props: { name: keyof typeof ICONS | string; size?: number; filled?: boolean }): ReactNode {

@@ -23,10 +23,39 @@ createRoot(document.getElementById("root")!).render(<VideoStudioPane {...({ para
   const r = track.getBoundingClientRect();
   const fire = (el: Element, type: string, x: number) =>
     el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: r.top + 20, pointerId: 1, pointerType: "mouse", isPrimary: true }));
-  const hr = handle.getBoundingClientRect();
-  fire(handle, "pointerdown", hr.left + hr.width / 2);
-  fire(handle, "pointermove", r.left + r.width * 0.25);
-  fire(handle, "pointerup", r.left + r.width * 0.25);
+  const scn = new URLSearchParams(location.search).get("scenario") ?? "trim";
+  const clickAt = async (frac: number) => {
+    const seg = document.elementFromPoint(r.left + r.width * frac, r.top + 28) as HTMLElement;
+    fire(seg, "pointerdown", r.left + r.width * frac);
+    fire(seg, "pointerup", r.left + r.width * frac);
+    await sleep(700);
+  };
+  const key = async (k: string) => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true }));
+    await sleep(700);
+  };
+  if (scn === "trim") {
+    const hr = handle.getBoundingClientRect();
+    fire(handle, "pointerdown", hr.left + hr.width / 2);
+    fire(handle, "pointermove", r.left + r.width * 0.25);
+    fire(handle, "pointerup", r.left + r.width * 0.25);
+  } else {
+    // 12 s clip: split at 4 s and 8 s; the middle piece at 2x; the last piece cut. Expect 4 + 2 = 6 s.
+    await clickAt(4 / 12);
+    await key("s");
+    await clickAt(8 / 12);
+    await key("s");
+    await clickAt(6 / 12);
+    const chip = [...document.querySelectorAll(".vid-chip")].find((c) => c.textContent === "2×") as HTMLElement;
+    chip.click();
+    await sleep(900);
+    await clickAt(10 / 12);
+    await key("Delete");
+  }
+  if (new URLSearchParams(location.search).get("hold") === "1") {
+    await sleep(120000);
+    return;
+  }
   await sleep(500);
   const note = () => (document.querySelector(".vx-trimnote:last-of-type") as HTMLElement | null)?.textContent;
   const notes = [...document.querySelectorAll(".vx-trimnote")].map((n) => n.textContent);

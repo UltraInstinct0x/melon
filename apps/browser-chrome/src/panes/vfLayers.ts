@@ -22,6 +22,7 @@
 import { squirclePath } from "./squircle.js";
 import { loadedMedia, type LayerJSON } from "@videoflow/core";
 import {
+  RuntimeAudioLayer,
   RuntimeGroupLayer,
   RuntimeMediaLayer,
   createRuntimeLayer,
@@ -30,7 +31,8 @@ import {
 } from "@videoflow/renderer-browser";
 import { ALL_FORMATS, BlobSource, Input, VideoSampleSink, type VideoSample } from "mediabunny";
 import { StackedAlphaUnpacker } from "./stackedAlpha.js";
-import type { MelonLayerSpec, Rect } from "./videoScene.js";
+import { stretchChannels } from "./audioStretch.js";
+import type { AudioPiece, MelonLayerSpec, Rect } from "./videoScene.js";
 
 type VideoSpec = Extract<MelonLayerSpec, { role: "video" }>;
 type Drawable = CanvasImageSource & { width: number; height: number };
@@ -164,6 +166,80 @@ export class FrameCursor {
 
 // ── Video ───────────────────────────────────────────────────────────────────────────────────────────
 
+/** Decoded sound by file (a recording cut into pieces has one layer per piece, all reading the same sound). */
+const decodedAudio = new WeakMap<Blob, Promise<AudioBuffer | null>>();
+
+function decodeShared(blob: Blob): Promise<AudioBuffer | null> {
+  let p = decodedAudio.get(blob);
+  if (!p) {
+    p = (async () => {
+      try {
+        const ac = new OfflineAudioContext(2, 1, 48000);
+        return await ac.decodeAudioData(await blob.arrayBuffer());
+      } catch {
+        return null; // the mixer will try itself
+      }
+    })();
+    decodedAudio.set(blob, p);
+  }
+  return p;
+}
+
+/** Sound faster than this isn't mixed in (a stretched chipmunk is noise). */
+const MAX_AUDIO_SPEED = 4;
+const FADE = 0.004;
+
+/** The pieces of `src`'s sound laid back to back on the project's timeline, each stretched to its speed. */
+async function mixPieces(src: AudioBuffer, pieces: AudioPiece[], gain: number, total: number): Promise<AudioBuffer> {
+  const sr = src.sampleRate;
+  const length = Math.max(1, Math.ceil(total * sr));
+  const out = new AudioBuffer({ numberOfChannels: 2, length, sampleRate: sr });
+  const outCh = [out.getChannelData(0), out.getChannelData(1)];
+  const chans = Array.from({ length: src.numberOfChannels }, (_, c) => src.getChannelData(c));
+  for (const pc of pieces) {
+    if (pc.speed > MAX_AUDIO_SPEED) continue;
+    const from = Math.max(0, Math.floor(pc.a * sr));
+    const to = Math.min(src.length, Math.ceil(pc.b * sr));
+    if (to <= from) continue;
+    let slice: Float32Array[] = chans.map((c) => c.subarray(from, to));
+    if (Math.abs(pc.speed - 1) > 1e-3) slice = await stretchChannels(slice, sr, pc.speed);
+    const at = Math.round(pc.at * sr);
+    const n = slice[0]!.length;
+    const fade = Math.max(1, Math.round(FADE * sr));
+    for (let c = 0; c < 2; c++) {
+      const s = slice[Math.min(c, slice.length - 1)]!;
+      const o = outCh[c]!;
+      for (let i = 0; i < n && at + i < length; i++) {
+        const edge = Math.min(1, i / fade, (n - i) / fade);
+        o[at + i]! += s[i]! * gain * edge;
+      }
+    }
+  }
+  return out;
+}
+
+/** The sound of a cut-up recording: a layer carrying one buffer, already mixed on the output timeline (so the mixer plays
+ *  it plainly, at 1×), because the stock per-layer speed shifts the pitch. */
+class MelonAudioMixLayer extends RuntimeAudioLayer {
+  private ready = false;
+  override get hasAudio(): boolean {
+    return this.ready && !!this.decodedBuffer;
+  }
+  override async initialize(): Promise<void> {
+    if (this.ready) return;
+    const source = this.json.settings.source as string | undefined;
+    const spec = specOf(this);
+    if (!source || spec?.role !== "audio") return;
+    this.cacheEntry = await loadedMedia.acquire(source);
+    const src = await decodeShared(this.cacheEntry.blob);
+    if (src) {
+      const total = (this.json.settings.sourceDuration as number) ?? 0;
+      this.decodedBuffer = await mixPieces(src, spec.pieces, spec.gain, total);
+    }
+    this.ready = true;
+  }
+}
+
 class MelonVideoLayer extends RuntimeMediaLayer {
   private input: Input | null = null;
   private cursor: FrameCursor | null = null;
@@ -212,12 +288,7 @@ class MelonVideoLayer extends RuntimeMediaLayer {
     this.cursor = new FrameCursor(new VideoSampleSink(track), firstTs);
     this.hasAudioTrack = !!audio;
     if (audio && this.spec?.audio) {
-      try {
-        const ac = new OfflineAudioContext(2, 1, 48000);
-        this.decodedBuffer = await ac.decodeAudioData(await this.cacheEntry.blob.arrayBuffer());
-      } catch {
-        this.decodedBuffer = null; // the mixer will try itself
-      }
+      this.decodedBuffer = await decodeShared(this.cacheEntry.blob);
     }
   }
 
@@ -357,6 +428,7 @@ export function installMelonLayers(): void {
       const role = (json.settings as { melon?: MelonLayerSpec }).melon?.role;
       if (role === "canvas") return new MelonCanvasLayer(json, fps, width, height, renderer);
       if (role === "video") return new MelonVideoLayer(json, fps, width, height, renderer);
+      if (role === "audio") return new MelonAudioMixLayer(json, fps, width, height, renderer);
       return createRuntimeLayer(json, fps, width, height, renderer);
     },
   );

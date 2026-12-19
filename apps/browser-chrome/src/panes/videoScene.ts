@@ -13,6 +13,7 @@
  * encoding an image. Video layers carry their geometry in `settings.melon`, so moving/rounding them is a JSON patch.
  */
 import type { LayerJSON, VideoJSON } from "@videoflow/core/types";
+import { starts, totalDurationAll, type Seg } from "./videoSegments.js";
 
 export interface Rect {
   x: number;
@@ -28,9 +29,25 @@ export type CamStyle = "circle-ring" | "circle" | "squircle-ring" | "squircle" |
 /** A squircle's corner radius as a share of its side: as large as Apple's continuous corners allow on a square. */
 export const SQUIRCLE_RADIUS = 0.32;
 
+/** A stretch of a file's sound: source seconds `a`…`b`, played at `speed`, starting `at` seconds into the project. */
+export interface AudioPiece {
+  a: number;
+  b: number;
+  speed: number;
+  at: number;
+}
+
 /** Our per-layer extension block (`settings.melon`), read by the custom runtime layers in vfLayers. */
 export type MelonLayerSpec =
   | { role: "canvas"; key: string }
+  | {
+      /** The sound of a file for a cut-up recording: its pieces mixed back to back on the output timeline, each at its
+       *  speed with the pitch kept (built in the layer, see vfLayers). */
+      role: "audio";
+      pieces: AudioPiece[];
+      /** Constant gain (0…1). */
+      gain: number;
+    }
   | {
       role: "video";
       /** Where the frame goes, in project pixels. */
@@ -80,8 +97,10 @@ export interface SceneInput {
   fps: number;
   /** Project background (`transparent` in the preview, so the stage's checkerboard shows through). */
   background: string;
-  /** The recording's source range in seconds (the trim; the preview uses the whole clip). */
+  /** The recording's source range in seconds (the trim; the preview uses the whole clip). Ignored when `segments` is given. */
   range: [number, number];
+  /** The pieces to lay out back to back, each its own speed (the export passes the kept ones; the preview all of them). */
+  segments?: Seg[];
   /** `sound`: the recording's own audio (the system's sound, when it was recorded) is mixed in, at `level` (0…1). */
   rec: { url: string; duration: number; alpha: boolean; sound?: boolean; level?: number };
   /** The recording's placement and corner radius in project pixels. */
@@ -177,6 +196,17 @@ export function sceneFrames(duration: number, fps: number): number {
   return Math.max(1, Math.round(duration * fps));
 }
 
+function audioMixLayer(id: string, url: string, mediaDuration: number, duration: number, pieces: AudioPiece[], gain: number): LayerJSON {
+  const melon: MelonLayerSpec = { role: "audio", pieces, gain };
+  return {
+    id,
+    type: "audio",
+    settings: { enabled: true, startTime: 0, sourceStart: 0, sourceDuration: duration, mediaDuration, source: url, melon },
+    properties: {},
+    animations: [],
+  };
+}
+
 function canvasLayer(id: string, key: string, duration: number): LayerJSON {
   const melon: MelonLayerSpec = { role: "canvas", key };
   return {
@@ -188,8 +218,20 @@ function canvasLayer(id: string, key: string, duration: number): LayerJSON {
   };
 }
 
+/** The pieces of the project timeline: where each starts there, its source range and speed. */
+function piecesOf(i: SceneInput): { at: number; a: number; b: number; speed: number }[] {
+  if (!i.segments) return [{ at: 0, a: i.range[0], b: i.range[1], speed: 1 }];
+  const st = starts(i.segments);
+  return i.segments.map((s, k) => ({ at: st[k]!, a: s.a, b: s.b, speed: s.speed }));
+}
+
+/** A speed change keeps the voice's pitch: the mixer plays the sound faster, so it is pre-shifted the other way. */
+const pitchFor = (speed: number): Record<string, number> => (Math.abs(speed - 1) > 1e-6 ? { pitch: 1 / speed } : {});
+
 export function buildScene(i: SceneInput): VideoJSON {
-  const duration = Math.max(1 / i.fps, i.range[1] - i.range[0]);
+  const pieces = piecesOf(i);
+  const total = i.segments ? totalDurationAll(i.segments) : i.range[1] - i.range[0];
+  const duration = Math.max(1 / i.fps, total);
   const children: LayerJSON[] = [];
   if (i.canvases.bg) children.push(canvasLayer("bg", i.canvases.bg, duration));
   if (i.canvases.glass) children.push(canvasLayer("glass", i.canvases.glass, duration));
@@ -203,33 +245,44 @@ export function buildScene(i: SceneInput): VideoJSON {
     cropSquare: false,
     shadow: false,
     ring: false,
-    hold: true,
+    // A single piece holds its first/last picture outside its range; with several, each shows only its own stretch
+    // (a held picture would paint over the pieces before it).
+    hold: pieces.length === 1,
     visible: true,
-    audio: !!i.rec.sound,
+    // With pieces the sound comes from one mixed layer per file (a pitch-kept stretch), not from the pictures.
+    audio: !i.segments && !!i.rec.sound,
   };
-  children.push({
-    id: "rec",
-    type: "video",
-    settings: {
-      enabled: true,
-      startTime: 0,
-      sourceStart: i.range[0],
-      sourceDuration: duration,
-      mediaDuration: i.rec.duration,
-      source: i.rec.url,
-      melon: rec,
-    },
-    // The recording's own sound is the system audio (the voice is the camera's microphone): in the mix only when asked,
-    // at its level (a constant gain, set at the clip's start).
-    properties: { fit: "cover", mute: !i.rec.sound },
-    animations: i.rec.sound && (i.rec.level ?? 1) !== 1
-      ? [{ property: "volume", keyframes: [{ time: i.range[0], value: Math.max(0, Math.min(1, i.rec.level ?? 1)) }] }]
-      : [],
+  pieces.forEach((pc, k) => {
+    children.push({
+      id: k === 0 ? "rec" : `rec#${k}`,
+      type: "video",
+      settings: {
+        enabled: true,
+        startTime: pc.at,
+        sourceStart: pc.a,
+        sourceDuration: pc.b - pc.a,
+        ...(pc.speed !== 1 ? { speed: pc.speed } : {}),
+        mediaDuration: i.rec.duration,
+        source: i.rec.url,
+        melon: rec,
+      },
+      // The recording's own sound is the system audio (the voice is the camera's microphone): in the mix only when asked,
+      // at its level (a constant gain, set at the clip's start).
+      properties: { fit: "cover", mute: !!i.segments || !i.rec.sound, ...(i.segments ? {} : pitchFor(pc.speed)) },
+      animations: !i.segments && i.rec.sound && (i.rec.level ?? 1) !== 1
+        ? [{ property: "volume", keyframes: [{ time: pc.a, value: Math.max(0, Math.min(1, i.rec.level ?? 1)) }] }]
+        : [],
+    });
   });
 
+  if (i.segments && i.rec.sound) {
+    children.push(
+      audioMixLayer("recaudio", i.rec.url, i.rec.duration, duration, pieces.map((pc) => ({ a: pc.a, b: pc.b, speed: pc.speed, at: pc.at })), Math.max(0, Math.min(1, i.rec.level ?? 1))),
+    );
+  }
+
   const cam = i.camera;
-  const timing = cam ? cameraTiming(i.range, cam.offset, cam.duration) : null;
-  if (cam && timing && (cam.style !== "off" || cam.voice)) {
+  if (cam && (cam.style !== "off" || cam.voice)) {
     const cutout = cam.style === "cutout" && !!cam.cutoutUrl;
     const style: CamStyle = cam.style === "off" || (cam.style === "cutout" && !cutout) ? "circle-ring" : cam.style;
     const b = cameraBubble(i.rect, style, cam.size, cam.at, { x: 0, y: 0, w: i.width, h: i.height });
@@ -243,25 +296,38 @@ export function buildScene(i: SceneInput): VideoJSON {
       cropSquare: true,
       shadow: !cutout,
       ring: style.endsWith("-ring"),
-      hold: true,
+      hold: pieces.length === 1,
       visible: cam.style !== "off",
-      audio: cam.voice,
+      audio: !i.segments && cam.voice,
     };
-    children.push({
-      id: "cam",
-      type: "video",
-      settings: {
-        enabled: true,
-        startTime: timing.startTime,
-        sourceStart: timing.sourceStart,
-        sourceDuration: timing.sourceDuration,
-        mediaDuration: cam.duration,
-        source: cutout ? cam.cutoutUrl! : cam.url,
-        melon: spec,
-      },
-      properties: { fit: "cover", mute: !cam.voice },
-      animations: [],
+    pieces.forEach((pc, k) => {
+      const timing = cameraTiming([pc.a, pc.b], cam.offset, cam.duration);
+      if (!timing) return;
+      children.push({
+        id: k === 0 ? "cam" : `cam#${k}`,
+        type: "video",
+        settings: {
+          enabled: true,
+          startTime: pc.at + timing.startTime / pc.speed,
+          sourceStart: timing.sourceStart,
+          sourceDuration: timing.sourceDuration,
+          ...(pc.speed !== 1 ? { speed: pc.speed } : {}),
+          mediaDuration: cam.duration,
+          source: cutout ? cam.cutoutUrl! : cam.url,
+          melon: spec,
+        },
+        properties: { fit: "cover", mute: !!i.segments || !cam.voice, ...(i.segments ? {} : pitchFor(pc.speed)) },
+        animations: [],
+      });
     });
+    if (i.segments && cam.voice) {
+      const ap: AudioPiece[] = [];
+      for (const pc of pieces) {
+        const t = cameraTiming([pc.a, pc.b], cam.offset, cam.duration);
+        if (t) ap.push({ a: t.sourceStart, b: t.sourceStart + t.sourceDuration, speed: pc.speed, at: pc.at + t.startTime / pc.speed });
+      }
+      children.push(audioMixLayer("camaudio", cam.url, cam.duration, duration, ap, 1));
+    }
   }
   if (i.canvases.overlay) children.push(canvasLayer("overlay", i.canvases.overlay, duration));
 
@@ -291,6 +357,8 @@ export interface InstantSaveState {
   out: { w: number; h: number };
   clip: { w: number; h: number; duration: number; alpha: boolean };
   trim: [number, number];
+  /** A middle cut or a speed change (beyond the plain trim). */
+  edited?: boolean;
   fps: number;
   cameraShown: boolean;
   voice: boolean;
@@ -310,6 +378,7 @@ export function canInstantSave(s: InstantSaveState): boolean {
     !s.cameraShown &&
     !s.voice &&
     !s.soundChanged &&
+    !s.edited &&
     s.annotations === 0 &&
     s.out.w === s.clip.w &&
     s.out.h === s.clip.h &&
@@ -349,7 +418,11 @@ export function sameShape(a: VideoJSON, b: VideoJSON): boolean {
       l.settings.source === m.settings.source &&
       l.settings.startTime === m.settings.startTime &&
       l.settings.sourceStart === m.settings.sourceStart &&
-      l.settings.sourceDuration === m.settings.sourceDuration
+      l.settings.sourceDuration === m.settings.sourceDuration &&
+      (l.settings.speed ?? 1) === (m.settings.speed ?? 1) &&
+      // A mixed-sound layer is built once from its pieces: different pieces need a reload.
+      JSON.stringify(l.settings.melon?.pieces ?? null) === JSON.stringify(m.settings.melon?.pieces ?? null) &&
+      l.settings.melon?.gain === m.settings.melon?.gain
     );
   });
 }

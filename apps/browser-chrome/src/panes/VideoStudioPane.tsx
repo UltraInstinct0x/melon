@@ -19,6 +19,24 @@ import { Icon, Segmented, Slider } from "@melon/ui";
 import { paneParams } from "./util.js";
 import { keys } from "./keyHints.js";
 import { downloadBlob, fileStamp } from "./save.js";
+import { Timeline, TIMELINE_CSS, fmtShort } from "./VideoTimeline.js";
+import {
+  hasEdits,
+  indexAt,
+  initialSegs,
+  kept,
+  keptDuration,
+  outTimeAll,
+  setCut,
+  setSpeed,
+  splitAt,
+  srcTimeAll,
+  totalDurationAll,
+  trimBounds,
+  trimEnd,
+  trimStart,
+  type Seg,
+} from "./videoSegments.js";
 import {
   computeGeo,
   hasGlassBackdrop,
@@ -181,7 +199,17 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const [firstFrame, setFirstFrame] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [cur, setCur] = useState(0);
-  const [trim, setTrim] = useState<[number, number]>([0, 0]);
+  // The edit: the recording cut into pieces, each kept or cut, each at its own speed (videoSegments.ts).
+  const [segs, setSegs] = useState<Seg[]>([]);
+  const segsRef = useRef<Seg[]>(segs);
+  segsRef.current = segs;
+  /** A time inside the piece picked on the timeline. */
+  const [selT, setSelT] = useState<number | null>(null);
+  const trim = useMemo(() => trimBounds(segs), [segs]);
+  const keptLen = keptDuration(segs);
+  const edited = hasEdits(segs);
+  /** The playhead in source seconds, readable inside callbacks. */
+  const curRef = useRef(0);
   const ready = clip != null;
   const duration = clip?.duration ?? 0;
 
@@ -262,7 +290,8 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         (c) => {
           if (!alive) return vf().releaseClip(clipUrl);
           setClip(c);
-          setTrim([0, c.duration]);
+          setSegs(initialSegs(c.duration));
+          setSelT(null);
         },
         () => alive && setLoadError(true),
       );
@@ -434,6 +463,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       parts: { bg: string | null; glass: string | null; overlay: string | null },
       range: [number, number],
       background: string,
+      segments?: Seg[],
     ) => {
       const k = size.w / g.w;
       return buildScene({
@@ -442,6 +472,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         fps,
         background,
         range,
+        segments,
         rec: { url: clipUrl!, duration, alpha: stacked, sound: withSystem, level: sysGain },
         rect: { x: g.imgX * k, y: g.imgY * k, w: sw * k, h: sh * k },
         radius: g.clip ? g.radius * k : 0,
@@ -516,6 +547,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       { bg: "p:bg", glass: statics.glass ? "p:glass" : null, overlay: "p:overlay" },
       [0, duration],
       "transparent",
+      segs.length ? segs : undefined,
     );
     showChain.current = showChain.current.then(async () => {
       if (seq !== showSeq.current || previewRef.current !== p) return; // superseded
@@ -525,6 +557,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       m.setSceneCanvas("p:overlay", statics.overlay!);
       try {
         await p.show(json);
+        if (segsRef.current.length) await p.dom.seek(frameAtSrc(curRef.current));
         setFirstFrame(true);
         setShownAnnotations(anns);
       } catch {
@@ -532,35 +565,52 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       }
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [statics, sceneFor, pv.w, pv.h, duration, loadTick]);
+  }, [statics, sceneFor, pv.w, pv.h, duration, loadTick, segs]);
 
-  // Frame → playhead (throttled while playing: the whole inspector needn't re-render 60×/s), and loop the trim.
-  const trimRef = useRef(trim);
-  trimRef.current = trim;
+  // The preview plays every piece back to back at its own speed (a cut piece too, so it can still be looked at); frames
+  // and source seconds convert through the pieces. Playback skips the cut ones and loops over the kept stretch.
+  const frameAtSrc = (t: number) => {
+    const list = segsRef.current;
+    const total = totalDurationAll(list) || duration;
+    return Math.max(0, Math.min(sceneFrames(total, fps) - 1, Math.round(outTimeAll(list, t) * fps)));
+  };
+  /** Where playback should resume from `t`: itself, or the next kept piece when `t` is cut or past the end. */
+  const playableFrom = (t: number): number => {
+    const list = segsRef.current;
+    const [a, b] = trimBounds(list);
+    if (t < a || t >= b - 1 / fps) return a;
+    const i = indexAt(list, t);
+    if (list[i]?.cut) return list.slice(i + 1).find((x) => !x.cut)?.a ?? a;
+    return t;
+  };
+  const setPlayhead = (t: number) => {
+    curRef.current = t;
+    setCur(t);
+  };
   useEffect(() => {
     const p = previewRef.current;
     if (!p) return;
     let lastUi = 0;
     p.dom.onFrame = (f) => {
       const now = performance.now();
-      const t = f / fps;
+      const t = srcTimeAll(segsRef.current, f / fps);
       if (p.dom.playing) {
-        const [a, b] = trimRef.current;
-        if (t >= b - 0.5 / fps) {
-          void p.dom.seek(Math.round(a * fps));
+        const next = playableFrom(t);
+        if (Math.abs(next - t) > 1e-6) {
+          void p.dom.seek(frameAtSrc(next));
           return;
         }
         if (now - lastUi < 66) return;
       }
       lastUi = now;
-      setCur(t);
+      setPlayhead(t);
     };
     return () => {
       p.dom.onFrame = null;
     };
-  }, [ready, fps, firstFrame]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, fps, firstFrame, duration]);
 
-  const frameAt = (t: number) => Math.max(0, Math.min(sceneFrames(duration, fps) - 1, Math.round(t * fps)));
   const stopPlayback = () => {
     const p = previewRef.current;
     if (p?.dom.playing) {
@@ -576,9 +626,10 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       stopPlayback();
       return;
     }
-    const t = Math.max(0, p.dom.currentFrame) / fps;
+    const t = curRef.current;
     const start = async () => {
-      if (t < trim[0] || t >= trim[1] - 1 / fps) await p.dom.seek(frameAt(trim[0]));
+      const from = playableFrom(t);
+      if (from !== t) await p.dom.seek(frameAtSrc(from));
       setPlaying(true);
       await p.dom.play();
       setPlaying(p.dom.playing);
@@ -589,8 +640,34 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
     const p = previewRef.current;
     if (!p) return;
     if (p.dom.playing) stopPlayback();
-    setCur(t);
-    void p.dom.seek(frameAt(t));
+    setPlayhead(t);
+    void p.dom.seek(frameAtSrc(t));
+  };
+
+  // Editing the pieces. Playback stops first (the preview scene is rebuilt from the pieces).
+  const edit = (next: Seg[], pick?: number | null) => {
+    if (next === segsRef.current) return;
+    stopPlayback();
+    segsRef.current = next;
+    setSegs(next);
+    if (pick !== undefined) setSelT(pick);
+  };
+  const splitHere = () => {
+    const t = curRef.current;
+    const next = splitAt(segsRef.current, t);
+    edit(next, next === segsRef.current ? undefined : t + 0.02);
+  };
+  const cutPiece = (i: number, cut: boolean) => edit(setCut(segsRef.current, i, cut));
+  const speedPiece = (i: number, speed: number) => edit(setSpeed(segsRef.current, i, speed));
+  const trimStartTo = (t: number) => {
+    edit(trimStart(segsRef.current, t));
+    const [a] = trimBounds(segsRef.current);
+    if (curRef.current < a) seek(a);
+  };
+  const trimEndTo = (t: number) => {
+    edit(trimEnd(segsRef.current, t));
+    const [, b] = trimBounds(segsRef.current);
+    if (curRef.current > b) seek(b);
   };
   // A voice toggle mid-playback: restart so the new mix plays.
   useEffect(() => {
@@ -712,6 +789,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       out,
       clip: { w: clip.w, h: clip.h, duration: clip.duration, alpha: stacked },
       trim,
+      edited,
       fps,
       cameraShown,
       voice: !!cam && withVoice,
@@ -758,6 +836,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         },
         [trim[0], Math.max(trim[1], trim[0] + 1 / fps)],
         "#000000",
+        kept(segsRef.current),
       );
       const t0 = performance.now();
       let lastUi = 0;
@@ -786,8 +865,16 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   const cancelExport = () => cancelRef.current?.();
 
   // Keyboard: Space play/pause, ⌘Z/⇧⌘Z, ⌘S export, Escape cancels an export, tool letters.
-  const keyRef = useRef({ togglePlay, doUndo, doRedo, save, cancelExport, pickTool, exporting, tool });
-  keyRef.current = { togglePlay, doUndo, doRedo, save, cancelExport, pickTool, exporting, tool };
+  const keyRef = useRef({ togglePlay, doUndo, doRedo, save, cancelExport, pickTool, exporting, tool, splitHere, cutSelected: () => {} });
+  keyRef.current = {
+    togglePlay, doUndo, doRedo, save, cancelExport, pickTool, exporting, tool, splitHere,
+    cutSelected: () => {
+      if (selT == null) return;
+      const i = indexAt(segsRef.current, selT);
+      const s = segsRef.current[i];
+      if (s) cutPiece(i, !s.cut);
+    },
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const r = keyRef.current;
@@ -815,6 +902,16 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
         return;
       }
       if (e.key === "Escape" && r.tool !== "none") r.pickTool("none");
+      if (k === "s") {
+        e.preventDefault();
+        r.splitHere();
+        return;
+      }
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        r.cutSelected();
+        return;
+      }
       const t = TOOLS.find((x) => x.key?.toLowerCase() === k);
       if (t) r.pickTool(r.tool === t.id ? "none" : t.id);
     };
@@ -824,11 +921,10 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
 
   const clear = isTransparentBg(style.bg);
   const showSkeleton = !loadError && (!ready || !firstFrame);
-  const trimLen = Math.max(0, trim[1] - trim[0]);
 
   return (
     <div className="sx-root">
-      <style>{STUDIO_CSS + EDITOR_CONTROLS_CSS + VIDEO_CSS}</style>
+      <style>{STUDIO_CSS + EDITOR_CONTROLS_CSS + VIDEO_CSS + TIMELINE_CSS}</style>
       <StudioBar
         tools={TOOLS}
         tool={tool}
@@ -979,7 +1075,7 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
             <div className="vx-trimnote">
               {instant
                 ? `Saves the original recording (${fmtDuration(duration)}) as is.`
-                : `Exports ${fmtDuration(trimLen)} (${fmtMs(trim[0])} – ${fmtMs(trim[1])}) at ${fps} fps.`}
+                : `Exports ${fmtDuration(keptLen)}${keptLen < duration - 0.05 ? ` of ${fmtDuration(duration)}` : ""} at ${fps} fps.`}
             </div>
           </Section>
         </aside>
@@ -988,17 +1084,20 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
       <Timeline
         duration={duration}
         cur={cur}
-        trim={trim}
+        segs={segs}
+        selT={selT}
         playing={playing}
         filmstrip={filmstrip}
         disabled={exporting || !ready}
+        outDuration={keptLen}
         onTogglePlay={togglePlay}
         onSeek={seek}
-        onTrim={(t) => {
-          setTrim(t);
-          // Keep the playhead inside the new range.
-          if (cur < t[0] || cur > t[1]) seek(Math.min(Math.max(cur, t[0]), t[1]));
-        }}
+        onSelect={setSelT}
+        onTrimStart={trimStartTo}
+        onTrimEnd={trimEndTo}
+        onSplit={splitHere}
+        onSpeed={speedPiece}
+        onCut={cutPiece}
       />
       <Toast toast={toast} />
     </div>
@@ -1039,92 +1138,6 @@ function ExportCard({
             Cancel
           </button>
         </div>
-      </div>
-    </div>
-  );
-}
-
-/** Premium bottom timeline: filmstrip track, draggable trim handles, a live playhead, play/pause and a
- * centisecond timecode. Scrubbing stays inside the trimmed range. */
-function Timeline({
-  duration,
-  cur,
-  trim,
-  playing,
-  filmstrip,
-  disabled,
-  onTogglePlay,
-  onSeek,
-  onTrim,
-}: {
-  duration: number;
-  cur: number;
-  trim: [number, number];
-  playing: boolean;
-  filmstrip: string | null;
-  disabled?: boolean;
-  onTogglePlay: () => void;
-  onSeek: (t: number) => void;
-  onTrim: (t: [number, number]) => void;
-}): ReactNode {
-  const trackRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<null | "start" | "end" | "scrub">(null);
-  const dur = duration || 1;
-  const pct = (t: number) => `${Math.max(0, Math.min(100, (t / dur) * 100))}%`;
-  const timeAt = (clientX: number): number => {
-    const r = trackRef.current!.getBoundingClientRect();
-    return Math.min(1, Math.max(0, (clientX - r.left) / r.width)) * dur;
-  };
-  const apply = (mode: "start" | "end" | "scrub", t: number) => {
-    if (mode === "start") onTrim([Math.min(t, trim[1] - 0.1), trim[1]]);
-    else if (mode === "end") onTrim([trim[0], Math.max(t, trim[0] + 0.1)]);
-    else onSeek(Math.min(Math.max(t, trim[0]), trim[1]));
-  };
-  const down = (mode: "start" | "end" | "scrub") => (e: React.PointerEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
-    dragRef.current = mode;
-    apply(mode, timeAt(e.clientX));
-  };
-  const onMove = (e: React.PointerEvent) => {
-    if (dragRef.current) apply(dragRef.current, timeAt(e.clientX));
-  };
-  const onUp = () => {
-    dragRef.current = null;
-  };
-  const selW = `${Math.max(0, ((trim[1] - trim[0]) / dur) * 100)}%`;
-
-  return (
-    <div className="vid-timeline" aria-disabled={disabled || undefined}>
-      <button
-        className="vid-play"
-        onClick={onTogglePlay}
-        title={playing ? "Pause (Space)" : "Play (Space)"}
-        disabled={disabled}
-      >
-        <Icon name={playing ? "stop" : "play"} filled size={14} />
-      </button>
-      <span className="vid-tc">
-        {fmtMs(cur)}
-        <span className="vid-tc-dim"> / {fmtMs(dur)}</span>
-      </span>
-      <div className="vid-track" ref={trackRef} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={onUp}>
-        <div
-          className="vid-strip"
-          style={filmstrip ? { backgroundImage: `url(${filmstrip})` } : undefined}
-          onPointerDown={down("scrub")}
-        />
-        <div className="vid-dim" style={{ left: 0, width: pct(trim[0]) }} />
-        <div className="vid-dim" style={{ left: pct(trim[1]), right: 0 }} />
-        <div className="vid-sel" style={{ left: pct(trim[0]), width: selW }} />
-        <div className="vid-handle" style={{ left: pct(trim[0]) }} onPointerDown={down("start")}>
-          <span />
-        </div>
-        <div className="vid-handle" style={{ left: pct(trim[1]) }} onPointerDown={down("end")}>
-          <span />
-        </div>
-        <div className="vid-playhead" style={{ left: pct(cur) }} />
       </div>
     </div>
   );
@@ -1194,34 +1207,7 @@ function CamStylePicker(props: {
 }
 
 /** m:ss.cs timecode (centiseconds) for the timeline. */
-function fmtMs(t: number): string {
-  if (!isFinite(t) || t < 0) t = 0;
-  const m = Math.floor(t / 60);
-  const s = Math.floor(t % 60);
-  const cs = Math.floor((t * 100) % 100);
-  return `${m}:${String(s).padStart(2, "0")}.${String(cs).padStart(2, "0")}`;
-}
-
 const VIDEO_CSS = `
-/* Timeline */
-.vid-timeline{display:flex;align-items:center;gap:12px;padding:10px 14px;background:var(--bg-panel);border-top:1px solid var(--border-subtle)}
-.vid-timeline[aria-disabled]{opacity:.5;pointer-events:none}
-.vid-play{flex:none;width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:10px;background:var(--accent-grad);color:var(--on-accent);cursor:pointer;box-shadow:var(--shadow-sm);transition:filter var(--dur) var(--ease),transform var(--dur) var(--ease)}
-.vid-play:hover{filter:brightness(1.08)}
-.vid-play:active{transform:scale(.95)}
-.vid-play:focus-visible{outline:none;box-shadow:var(--ring)}
-.vid-tc{flex:none;font:600 12px/1 var(--font-mono);color:var(--text);min-width:120px;font-variant-numeric:tabular-nums}
-.vid-tc-dim{color:var(--text-faint)}
-.vid-track{position:relative;flex:1;height:52px;border-radius:10px;overflow:hidden;cursor:pointer;background:var(--bg-sunken);border:1px solid var(--border)}
-.vid-strip{position:absolute;inset:0;background-size:cover;background-position:center;background-repeat:no-repeat}
-.vid-dim{position:absolute;top:0;bottom:0;background:color-mix(in srgb,var(--bg-sunken) 72%,transparent);pointer-events:none}
-.vid-sel{position:absolute;top:0;bottom:0;pointer-events:none;border:2px solid var(--accent);border-radius:9px}
-.vid-handle{position:absolute;top:0;bottom:0;width:14px;margin-left:-7px;display:grid;place-items:center;cursor:ew-resize;z-index:3}
-.vid-handle span{display:block;width:6px;height:56%;border-radius:3px;background:var(--accent);box-shadow:var(--shadow-sm)}
-.vid-handle:hover span{filter:brightness(1.15)}
-.vid-playhead{position:absolute;top:-2px;bottom:-2px;width:2px;margin-left:-1px;background:var(--text);pointer-events:none;box-shadow:0 0 0 1px color-mix(in srgb,var(--bg) 60%,transparent);z-index:4}
-.vid-playhead::before{content:"";position:absolute;top:-1px;left:-4px;width:10px;height:6px;border-radius:2px;background:var(--text)}
-
 /* The player (VideoFlow's DOM renderer) and the drawing layer over it */
 .vx-player{position:absolute;inset:0;border-radius:inherit;overflow:hidden}
 .vx-draw{position:absolute;inset:0}

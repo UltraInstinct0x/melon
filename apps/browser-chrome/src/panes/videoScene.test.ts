@@ -188,4 +188,34 @@ describe("instant save", () => {
     expect(canInstantSave(s({ out: { w: 1280, h: 720 } }))).toBe(false);
     expect(canInstantSave(s({ clip: { w: 2560, h: 1440, duration: 12, alpha: true } }))).toBe(false);
   });
+
+describe("scene from pieces", () => {
+  const segs = [
+    { a: 0, b: 2, speed: 1, cut: false },
+    { a: 2, b: 6, speed: 2, cut: false },
+    { a: 6, b: 10, speed: 1, cut: false },
+  ];
+  it("lays the pieces back to back, each at its speed with the voice's pitch kept", () => {
+    const j = buildScene(base({ segments: segs }));
+    expect(j.duration).toBeCloseTo(2 + 2 + 4);
+    const recs = kids(base({ segments: segs })).filter((l) => l.id.startsWith("rec"));
+    expect(recs.map((l) => l.id)).toEqual(["rec", "rec#1", "rec#2"]);
+    expect(recs[1]!.settings).toMatchObject({ startTime: 2, sourceStart: 2, sourceDuration: 4, speed: 2 });
+    expect(recs[1]!.properties.pitch).toBeCloseTo(0.5);
+    expect(recs[0]!.settings.speed).toBeUndefined();
+    expect(recs[2]!.settings.startTime).toBeCloseTo(4);
+  });
+  it("cuts the camera along with the recording", () => {
+    const cam = { url: "/clip/c", offset: 0, duration: 10, style: "circle-ring" as const, size: 0.25, at: { x: 0.1, y: 0.9 }, voice: true };
+    const c = kids(base({ segments: segs, camera: cam })).filter((l) => l.id.startsWith("cam"));
+    expect(c).toHaveLength(3);
+    expect(c[1]!.settings).toMatchObject({ startTime: 2, sourceStart: 2, sourceDuration: 4, speed: 2 });
+  });
+  it("a changed speed is a new shape (the preview reloads), a same-speed patch is not", () => {
+    const a = buildScene(base({ segments: segs }));
+    const b = buildScene(base({ segments: [segs[0]!, { ...segs[1]!, speed: 4 }, segs[2]!] }));
+    expect(sameShape(a, b)).toBe(false);
+    expect(sameShape(a, buildScene(base({ segments: segs })))).toBe(true);
+  });
+});
 });
