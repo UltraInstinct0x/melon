@@ -5,7 +5,7 @@ export default defineConfig({
   server: {
     port: 5199,
     strictPort: true,
-    proxy: { "/clip": { target: "http://127.0.0.1:8767", rewrite: (p) => p.replace("/clip/", "/") + ".mp4" } },
+    proxy: { "/models": { target: "http://127.0.0.1:8768", rewrite: (p) => p.replace(/^\/models\/([^/]+)\//, "/$1/1/") }, "/clip": { target: "http://127.0.0.1:8767", rewrite: (p) => p.replace("/clip/", "/") + ".mp4" } },
   },
-  optimizeDeps: { entries: ["bench/videoBench.html", "bench/paneTest.html"] },
+  optimizeDeps: { entries: ["bench/videoBench.html", "bench/paneTest.html", "bench/ocrTest.html"] },
 });
