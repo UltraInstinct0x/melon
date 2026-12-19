@@ -76,7 +76,9 @@ export function mapClaudeMessage(raw: unknown, st: ClaudeMapState = { where: loc
   switch (msg.type) {
     case "rate_limit_event": {
       const i = msg.rate_limit_info;
-      if (i) out.push({ t: "rate_limit", status: i.status, window: i.rateLimitType, resetsAt: i.resetsAt ? i.resetsAt * 1000 : undefined, utilization: i.utilization });
+      const windows = claudeStreamWindows(i);
+      if (windows.length) for (const w of windows) out.push({ t: "rate_limit", status: w.status, window: w.window, resetsAt: w.resetsAt, utilization: w.used });
+      else if (i) out.push({ t: "rate_limit", status: i.status, window: i.rateLimitType, resetsAt: i.resetsAt ? i.resetsAt * 1000 : undefined, utilization: i.utilization });
       if (i?.status === "rejected" && i.resetsAt) st.resetsAt = i.resetsAt * 1000;
       break;
     }
@@ -200,6 +202,38 @@ export function claudePlanLimits(raw: unknown): AgentEvent[] {
       ...(Number.isFinite(reset) ? { resetsAt: reset } : {}),
     });
   }
+  return out;
+}
+
+/** One plan window a `rate_limit_event` reports: `used` is 0–1. */
+export interface ClaudeStreamWindow {
+  window: string;
+  used: number;
+  status: "allowed" | "allowed_warning" | "rejected";
+  resetsAt?: number;
+}
+
+/**
+ * The windows in a stream `rate_limit_event`. Claude Code puts the numbers under `unifiedWindows.<window>.utilization`
+ * (0–1, with each window's own `status` and `resetsAt` in seconds); the top level only names the window that matters
+ * most and, on current builds, has no `utilization` at all. Older builds had it there, so that still counts.
+ */
+export function claudeStreamWindows(info: unknown): ClaudeStreamWindow[] {
+  const i = (info ?? {}) as {
+    status?: ClaudeStreamWindow["status"];
+    rateLimitType?: string;
+    resetsAt?: number;
+    utilization?: number;
+    unifiedWindows?: Record<string, { utilization?: number; resetsAt?: number; status?: ClaudeStreamWindow["status"] } | null>;
+  };
+  const out: ClaudeStreamWindow[] = [];
+  for (const [window, w] of Object.entries(i.unifiedWindows ?? {})) {
+    if (!w || typeof w.utilization !== "number" || !Number.isFinite(w.utilization)) continue;
+    const used = Math.max(0, w.utilization);
+    out.push({ window, used, status: w.status ?? i.status ?? (used >= 1 ? "rejected" : used >= 0.8 ? "allowed_warning" : "allowed"), ...(w.resetsAt ? { resetsAt: w.resetsAt * 1000 } : {}) });
+  }
+  if (!out.length && i.rateLimitType && i.status && typeof i.utilization === "number")
+    out.push({ window: i.rateLimitType, used: i.utilization, status: i.status, ...(i.resetsAt ? { resetsAt: i.resetsAt * 1000 } : {}) });
   return out;
 }
 

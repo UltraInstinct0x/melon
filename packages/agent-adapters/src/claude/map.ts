@@ -12,6 +12,7 @@
  */
 import type { AgentFailure, AgentImage, ItemPayload, ItemStatus, ItemType, ProviderEvent, SlashCommand, TodoStep } from "@melon/types";
 import { failureMessage } from "../failure.js";
+import { claudeStreamWindows } from "../claude.js";
 import { splitResultImages } from "../util.js";
 import { partialFields, type PartialField } from "./partialJson.js";
 
@@ -317,10 +318,10 @@ export class ClaudeMapper {
         break;
       }
       case "rate_limit_event": {
-        const i = m.rate_limit_info as { status?: "allowed" | "allowed_warning" | "rejected"; rateLimitType?: string; resetsAt?: number; utilization?: number } | undefined;
+        const i = m.rate_limit_info as { status?: string; resetsAt?: number } | undefined;
         if (i?.status === "rejected" && i.resetsAt) this.resetsAt = i.resetsAt * 1000;
-        if (i?.status && i.rateLimitType && typeof i.utilization === "number")
-          out.push({ t: "limits", limit: { window: i.rateLimitType, used: i.utilization, status: i.status, at: Date.now(), ...(i.resetsAt ? { resetsAt: i.resetsAt * 1000 } : {}) } });
+        for (const w of claudeStreamWindows(i))
+          out.push({ t: "limits", limit: { window: w.window, used: w.used, status: w.status, at: Date.now(), ...(w.resetsAt ? { resetsAt: w.resetsAt } : {}) } });
         break;
       }
       case "auth_status":

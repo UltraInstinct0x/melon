@@ -38,6 +38,7 @@ import {
   RemoteCodexAdapter,
   readCodexLimits,
   readClaudeLimits,
+  readClaudeLimitsFromReply,
   resolveModel,
 } from "@melon/agent-adapters";
 import { RpcError } from "@melon/rpc-protocol";
@@ -234,11 +235,20 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
   // starts a short probe: Claude Code's init handshake, then its /usage data. One at a time, and not more often than 60 s.
   let claudeUsageProbe: Promise<void> | null = null;
   let claudeProbedAt = 0;
+  let claudeReplyProbedAt = 0;
   const refreshClaudeUsage = (force = false): Promise<void> => {
     if (claudeUsageProbe) return claudeUsageProbe;
     if (!force && Date.now() - claudeProbedAt < 60_000) return Promise.resolve();
     claudeProbedAt = Date.now();
-    return (claudeUsageProbe = readClaudeLimits({ ...process.env, ...agentEnvSecrets(ctx.config.home) })
+    const env = { ...process.env, ...agentEnvSecrets(ctx.config.home) };
+    // The /usage call, and when Claude won't answer it (a setup-token login) one tiny reply's rate-limit event.
+    return (claudeUsageProbe = readClaudeLimits(env)
+      .then((events) => {
+        // A real (if tiny) request: only on a manual refresh, or at most every 10 minutes for a session that opens with nothing known.
+        if (events.length || (!force && Date.now() - claudeReplyProbedAt < 600_000)) return events;
+        claudeReplyProbedAt = Date.now();
+        return readClaudeLimitsFromReply(env);
+      })
       .then((events) => {
         for (const e of events) if (e.t === "rate_limit") notePlanLimit("claude", e);
       })

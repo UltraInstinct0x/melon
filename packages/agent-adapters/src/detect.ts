@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createRequire } from "node:module";
 import type { AgentEvent, ModelInfo, ProviderHealth } from "@melon/types";
-import { claudePlanLimits } from "./claude.js";
+import { claudePlanLimits, claudeStreamWindows } from "./claude.js";
 import { CodexRpcClient } from "./codexRpc.js";
 import { executableName, which } from "./util.js";
 
@@ -274,14 +274,63 @@ export async function readClaudeLimits(env: NodeJS.ProcessEnv = process.env, tim
     });
     await q.initializationResult();
     const read = q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
-    if (typeof read !== "function") return [];
-    return claudePlanLimits(await read.call(q, { skipBehaviors: true }));
+    if (typeof read === "function") {
+      const events = claudePlanLimits(await read.call(q, { skipBehaviors: true }).catch(() => null));
+      if (events.length) return events;
+    }
+    return [];
   } catch {
     return [];
   } finally {
     clearTimeout(timer);
     abort.abort();
   }
+}
+
+/**
+ * The plan's windows from one tiny real request. Claude Code only answers `/usage` for a full login: with a
+ * `CLAUDE_CODE_OAUTH_TOKEN` (a `claude setup-token`) it says the limits are unavailable. Every reply still carries them
+ * as a `rate_limit_event`, so the fallback asks the cheapest model for one word and reads that. A few tokens, a fresh
+ * session each time and nothing kept on disk.
+ */
+export async function readClaudeLimitsFromReply(env: NodeJS.ProcessEnv = process.env, timeoutMs = 40_000): Promise<AgentEvent[]> {
+  const binary = await findClaudeBinary();
+  if (!binary) return [];
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  const out: AgentEvent[] = [];
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const mod: any = await import("@anthropic-ai/claude-agent-sdk");
+    const q = mod.query({
+      prompt: "Reply with the single word ok.",
+      options: {
+        abortController: abort,
+        pathToClaudeCodeExecutable: binary,
+        env: await withClaudeToken({ ...process.env, ...env }),
+        settingSources: ["user"],
+        settings: { disableAllHooks: true },
+        model: "haiku",
+        maxTurns: 1,
+        mcpServers: {},
+        allowedTools: [],
+        persistSession: false,
+      },
+    });
+    for await (const m of q) {
+      if (m?.type === "rate_limit_event") {
+        for (const w of claudeStreamWindows(m.rate_limit_info))
+          out.push({ t: "rate_limit", status: w.status, window: w.window, utilization: w.used, ...(w.resetsAt ? { resetsAt: w.resetsAt } : {}) });
+      }
+      if (m?.type === "result") break;
+    }
+  } catch {
+    // signed out, offline, a model the plan lacks: nothing to show
+  } finally {
+    clearTimeout(timer);
+    abort.abort();
+  }
+  return out;
 }
 
 export async function probeClaude(env: NodeJS.ProcessEnv = process.env): Promise<ProbeResult> {

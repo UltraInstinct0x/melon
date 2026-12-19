@@ -50,3 +50,14 @@ test("rate_limit_event becomes a rate_limit event", () => {
   const evs = mapClaudeMessage({ type: "rate_limit_event", rate_limit_info: { status: "rejected", rateLimitType: "five_hour", resetsAt: 1000, utilization: 1 } });
   assert.deepEqual(evs, [{ t: "rate_limit", status: "rejected", window: "five_hour", resetsAt: 1_000_000, utilization: 1 }]);
 });
+
+test("a current rate_limit_event carries its numbers under unifiedWindows", () => {
+  const evs = mapClaudeMessage({
+    type: "rate_limit_event",
+    rate_limit_info: { status: "allowed", resetsAt: 1798156800, rateLimitType: "seven_day", unifiedWindows: { seven_day: { utilization: 0.27, resetsAt: 1798156800, status: "allowed" }, five_hour: { utilization: 0.9, resetsAt: 1798000000, status: "allowed_warning" } } },
+  });
+  assert.deepEqual(evs, [
+    { t: "rate_limit", status: "allowed", window: "seven_day", resetsAt: 1798156800000, utilization: 0.27 },
+    { t: "rate_limit", status: "allowed_warning", window: "five_hour", resetsAt: 1798000000000, utilization: 0.9 },
+  ]);
+});
