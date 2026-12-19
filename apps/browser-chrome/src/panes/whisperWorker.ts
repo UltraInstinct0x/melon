@@ -12,6 +12,7 @@ export interface WhisperWord {
 }
 export type ToWorker = { type: "run"; origin: string; audio: Float32Array; language: string | null };
 export type FromWorker =
+  | { type: "ready" }
   | { type: "status"; text: string }
   | { type: "progress"; done: number; total: number }
   | { type: "done"; words: WhisperWord[]; language: string | null }
@@ -22,12 +23,23 @@ let pipe: Promise<AutomaticSpeechRecognitionPipeline> | null = null;
 
 async function load(origin: string): Promise<AutomaticSpeechRecognitionPipeline> {
   const tf = await import("@huggingface/transformers");
-  // The Core's /models route plays the part of the model hub (same paths), so the files come through the "remote" path.
+  // The Core's /models route plays the part of the model hub. The library only fetches http(s) URLs itself, and the
+  // page's own scheme (melon://) isn't one, so every file is handed over through a custom "cache" that fetches it.
+  const host = `${origin}/models/`;
   tf.env.allowRemoteModels = true;
   tf.env.allowLocalModels = false;
-  tf.env.remoteHost = `${origin}/models/`;
+  tf.env.remoteHost = host;
   tf.env.remotePathTemplate = "{model}/";
   tf.env.useBrowserCache = false;
+  tf.env.useCustomCache = true;
+  tf.env.customCache = {
+    match: async (key: string) => {
+      if (!key.startsWith(host)) return undefined;
+      const r = await fetch(key);
+      return r.ok ? r : undefined;
+    },
+    put: async () => {},
+  };
   const wasm = tf.env.backends.onnx.wasm!;
   wasm.wasmPaths = { mjs: `${origin}/models/whisper-base/ort/ort-wasm-simd-threaded.mjs`, wasm: `${origin}/models/whisper-base/ort/ort-wasm-simd-threaded.wasm` };
   wasm.numThreads = 1;

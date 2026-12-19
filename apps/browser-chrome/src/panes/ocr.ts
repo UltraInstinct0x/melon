@@ -16,7 +16,6 @@ async function getWorker(): Promise<Worker> {
     langPath: `${base}/lang`,
     gzip: true,
     cacheMethod: "none",
-    workerBlobURL: false,
   });
 }
 

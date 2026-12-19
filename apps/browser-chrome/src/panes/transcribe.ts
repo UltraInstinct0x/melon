@@ -1,6 +1,7 @@
 /**
  * Turning a recording's sound into timed words (Whisper in a worker). `audioOf` reads a file's sound as 16 kHz mono.
  */
+import whisperWorkerUrl from "./whisperWorker.ts?worker&url";
 import type { FromWorker, ToWorker, WhisperWord } from "./whisperWorker.js";
 
 export type { WhisperWord };
@@ -30,8 +31,12 @@ export function transcribe(
   opts: { language?: string | null; onStatus?: (s: string) => void; onProgress?: (done: number, total: number) => void; signal?: AbortSignal },
 ): Promise<WhisperWord[]> {
   worker?.terminate();
-  const w = (worker = new Worker(new URL("./whisperWorker.ts", import.meta.url), { type: "module" }));
-  return new Promise((resolve, reject) => {
+  // The page's own scheme (melon://) can't serve a worker's main script, so the worker starts from a tiny blob that
+  // imports the real one (a blob worker can fetch and import from the page's origin).
+  const entry = new URL(whisperWorkerUrl, location.href).href;
+  const boot = URL.createObjectURL(new Blob([`await import(${JSON.stringify(entry)}); postMessage({ type: "ready" });`], { type: "text/javascript" }));
+  const w = (worker = new Worker(boot, { type: "module" }));
+  return new Promise<WhisperWord[]>((resolve, reject) => {
     const stop = () => {
       w.terminate();
       if (worker === w) worker = null;
@@ -42,7 +47,10 @@ export function transcribe(
     });
     w.onmessage = (ev: MessageEvent<FromWorker>) => {
       const m = ev.data;
-      if (m.type === "status") opts.onStatus?.(m.text);
+      if (m.type === "ready") {
+        const msg: ToWorker = { type: "run", origin: location.origin, audio, language: opts.language ?? null };
+        w.postMessage(msg, [audio.buffer]);
+      } else if (m.type === "status") opts.onStatus?.(m.text);
       else if (m.type === "progress") opts.onProgress?.(m.done, m.total);
       else if (m.type === "done") {
         stop();
@@ -56,7 +64,5 @@ export function transcribe(
       stop();
       reject(new Error(e.message || "The speech model failed to start."));
     };
-    const msg: ToWorker = { type: "run", origin: location.origin, audio, language: opts.language ?? null };
-    w.postMessage(msg, [audio.buffer]);
-  });
+  }).finally(() => URL.revokeObjectURL(boot));
 }
