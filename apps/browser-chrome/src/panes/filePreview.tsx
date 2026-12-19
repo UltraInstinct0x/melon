@@ -391,7 +391,10 @@ export function TextPreview({
       const full = resolveFromFile(src, path);
       if (!spaceId || !full) continue;
       void readLocalImage(client, spaceId, full).then((url) => {
-        if (url) img.src = url;
+        if (url) {
+          img.src = url;
+          img.dataset.path = full;
+        }
         else {
           img.alt = img.alt || full;
           img.title = `Not found: ${full}`;
@@ -428,6 +431,7 @@ export function MediaPreview({
   dataBase64,
   blob,
   name,
+  path,
   size,
   actions,
 }: {
@@ -437,6 +441,8 @@ export function MediaPreview({
   dataBase64?: string;
   blob?: Blob;
   name: string;
+  /** The file's path in the Space (what "Copy Image Path" gives). */
+  path?: string;
   size?: number;
   actions?: ReactNode;
 }): ReactNode {
@@ -452,6 +458,7 @@ export function MediaPreview({
         <img
           src={url}
           alt={name}
+          data-path={path}
           onLoad={(e) => setDims(`${e.currentTarget.naturalWidth} × ${e.currentTarget.naturalHeight}`)}
         />
         <div className="ed-media-meta">{[dims, formatBytes(size)].filter(Boolean).join(" · ")}</div>

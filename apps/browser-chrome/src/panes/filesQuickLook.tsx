@@ -197,6 +197,7 @@ function PreviewStage({
                 mime={preview.mime}
                 blob={preview.blob}
                 name={entry.name}
+                path={entry.path}
                 size={preview.size}
               />
             ) : preview.t === "text" ? (

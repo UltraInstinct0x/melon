@@ -1,6 +1,6 @@
 /**
  * Right-click on any image in a tool pane (agent messages and attachments, the lightbox, file previews, rendered
- * Markdown): Copy Image, Save Image As…, Copy Image Address. One document-level listener, so every pane gets it; a
+ * Markdown): Copy Image, Save Image As…, and Copy Image Path (files) or Address (web images). One document-level listener, so every pane gets it; a
  * pane that handles the click itself (the Files preview) calls preventDefault first and is left alone.
  */
 import { nativeMenu, type MenuItem } from "./nativeMenu.js";
@@ -86,11 +86,13 @@ async function onContextMenu(ev: MouseEvent): Promise<void> {
   if (!img || !(img.currentSrc || img.src) || !img.complete) return;
   ev.preventDefault();
   const src = img.currentSrc || img.src;
+  // A file in the Space has a path; a picture on the web has an address; an agent's image has neither.
+  const path = img.dataset.path;
   const remote = /^https?:/i.test(src);
   const items: MenuItem[] = [
     { id: "copy", label: "Copy Image" },
     { id: "save", label: "Save Image As…" },
-    ...(remote ? [{ id: "addr", label: "Copy Image Address" } as MenuItem] : []),
+    ...(path ? [{ id: "path", label: "Copy Image Path" } as MenuItem] : remote ? [{ id: "addr", label: "Copy Image Address" } as MenuItem] : []),
   ];
   const pick = await nativeMenu(items, ev.clientX, ev.clientY);
   try {
@@ -98,7 +100,8 @@ async function onContextMenu(ev: MouseEvent): Promise<void> {
     else if (pick === "save") {
       const blob = await imageBlob(img);
       save(blob, fileName(img, blob));
-    } else if (pick === "addr") await navigator.clipboard.writeText(src);
+    } else if (pick === "path" && path) await navigator.clipboard.writeText(path);
+    else if (pick === "addr") await navigator.clipboard.writeText(src);
   } catch (err) {
     console.warn("image menu failed", err);
     window.alert(`Couldn't ${pick === "save" ? "save" : "copy"} the image: ${err instanceof Error ? err.message : String(err)}`);

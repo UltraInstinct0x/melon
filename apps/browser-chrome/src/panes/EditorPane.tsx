@@ -811,6 +811,7 @@ export function EditorPane(props: IDockviewPanelProps): ReactNode {
             mime={media.mime}
             blob={media.blob}
             name={filename}
+            path={path}
             size={media.size}
             actions={
               <div style={{ display: "flex", gap: 6 }}>
