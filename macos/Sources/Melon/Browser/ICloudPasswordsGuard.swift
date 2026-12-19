@@ -27,6 +27,20 @@ final class ICloudPasswordsGuard {
         return ents["com.apple.developer.web-browser.public-key-credential"] as? Bool == true
     }()
 
+    private var providerAt = Date.distantPast
+    private var providerValue = false
+    /// Whether the iCloud Passwords extension is installed and on in a build Apple's helper accepts: it offers the
+    /// passwords itself, in a popover in the page. Melon's own macOS suggestion must then stay out of its way: it takes
+    /// the keyboard focus from the page's field, the page sees the field lose focus and the popover closes at once.
+    var offersPasswords: Bool {
+        guard Self.entitled, let engine = EngineBridge.shared.engine else { return false }
+        if Date().timeIntervalSince(providerAt) < 5 { return providerValue }
+        providerAt = Date()
+        let ext = engine.listExtensions().first { $0["id"] as? String == Self.extensionId }
+        providerValue = ext != nil && (ext?["enabled"] as? Bool ?? true)
+        return providerValue
+    }
+
     /// Check now, and whenever the installed extensions change.
     func start() {
         guard !started, EngineBridge.shared.engine != nil else { return }
