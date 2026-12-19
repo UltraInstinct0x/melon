@@ -5,7 +5,20 @@ import Observation
 struct SiteSetting: Codable, Equatable {
     var zoom: Double?
     var desktop: Bool?
-    var isEmpty: Bool { (zoom == nil || zoom == 1) && desktop != true }
+    /// What the person decided for the camera, microphone and motion sensors (`SitePermission.rawValue` → allowed).
+    var permissions: [String: Bool]?
+    var isEmpty: Bool { (zoom == nil || zoom == 1) && desktop != true && (permissions ?? [:]).isEmpty }
+}
+
+/// The sensors a website can ask for. WebKit prompts for each on every visit; Melon asks once and remembers (per site).
+enum SitePermission: String, CaseIterable {
+    case camera, microphone, motion
+    var title: String {
+        switch self { case .camera: "Camera"; case .microphone: "Microphone"; case .motion: "Motion & Orientation" }
+    }
+    var symbol: String {
+        switch self { case .camera: "camera"; case .microphone: "mic"; case .motion: "gyroscope" }
+    }
 }
 
 /// Per-site choices, kept on the phone by host (`www.` dropped), in their own file beside the phone's settings.
@@ -29,6 +42,16 @@ final class SiteSettings {
     func setting(for url: URL?) -> SiteSetting { Self.key(url).flatMap { byHost[$0] } ?? SiteSetting() }
     func zoom(for url: URL?) -> Double { setting(for: url).zoom ?? 1 }
     func desktop(for url: URL?) -> Bool { setting(for: url).desktop ?? false }
+
+    /// nil = not decided yet (ask).
+    func permission(_ p: SitePermission, for url: URL?) -> Bool? { setting(for: url).permissions?[p.rawValue] }
+    func setPermission(_ p: SitePermission, _ allowed: Bool?, for url: URL?) {
+        update(url) {
+            var m = $0.permissions ?? [:]
+            m[p.rawValue] = allowed
+            $0.permissions = m.isEmpty ? nil : m
+        }
+    }
 
     func setZoom(_ z: Double, for url: URL?) { update(url) { $0.zoom = abs(z - 1) < 0.001 ? nil : z } }
     func setDesktop(_ on: Bool, for url: URL?) { update(url) { $0.desktop = on ? true : nil } }

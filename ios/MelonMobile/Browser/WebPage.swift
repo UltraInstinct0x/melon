@@ -375,27 +375,60 @@ extension WebPage: WKUIDelegate {
         return nil
     }
 
-    /// A site asking for the camera or microphone gets WebKit's own per-site prompt. When the person has turned either off
-    /// for Melon in iOS Settings, that prompt could only lead to a silent failure: say so, with the way to turn it on.
+    /// A site asking for the camera, microphone or motion sensors: Melon asks once (Don't Allow / Allow Once / Always Allow)
+    /// and remembers the answer per site (Site Settings), then makes sure iOS itself lets Melon use the hardware. When the
+    /// person has turned it off for Melon in iOS Settings, say so with the way to turn it on instead of failing silently.
     func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
                  initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
-        let needed: [(AVMediaType, String)] = switch type {
-        case .camera: [(.video, "Camera")]
-        case .microphone: [(.audio, "Microphone")]
-        case .cameraAndMicrophone: [(.video, "Camera"), (.audio, "Microphone")]
+        let needed: [SitePermission] = switch type {
+        case .camera: [.camera]
+        case .microphone: [.microphone]
+        case .cameraAndMicrophone: [.camera, .microphone]
         @unknown default: []
         }
-        let off = needed.filter { [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: $0.0)) }.map(\.1)
-        guard off.isEmpty else {
-            JSDialogs.turnedOffInSettings(off, host: origin.host)
-            return .deny
-        }
-        return .prompt
+        return await decide(needed, origin: origin)
     }
 
     func webView(_ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo) async -> WKPermissionDecision {
-        .prompt
+        await decide([.motion], origin: origin)
+    }
+
+    private func decide(_ needed: [SitePermission], origin: WKSecurityOrigin) async -> WKPermissionDecision {
+        guard !needed.isEmpty else { return .deny }
+        let url = webView.url ?? URL(string: "\(origin.protocol)://\(origin.host)")
+        let host = origin.host
+        let settings = SiteSettings.shared
+        let remember = !ref.isPrivate
+        let saved = needed.map { settings.permission($0, for: url) }
+        if saved.contains(false) { return .deny }
+        if saved.contains(nil) {
+            let pending = zip(needed, saved).filter { $0.1 == nil }.map(\.0)
+            switch await JSDialogs.sitePermission(pending, host: host) {
+            case .deny:
+                if remember { pending.forEach { settings.setPermission($0, false, for: url) } }
+                return .deny
+            case .once: break
+            case .always:
+                if remember { pending.forEach { settings.setPermission($0, true, for: url) } }
+            }
+        }
+        // iOS's own switch (camera/microphone): ask once when undecided, explain when it's off.
+        var off: [String] = []
+        for p in needed {
+            let media: AVMediaType
+            switch p { case .camera: media = .video; case .microphone: media = .audio; case .motion: continue }
+            switch AVCaptureDevice.authorizationStatus(for: media) {
+            case .authorized: break
+            case .notDetermined: if await AVCaptureDevice.requestAccess(for: media) == false { off.append(p.title) }
+            default: off.append(p.title)
+            }
+        }
+        guard off.isEmpty else {
+            JSDialogs.turnedOffInSettings(off, host: host)
+            return .deny
+        }
+        return .grant
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
@@ -452,6 +485,24 @@ enum JSDialogs {
             a.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in c.resume(returning: nil) })
             a.addAction(UIAlertAction(title: "OK", style: .default) { [weak a] _ in c.resume(returning: a?.textFields?.first?.text ?? "") })
             guard present(a) else { c.resume(returning: nil); return }
+        }
+    }
+
+    enum SiteChoice { case deny, once, always }
+
+    /// "host would like to use your Camera and Microphone": the one prompt Melon shows (and remembers) per site.
+    static func sitePermission(_ what: [SitePermission], host: String) async -> SiteChoice {
+        let names = what.map(\.title).joined(separator: " and ")
+        return await withCheckedContinuation { (c: CheckedContinuation<SiteChoice, Never>) in
+            let a = UIAlertController(title: "\"\(host)\" Would Like to Use Your \(names)",
+                                      message: "Always Allow remembers this for the site. You can change it later in the page's Site Settings.",
+                                      preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "Don't Allow", style: .cancel) { _ in c.resume(returning: .deny) })
+            a.addAction(UIAlertAction(title: "Allow Once", style: .default) { _ in c.resume(returning: .once) })
+            let always = UIAlertAction(title: "Always Allow", style: .default) { _ in c.resume(returning: .always) }
+            a.addAction(always)
+            a.preferredAction = always
+            guard present(a) else { c.resume(returning: .deny); return }
         }
     }
 

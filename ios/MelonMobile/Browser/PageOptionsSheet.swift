@@ -195,6 +195,20 @@ struct SiteSettingsView: View {
                 Text("Melon remembers these for every page of \(host).")
             }
             Section {
+                ForEach(SitePermission.allCases, id: \.self) { p in
+                    Picker(selection: Binding(
+                        get: { SiteSettings.shared.permission(p, for: page.url).map { $0 ? 1 : 0 } ?? -1 },
+                        set: { SiteSettings.shared.setPermission(p, $0 < 0 ? nil : $0 == 1, for: page.url) }
+                    )) {
+                        Text("Ask").tag(-1); Text("Allow").tag(1); Text("Don't Allow").tag(0)
+                    } label: { Label(p.title, systemImage: p.symbol) }
+                }
+            } header: {
+                Text("Permissions")
+            } footer: {
+                Text("Camera, microphone and motion sensors for \(host). Location is asked by iOS itself.")
+            }
+            Section {
                 Button("Reset to Default") {
                     SiteSettings.shared.reset(page.url)
                     page.setZoom(1)
