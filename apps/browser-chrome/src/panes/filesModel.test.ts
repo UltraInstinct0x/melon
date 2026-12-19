@@ -70,6 +70,8 @@ describe("paths", () => {
   });
   it("keeps only the top of each selected subtree", () => {
     expect(topLevelPaths(["a", "a/b", "a/b/c", "d/e"])).toEqual(["a", "d/e"]);
+    expect(topLevelPaths(["/Users/x/a", "/Users/x/a/b", "/tmp/f"])).toEqual(["/Users/x/a", "/tmp/f"]); // absolute paths used to loop forever
+    expect(topLevelPaths(["~/a", "~/a/b", "C:/d/e"])).toEqual(["~/a", "C:/d/e"]);
   });
   it("refuses moves onto itself, into its subtree, or to where it already is", () => {
     expect(canMoveInto("a", "a")).toBe(false);

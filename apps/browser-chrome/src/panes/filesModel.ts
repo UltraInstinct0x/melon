@@ -98,7 +98,13 @@ export function remapPaths(paths: Iterable<string>, from: string, to: string): S
 export function topLevelPaths(paths: string[]): string[] {
   const set = new Set(paths);
   return paths.filter((p) => {
-    for (let d = parentOf(p); d !== "."; d = parentOf(d)) if (set.has(d)) return false;
+    // A root ("/", "~", "C:/") is its own parent: stop there, or an absolute path never leaves the loop.
+    for (let d = parentOf(p); ; ) {
+      if (set.has(d)) return false;
+      const up = parentOf(d);
+      if (d === "." || up === d) break;
+      d = up;
+    }
     return true;
   });
 }
