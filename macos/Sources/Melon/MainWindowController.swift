@@ -2272,6 +2272,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private var htmlFullscreenActive = false
+    /// The tab whose page is full screen: closing it or leaving it takes the window out of full screen too.
+    private var htmlFullscreenTab: UUID?
     private var htmlFullscreenSidebarWasCollapsed = false
     /// True when the video put the window into full screen, so leaving the video should leave it too.
     /// A window that was already full screen stays full screen when the video exits.
@@ -2281,6 +2283,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func enterHTMLFullscreen() {
         guard !htmlFullscreenActive else { return }
         htmlFullscreenActive = true
+        htmlFullscreenTab = browser.activeTabId
         htmlFullscreenSidebarWasCollapsed = sidebarItem?.isCollapsed ?? false
         sidebarItem?.animator().isCollapsed = true
         // Make the page's content card fill the window edge-to-edge (no header/inset) so the fullscreen
@@ -2292,6 +2295,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private func exitHTMLFullscreen() {
         guard htmlFullscreenActive else { return }
         htmlFullscreenActive = false
+        htmlFullscreenTab = nil
         browser.hostView?.setHTMLFullscreen(nil)
         if htmlFullscreenOwnsWindow, window?.styleMask.contains(.fullScreen) == true { window?.toggleFullScreen(nil) }
         htmlFullscreenOwnsWindow = false
@@ -2700,6 +2704,15 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         page(enter, gesture: true)
         step(3) { state("A page full screen (expect 1)"); page(exit, gesture: false)
             step(3) { state("A page left (expect 0)")
+                // Closing the tab that is full screen must end it (--melon-test-fullscreen-close).
+                if CommandLine.arguments.contains("--melon-test-fullscreen-close") {
+                    page(enter, gesture: true)
+                    step(3) { state("C page full screen (expect 1)")
+                        if let id = self.browser.activeTabId { self.browser.closeTab(id, force: true) }
+                        step(3) { state("C tab closed (expect 0)") }
+                    }
+                    return
+                }
                 self.window?.toggleFullScreen(nil)
                 step(3) { state("B window full screen (expect 1)"); page(enter, gesture: true)
                     step(3) { state("B page full screen (expect 1)"); page(exit, gesture: false)
@@ -2874,6 +2887,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private func bind() {
+        // A page's full screen ends with its tab: a closed tab never tells the engine to leave it (its page is gone), and a
+        // tab switched away from must not keep the whole window full screen with another page in it.
+        Publishers.Merge(browser.$activeTabId.map { _ in () }, browser.$tabs.map { _ in () })
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] in
+                guard let self, self.htmlFullscreenActive, let id = self.htmlFullscreenTab else { return }
+                let closed = !self.browser.tabs.contains { $0.id == id }
+                guard closed || self.browser.activeTabId != id else { return }
+                if !closed { self.browser.host(for: id)?.evaluateJS("document.fullscreenElement ? document.exitFullscreen() : 0") { _ in } }
+                self.exitHTMLFullscreen()
+            }
+            .store(in: &cancellables)
         // Agent badges: a run whose tab is on screen in the key window is seen; its turn ending there leaves no dot.
         AgentBadges.shared.visibleProviders[ObjectIdentifier(self)] = { [weak self] in self?.visibleAgentRuns() ?? [] }
         Publishers.Merge3(browser.$activeTabId.map { _ in () }, browser.$paneOrder.map { _ in () }, browser.$tabs.map { _ in () })
