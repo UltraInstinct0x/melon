@@ -32,6 +32,8 @@ export interface ThreadInternal {
   forkFrom?: { threadId: string; nativeId: string; atNativeId?: string };
   /** The legacy agent_events of this run still have to be folded into turns and items. */
   legacyBackfill?: "pending" | "done";
+  /** The person gave this session access to Melon's MCP server (browser + session control). Off unless set. */
+  melonMcp?: boolean;
   /** Events up to here may have been pruned: a replay from before it gets a snapshot. */
   prunedThrough?: number;
   /** The last turn was cut off (Core restart, provider died): resume with CLAUDE_CODE_RESUME_INTERRUPTED_TURN. */

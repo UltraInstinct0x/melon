@@ -1010,6 +1010,18 @@ export const agentsModule = (ctx: CoreContext, opts: AgentsModuleOptions = {}): 
         await service.orch.execute({ type: "thread.configure", commandId: commandIdOf(params as { commandId?: unknown }), threadId: runId, effort }, callerOf(params));
       },
 
+      // Melon's MCP server (browser + session control) for one session: off unless the person turns it on. The provider
+      // process got (or didn't get) it when it started, so an idle one is closed and the next message restarts it.
+      "agents.getMelonMcp": async ({ runId }) => ({ enabled: service.store.getThread(runId)?.internal?.melonMcp === true }),
+
+      "agents.setMelonMcp": async ({ runId, enabled }) => {
+        const t = service.store.getThread(runId);
+        if (!t) throw new RpcError("not_found", "That session is no longer available.");
+        if (!!t.internal?.melonMcp === !!enabled) return;
+        service.store.patchInternal(runId, (i) => ({ ...i, melonMcp: !!enabled }));
+        if (service.registry.has(runId) && !t.activeTurnId) service.registry.forceClose(runId);
+      },
+
       "agents.setPermission": async (params) => {
         const { runId, mode } = params;
         if (!service.store.hasThread(runId)) return;

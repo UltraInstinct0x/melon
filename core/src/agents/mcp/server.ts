@@ -336,6 +336,7 @@ export class McpHub {
     if (process.env.MELON_AGENTS_MCP === "0") return null;
     const t = spec.thread;
     if (t.internal?.host) return null; // the provider runs on another machine
+    if (!(t as { internal?: { melonMcp?: boolean } }).internal?.melonMcp) return null; // off unless the person turned it on for this session
     if (t.provider === "claude")
       return { session: { name: MCP_SERVER_NAME, sdkServer: this.sdkServerFor(t.threadId), newSdkServer: () => this.sdkServerFor(t.threadId) }, close: () => {} };
     if (t.provider !== "codex" && t.provider !== "mock") return null;

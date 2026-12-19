@@ -797,6 +797,17 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   const [composerMode, setComposerMode] = useState<"rich" | "plain">(() => (lsGet("melon.agent.composer") === "plain" ? "plain" : "rich"));
   useEffect(() => lsSet("melon.agent.composer", composerMode), [composerMode]);
   /** While a turn runs, Enter steers (the default, as in T3) or queues; ⌘Enter does the other (T3 followUpBehavior). */
+  // Melon's MCP server (browser + session control) for the open session: off unless turned on here.
+  const [melonMcp, setMelonMcp] = useState(false);
+  useEffect(() => {
+    setMelonMcp(false);
+    if (!activeRun || creating) return;
+    let live = true;
+    void client.call("agents.getMelonMcp", { runId: activeRun }).then((r) => live && setMelonMcp(!!r?.enabled), () => {});
+    return () => {
+      live = false;
+    };
+  }, [client, activeRun, creating]);
   const [followUp, setFollowUp] = useState<"queue" | "steer">(() => (lsGet("melon.agent.followUp") === "queue" ? "queue" : "steer"));
   useEffect(() => lsSet("melon.agent.followUp", followUp), [followUp]);
 
@@ -2520,6 +2531,23 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                       {followUp === m && <LineIcon name="check" size={13} />}
                     </button>
                   ))}
+                  {activeRun && !creating && (current?.adapter === "claude" || current?.adapter === "codex") && (
+                    <button
+                      className="mln-pop__item ag-pop__row"
+                      role="menuitemcheckbox"
+                      aria-checked={melonMcp}
+                      title="Let this agent use Melon's browser tabs and manage other sessions (MCP). Off by default; it follows this session's permission mode."
+                      onClick={() => {
+                        const next = !melonMcp;
+                        setMelonMcp(next);
+                        setMenuOpen(null);
+                        void client.call("agents.setMelonMcp", { runId: activeRun, enabled: next }).catch(() => setMelonMcp(!next));
+                      }}
+                    >
+                      <span className="ag-pop__title">Browser access (MCP)</span>
+                      <span className={`ag-switch ${melonMcp ? "is-on" : ""}`} aria-hidden />
+                    </button>
+                  )}
                   <button
                     className="mln-pop__item ag-pop__row"
                     role="menuitemcheckbox"

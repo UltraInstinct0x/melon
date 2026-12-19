@@ -1,6 +1,6 @@
 # Browser control over MCP
 
-Agents (Claude Code, Codex, Cursor, Melon's own sessions — anything that speaks MCP) can use Melon's browser through
+Agents (Claude Code, Codex, Cursor, Melon's own sessions once you turn on "Browser access (MCP)" in a session's ⋯ menu — it is off by default — anything that speaks MCP) can use Melon's browser through
 the same MCP server that already lists and launches agent sessions (docs/AGENT-SESSIONS.md §14). Connecting is the
 same: add the `melon-mcp` bridge to the agent, and allow it in the card Melon shows (or give it a token in
 Settings ▸ Agents). The browser tools show up next to the `melon_*` ones.

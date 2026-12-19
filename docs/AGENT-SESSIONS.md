@@ -790,6 +790,7 @@ the existing FailureCard, plus Continue. If it dies while the runtime is idle, i
   - Codex `config.toml`: `[mcp_servers.melon] command = "<bundle>/melon-mcp"`
   - Settings ▸ Agents ▸ **Connect Claude Code / Codex to Melon** shows the command, or writes the config after the user
     confirms.
+- **Off by default per session.** A Melon session gets none of this unless the person turns on "Browser access (MCP)" in that session's ⋯ menu (`agents.setMelonMcp`, stored as `internal.melonMcp`; an idle provider process is closed so the next message restarts it with the server). `MELON_AGENTS_MCP=0` still disables it everywhere.
 - **Melon's own Claude agents:** an in-process `createSdkMcpServer({name: "melon", tools})` passed in `mcpServers`, bound
   to the calling thread. No bridge, no token.
 - **Melon's own Codex agents:** the stdio bridge with `MELON_MCP_TOKEN` set per provider session. It's revoked when the

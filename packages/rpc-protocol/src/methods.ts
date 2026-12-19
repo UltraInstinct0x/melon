@@ -333,6 +333,8 @@ export interface RpcMethods {
   "agents.queued": { params: { runId: AgentRunId; id: string; action: "remove" | "steer" }; result: void };
   "agents.setModel": { params: { runId: AgentRunId; model: string }; result: void };
   "agents.setPermission": { params: { runId: AgentRunId; mode: string }; result: void };
+  "agents.getMelonMcp": { params: { runId: AgentRunId }; result: { enabled: boolean } };
+  "agents.setMelonMcp": { params: { runId: AgentRunId; enabled: boolean }; result: void };
   "agents.setEffort": { params: { runId: AgentRunId; effort: string }; result: void };
 
   // ── agent threads (docs/AGENT-SESSIONS.md; a thread's id is its run id) ─────────────────────────────────────
