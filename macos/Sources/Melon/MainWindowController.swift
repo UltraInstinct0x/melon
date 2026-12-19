@@ -14,6 +14,8 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     let history = HistoryStore()
     let session = SessionStore()
     private var keyMonitor: Any?
+    private var spaceSwipeMonitor: Any?
+    private var spaceSwipe = (active: false, fired: false, travel: CGFloat(0))
     private let commandBar = CommandBarController()
     let littleArc = LittleArcController()
     /// A Little Melon peek is open over this window.
@@ -2978,6 +2980,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         // verified in-app). So every browser-chrome shortcut is driven from this local key monitor —
         // which DOES fire — returning nil to consume the event so the focused web view doesn't also
         // see it. Text-editing shortcuts (⌘C/V/X/A/Z) are deliberately left to the web view / field.
+        installSpaceSwipe()
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             guard let self else { return event }
             // Releasing ⌃ while the ⌃Tab switcher is open commits the highlighted tab (⌘Tab-style). Handled
@@ -3548,6 +3551,33 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     @objc func nextSpaceCommand(_ sender: Any?) { stepSpace(1) }
     @objc func previousSpaceCommand(_ sender: Any?) { stepSpace(-1) }
     @objc func goToSpaceNumberCommand(_ sender: NSMenuItem) { selectSpace(number: sender.tag) }
+
+    /// Two fingers swiped sideways on the sidebar change Space, as in Arc: swiping right goes to the previous Space, left to the
+    /// next. One step per swipe; the sidebar's own slide animation shows it. A mostly vertical swipe is the tab list's scroll.
+    private func installSpaceSwipe() {
+        guard spaceSwipeMonitor == nil else { return }
+        spaceSwipeMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+            guard let self, e.hasPreciseScrollingDeltas, let window = self.window, e.window === window, !self.isPrivate else { return e }
+            if e.phase == .mayBegin { return e }
+            if e.phase == .began {
+                let v = self.sidebarItem.viewController.view
+                let inSidebar = v.window === window && !v.isHiddenOrHasHiddenAncestor && v.convert(v.bounds, to: nil).contains(e.locationInWindow)
+                self.spaceSwipe = (inSidebar && abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY), false, 0)
+            }
+            // The swipe's momentum belongs to it as well.
+            guard self.spaceSwipe.active else { return e }
+            if e.phase == .changed || e.phase == .began, !self.spaceSwipe.fired {
+                self.spaceSwipe.travel += e.scrollingDeltaX
+                if abs(self.spaceSwipe.travel) > 70 {
+                    self.spaceSwipe.fired = true
+                    self.stepSpace(self.spaceSwipe.travel > 0 ? -1 : 1)
+                }
+            }
+            if e.phase == .ended || e.phase == .cancelled { if e.momentumPhase == [] { self.spaceSwipe.active = false } }
+            if e.momentumPhase == .ended { self.spaceSwipe.active = false }
+            return nil
+        }
+    }
 
     /// ⌥⌘→ / ⌥⌘←, as in Arc: the Space beside the current one in the switcher (stops at either end).
     @discardableResult
