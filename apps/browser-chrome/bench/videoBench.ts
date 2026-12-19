@@ -118,7 +118,7 @@ async function main() {
     height: out.h,
     fps: 30,
     background: "#000000",
-    range: [0, seconds],
+    range: [Number(q.get("start") ?? 0), seconds],
     rec: { url: screenUrl, duration: rec.duration, alpha: glass, sound: false },
     rect: { x: geo.imgX * k, y: geo.imgY * k, w: sw * k, h: sh * k },
     radius: geo.clip ? geo.radius * k : 0,

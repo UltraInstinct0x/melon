@@ -1,0 +1,42 @@
+// Dev-only: mounts the real Video Studio pane and drives its timeline like a user (drag the start handle, Export).
+import { createRoot } from "react-dom/client";
+import { VideoStudioPane } from "../src/panes/VideoStudioPane.js";
+
+const post = "http://127.0.0.1:8767";
+const tag = new URLSearchParams(location.search).get("tag") ?? "pane";
+const log2 = (s: string) => void fetch(`${post}/log2-${tag}.txt`, { method: "POST", body: s });
+const log = (s: string) => void fetch(`${post}/log-${tag}.txt`, { method: "POST", body: s });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const origCreate = URL.createObjectURL.bind(URL);
+let saved: Blob | null = null;
+URL.createObjectURL = (o: Blob | MediaSource) => {
+  if (o instanceof Blob && o.size > 10000) saved = o;
+  return origCreate(o as Blob);
+};
+createRoot(document.getElementById("root")!).render(<VideoStudioPane {...({ params: {}, api: {} } as any)} />);
+
+(async () => {
+  for (let i = 0; i < 100 && !document.querySelector(".vid-track"); i++) await sleep(200);
+  await sleep(4000);
+  const track = document.querySelector(".vid-track") as HTMLElement;
+  const handle = document.querySelectorAll(".vid-handle")[0] as HTMLElement;
+  const r = track.getBoundingClientRect();
+  const fire = (el: Element, type: string, x: number) =>
+    el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: r.top + 20, pointerId: 1, pointerType: "mouse", isPrimary: true }));
+  const hr = handle.getBoundingClientRect();
+  fire(handle, "pointerdown", hr.left + hr.width / 2);
+  fire(handle, "pointermove", r.left + r.width * 0.25);
+  fire(handle, "pointerup", r.left + r.width * 0.25);
+  await sleep(500);
+  const note = () => (document.querySelector(".vx-trimnote:last-of-type") as HTMLElement | null)?.textContent;
+  const notes = [...document.querySelectorAll(".vx-trimnote")].map((n) => n.textContent);
+  const btn = document.querySelector(".sx-act") as HTMLButtonElement;
+  log2(JSON.stringify({ notes, button: btn?.textContent, tc: document.querySelector(".vid-tc")?.textContent }));
+  saved = null;
+  btn.click();
+  for (let i = 0; i < 150 && !saved; i++) await sleep(300);
+  log(saved ? `saved ${(saved as Blob).size}` : "NO SAVE");
+  if (saved) await fetch(`${post}/video-${tag}.mp4`, { method: "POST", body: saved });
+  document.title = "DONE";
+})().catch((e) => log("ERR " + e));
+void note;

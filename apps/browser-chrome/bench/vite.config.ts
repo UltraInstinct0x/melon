@@ -1,7 +1,11 @@
 import { defineConfig } from "vite";
-// Dev-only: serves the export benchmark (bench/videoBench.html) with the studio's real modules.
+// Dev-only: serves the export benchmark (bench/videoBench.html) and the pane driver (bench/paneTest.html).
 export default defineConfig({
   root: ".",
-  server: { port: 5199, strictPort: true },
-  optimizeDeps: { entries: ["bench/videoBench.html"] },
+  server: {
+    port: 5199,
+    strictPort: true,
+    proxy: { "/clip": { target: "http://127.0.0.1:8767", rewrite: (p) => p.replace("/clip/", "/") + ".mp4" } },
+  },
+  optimizeDeps: { entries: ["bench/videoBench.html", "bench/paneTest.html"] },
 });
