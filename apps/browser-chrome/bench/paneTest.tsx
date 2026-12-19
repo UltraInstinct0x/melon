@@ -47,6 +47,76 @@ createRoot(document.getElementById("root")!).render(<VideoStudioPane {...({ para
     const rows = [...document.querySelectorAll(".vx-cap-in")].map((n) => (n as HTMLInputElement).value);
     const tiles = document.querySelectorAll(".vx-cap-tile").length;
     void fetch(`${post}/log3-${tag}.txt`, { method: "POST", body: JSON.stringify({ rows, tiles }) });
+  } else if (scn === "capdrag") {
+    const gen = [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("Generate captions")) as HTMLButtonElement;
+    gen.click();
+    for (let i = 0; i < 120 && !document.querySelector(".vx-cap"); i++) await sleep(500);
+    await sleep(800);
+    (document.querySelector(".vx-cap-t") as HTMLElement).click();
+    await sleep(1500);
+    const cv = document.querySelector(".vx-draw") as HTMLElement;
+    const c = cv.getBoundingClientRect();
+    const f2 = (type: string, fx: number, fy: number) => cv.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, clientX: c.left + c.width * fx, clientY: c.top + c.height * fy, pointerId: 1, pointerType: "mouse", isPrimary: true, button: 0, buttons: type === "pointerup" ? 0 : 1 }));
+    const grab = async (fx: number, fy: number, tx: number, ty: number) => {
+      f2("pointermove", fx, fy);
+      await sleep(100);
+      const cursor = cv.style.cursor;
+      f2("pointerdown", fx, fy);
+      await sleep(100);
+      f2("pointermove", (fx + tx) / 2, (fy + ty) / 2);
+      await sleep(100);
+      f2("pointermove", tx, ty);
+      await sleep(300);
+      f2("pointerup", tx, ty);
+      await sleep(500);
+      return { cursor, look: localStorage.getItem("melon.studio.captionLook") };
+    };
+    const r1 = await grab(0.5, 0.86, 0.3, 0.4);
+    const r2 = await grab(0.3, 0.4, 0.502, 0.503); // near the middle: pulled onto it
+    void fetch(`${post}/log3-${tag}.txt`, { method: "POST", body: JSON.stringify({ r1, r2 }) });
+    if (new URLSearchParams(location.search).get("hold") === "1") {
+      await sleep(120000);
+      return;
+    }
+    document.title = "DONE";
+    return;
+  } else if (scn === "play") {
+    // 12 s clip: split at 4 s and 8 s, cut the middle piece, play from the start and watch the playhead and the button.
+    await clickAt(4 / 12);
+    await key("s");
+    await clickAt(8 / 12);
+    await key("s");
+    await clickAt(6 / 12);
+    await key("Delete");
+    await clickAt(1 / 12);
+    // The speed menu of the first piece, and a zoomed timeline for the thumbnails.
+    const menuBtn = [...document.querySelectorAll(".vid-speedmenu .vid-tool")][0] as HTMLElement | undefined;
+    menuBtn?.click();
+    await sleep(300);
+    const items = [...document.querySelectorAll(".vid-speeditem")].map((n) => n.textContent);
+    (document.querySelectorAll(".vid-speeditem")[3] as HTMLElement | undefined)?.click(); // 1.5×
+    await sleep(500);
+    for (let i = 0; i < 5; i++) (document.querySelector('[aria-label="Zoom in"]') as HTMLElement).click();
+    await sleep(800);
+    const slots = document.querySelectorAll(".vid-strip span").length;
+    const tile = document.querySelector(".vid-strip span") as HTMLElement | null;
+    const tileSize = tile ? [tile.getBoundingClientRect().width, tile.getBoundingClientRect().height] : null;
+    await clickAt(0.001);
+    await sleep(500);
+    const play = document.querySelector(".vid-play") as HTMLElement;
+    play.click();
+    const samples: string[] = [];
+    for (let i = 0; i < 40; i++) {
+      await sleep(250);
+      samples.push(`${document.querySelector(".vid-tc")?.textContent?.split("/")[0]?.trim()}|${play.getAttribute("title")}`);
+    }
+    void fetch(`${post}/log3-${tag}.txt`, { method: "POST", body: JSON.stringify({ items, slots, tileSize, samples }) });
+    if (new URLSearchParams(location.search).get("hold") === "1") {
+      await sleep(120000);
+      return;
+    }
+    document.title = "DONE";
+    return;
   } else if (scn === "hide") {
     await key("b");
     const cv = document.querySelector(".vx-draw") as HTMLElement;
@@ -68,8 +138,9 @@ createRoot(document.getElementById("root")!).render(<VideoStudioPane {...({ para
     await clickAt(8 / 12);
     await key("s");
     await clickAt(6 / 12);
-    const chip = [...document.querySelectorAll(".vid-chip")].find((c) => c.textContent === "2×") as HTMLElement;
-    chip.click();
+    (document.querySelector(".vid-speedmenu .vid-tool") as HTMLElement).click();
+    await sleep(300);
+    ([...document.querySelectorAll(".vid-speeditem")].find((c) => c.textContent?.startsWith("2×")) as HTMLElement).click();
     await sleep(900);
     await clickAt(10 / 12);
     await key("Delete");

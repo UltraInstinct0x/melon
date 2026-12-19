@@ -639,14 +639,26 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
           // stops and restarts playback, and the play() that was running reports "not playing" in between.
           if (!skipping.current) {
             skipping.current = true;
-            void p.dom
-              .seek(frameAtSrc(next))
-              .then(() => (p.dom.playing ? null : p.dom.play()))
-              .catch(() => {})
-              .finally(() => {
-                skipping.current = false;
-                setPlaying(p.dom.playing);
-              });
+            // What seek() does while playing (stop, draw the frame, play again), but after this frame's own drawing has
+            // finished (stopping in the middle of it let playback restart from the old frame and jump again at once),
+            // and without waiting for the play() that only returns when playback ends.
+            const gen = skipGen.current;
+            window.setTimeout(() => {
+              if (gen !== skipGen.current) return; // stopped meanwhile
+              p.dom.stop();
+              void p.dom
+                .renderFrame(frameAtSrc(next), true)
+                .then(() => {
+                  if (gen !== skipGen.current) return;
+                  void p.dom.play();
+                  skipping.current = false;
+                  setPlaying(true);
+                })
+                .catch(() => {
+                  skipping.current = false;
+                  setPlaying(false);
+                });
+            }, 0);
           }
           return;
         }
@@ -662,7 +674,10 @@ export function VideoStudioPane(props: IDockviewPanelProps): ReactNode {
   }, [ready, fps, firstFrame, duration]);
 
   const skipping = useRef(false);
+  const skipGen = useRef(0);
   const stopPlayback = () => {
+    skipGen.current++;
+    skipping.current = false;
     const p = previewRef.current;
     if (p?.dom.playing) {
       p.dom.stop();
