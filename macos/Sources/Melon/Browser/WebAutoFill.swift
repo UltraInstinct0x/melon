@@ -107,9 +107,9 @@ final class WebAutoFill: NSObject {
         let children = Set((host.view.window?.childWindows ?? []).map(ObjectIdentifier.init))
         focusedField(in: host, force: false) { [weak self] field in
             guard let self, let field, let kind = field.kind, kind == .password || kind == .code, self.popover == nil, self.overlay == nil else { return }
-            // iCloud Passwords offers sign-ins in the page itself; the macOS suggestion would take the focus away from the field
-            // and close its popover (a verification code is still offered).
-            if kind == .password, ICloudPasswordsGuard.shared.offersPasswords { return }
+            // iCloud Passwords offers sign-ins and verification codes in the page itself; the macOS suggestion would take the
+            // focus away from the field and close its popover. (AutoFill ▸ Passwords… in the context menu still works.)
+            if ICloudPasswordsGuard.shared.offersPasswords { return }
             let page = field.href.components(separatedBy: "#")[0]
             if page != self.offeredPage { self.offeredPage = page; self.offered = [:] }
             if let at = self.offered[field.key], Date().timeIntervalSince(at) < 30 { return }
