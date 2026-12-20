@@ -640,6 +640,16 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
   async enrollOverSsh(): Promise<EnvironmentClient | null> {
     const ssh = this.routes().find((r) => r.kind === "ssh");
     if (!ssh || !this.canRepairOverSsh(ssh)) return null;
+    // Over SSH (the proof of owning the server) drop this device's limited row first: a server that predates the
+    // upgrade-on-sign-in rule would ignore the invitation for a device it already knows. The enrollment makes it new.
+    try {
+      const l = await this.remote(["auth", "devices", "--json"]);
+      const rows = l.code === 0 ? (JSON.parse(l.stdout.trim().split("\n").filter((x) => x.startsWith("[")).pop() ?? "[]") as { deviceId: string; publicKey: string; spaces?: string[]; revokedAt?: number }[]) : [];
+      const mine = rows.find((d) => d.publicKey === this.lc.device.publicKey && !d.revokedAt && d.spaces);
+      if (mine) await this.remote(["auth", "revoke", mine.deviceId]);
+    } catch (e) {
+      this.log("info", `couldn't look at this device's access on ${this.rec.name}: ${(e as Error).message}`);
+    }
     const inv = await this.repairOverSsh("this device only has access to some Spaces there");
     this.pendingInvite = inv;
     const old = this.client;
