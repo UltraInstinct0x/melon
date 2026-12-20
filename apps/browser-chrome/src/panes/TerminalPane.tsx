@@ -367,10 +367,11 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       // Taking the size back at once would fight a device that is being typed on right now: follow it until this
       // terminal is used again.
       foreignSize = p.cols !== term.cols || p.rows !== term.rows;
-      // A grid wider (or taller) than this window can show would run off the edge, unreadable: take the size back at
-      // once instead of following it. Only a smaller grid (a phone) is followed.
+      // A grid wider than this window can show would run off the edge, unreadable: take the size back at once instead
+      // of following it. A taller one is followed but pinned to the bottom (see .term-host), so the prompt and the
+      // newest output stay in view and only the oldest lines are cut off at the top.
       const fits = fit.proposeDimensions();
-      if (foreignSize && fits && (p.cols > fits.cols || p.rows > fits.rows)) {
+      if (foreignSize && fits && p.cols > fits.cols) {
         foreignSize = false;
         fit.fit();
         sendSize();
@@ -877,7 +878,7 @@ const CSS = `
 /* The fit addon measures the host's computed height, which includes padding under border-box: the padding has to live
    on the surface around the host. The right side is 2px + xterm's 10px scrollbar gutter, so text sits 12px from the edge. */
 .term-surface{position:relative;flex:1;min-height:0;padding:12px 2px 4px 12px;background:var(--bg)}
-.term-host{width:100%;height:100%;overflow:hidden}
+.term-host{width:100%;height:100%;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
 .term-host .xterm{height:100%}
 .term-connecting{position:absolute;top:14px;left:12px;display:flex;flex-direction:column;gap:9px;pointer-events:none;animation:term-fade .16s var(--ease) .18s both}
 .term-connecting__label{display:inline-flex;align-items:center;gap:7px;color:var(--text-muted);font-size:12px}
