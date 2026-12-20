@@ -880,7 +880,9 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
       })
       .catch((e: unknown) => {
         const n = platformsTry.current++;
-        if (n < 6) platformsRetry.current = setTimeout(loadPlatforms, Math.min(1000 * 2 ** n, 15_000));
+        // Refused for good (not just unreachable): no point retrying, say why right away.
+        const refused = (e as { code?: string })?.code === "permission_denied" || /can't add Spaces|not allowed for this device/.test(String((e as Error)?.message));
+        if (n < 6 && !refused) platformsRetry.current = setTimeout(loadPlatforms, Math.min(1000 * 2 ** n, 15_000));
         else {
           setPlatformsError(e instanceof Error ? e.message : String(e));
           setPlatformsLoaded(true);

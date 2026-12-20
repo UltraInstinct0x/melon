@@ -1737,7 +1737,14 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       byId(f.remoteSpaceId && !taken.has(f.remoteSpaceId) ? f.remoteSpaceId : undefined) ??
       byId(space.id) ??
       (copy && !f.remoteSpaceId && legacy.length === 1 ? legacy[0] : undefined);
-    const remote = existing ?? (await client.call<Space>("spaces.create", { id: space.id, name: space.name, folder: { path } }));
+    const remote =
+      existing ??
+      (await client.call<Space>("spaces.create", { id: space.id, name: space.name, folder: { path } }).catch((e) => {
+        // A device paired through a Space grant (a QR code) may only use the Spaces it was given: it can't add one.
+        if ((e as RpcError).code === "permission_denied")
+          throw new RpcError("permission_denied", `This device can't add Spaces to ${this.recs.get(envId)?.name ?? "that server"}: it was paired with access to specific Spaces only. Ask for "${space.name}" to be shared with this device, or pair it as an administrator.`);
+        throw e;
+      }));
     await this.ctx.store.updateSpace(space.id, { folder: { ...f, environmentId: envId, remoteSpaceId: remote.id } });
     this.reverse.set(`${envId}:${remote.id}`, space.id);
     return remote.id;
