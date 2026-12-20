@@ -52,6 +52,15 @@ inline constexpr char kWebStoreInjectionJS[] = R"JS(
         if (/^(add to chrome|add to melon|remove extension)$/i.test(tx) && tx.toLowerCase() !== targetLabel().toLowerCase())
           el.textContent = targetLabel();
       }
+      // The "Switch to Chrome?" card (Get Chrome / Don't use Chrome) is a Google frame over the top right of the page, on top of
+      // the install control; its text can't be read (another origin), so a small visible frame up there goes.
+      if (el.tagName === 'IFRAME') {
+        try {
+          var fr = el.getBoundingClientRect();
+          if (fr.width > 150 && fr.width < 560 && fr.height > 60 && fr.height < 360 && fr.top < 260 && fr.right > window.innerWidth - 640)
+            el.style.setProperty('display','none','important');
+        } catch(e){}
+      }
       var al = el.getAttribute && el.getAttribute('aria-label');
       if (al && /add to chrome/i.test(al)) el.setAttribute('aria-label', al.replace(/add to chrome/ig, targetLabel()));
       // Force-ENABLE the install control: CWS renders "Add to Chrome" but disables it for browsers it
