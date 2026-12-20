@@ -799,6 +799,19 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
   /** While a turn runs, Enter steers (the default, as in T3) or queues; ⌘Enter does the other (T3 followUpBehavior). */
   // Melon's MCP server (browser + session control) for the open session: off unless turned on here.
   const [melonMcp, setMelonMcp] = useState(false);
+  // The browser lives on this Mac: a Space on another machine (SSH host or Melon Server) runs its agents there, out of reach.
+  const [spaceRemote, setSpaceRemote] = useState(false);
+  useEffect(() => {
+    setSpaceRemote(false);
+    if (!spaceId) return;
+    let live = true;
+    void client
+      .call("spaces.get", { id: spaceId })
+      .then((sp) => live && setSpaceRemote(!!(sp?.folder?.ssh || sp?.folder?.environmentId)), () => {});
+    return () => {
+      live = false;
+    };
+  }, [client, spaceId]);
   useEffect(() => {
     setMelonMcp(false);
     if (!activeRun || creating) return;
@@ -2537,9 +2550,16 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                     <button
                       className="mln-pop__item ag-pop__row"
                       role="menuitemcheckbox"
-                      aria-checked={melonMcp}
-                      title="Let this agent use Melon's browser tabs and manage other sessions (MCP). Off by default; it follows this session's permission mode."
+                      aria-checked={spaceRemote ? false : melonMcp}
+                      aria-disabled={spaceRemote}
+                      style={spaceRemote ? { opacity: 0.5, cursor: "not-allowed" } : undefined}
+                      title={
+                        spaceRemote
+                          ? "Not available in a remote Space: this agent runs on another machine, which can't reach the browser tabs on this Mac."
+                          : "Let this agent use Melon's browser tabs and manage other sessions (MCP). Off by default; it follows this session's permission mode."
+                      }
                       onClick={() => {
+                        if (spaceRemote) return;
                         const next = !melonMcp;
                         setMelonMcp(next);
                         setMenuOpen(null);
@@ -2547,7 +2567,7 @@ export function AgentsPane(props: IDockviewPanelProps): ReactNode {
                       }}
                     >
                       <span className="ag-pop__title">Browser access (MCP)</span>
-                      <span className={`ag-switch ${melonMcp ? "is-on" : ""}`} aria-hidden />
+                      <span className={`ag-switch ${melonMcp && !spaceRemote ? "is-on" : ""}`} aria-hidden />
                     </button>
                   )}
                   <button
