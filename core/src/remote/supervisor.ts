@@ -1739,7 +1739,13 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
       (copy && !f.remoteSpaceId && legacy.length === 1 ? legacy[0] : undefined);
     const remote =
       existing ??
-      (await client.call<Space>("spaces.create", { id: space.id, name: space.name, folder: { path } }).catch((e) => {
+      (await client.call<Space>("spaces.create", { id: space.id, name: space.name, folder: { path } }).catch(async (e) => {
+        // Connected as a device with access to some Spaces only, but this Space is on an SSH host: sign in over SSH,
+        // which enrolls this device with full access, and try again.
+        if ((e as RpcError).code === "permission_denied" && space.folder?.ssh) {
+          const up = await this.link(envId).enrollOverSsh().catch(() => null);
+          if (up) return up.call<Space>("spaces.create", { id: space.id, name: space.name, folder: { path } });
+        }
         // A device paired through a Space grant (a QR code) may only use the Spaces it was given: it can't add one.
         if ((e as RpcError).code === "permission_denied")
           throw new RpcError("permission_denied", `This device can't add Spaces to ${this.recs.get(envId)?.name ?? "that server"}: it was paired with access to specific Spaces only. Ask for "${space.name}" to be shared with this device, or pair it as an administrator.`);

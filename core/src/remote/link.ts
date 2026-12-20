@@ -632,6 +632,25 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
     return j;
   }
 
+  /**
+   * This device is connected but only for some Spaces (it was paired or admitted that way), and the person asked for
+   * something only a credential holder may do. When the server is reachable over SSH, sign in there: it enrolls this
+   * device as a full one, and the session is made again with that.
+   */
+  async enrollOverSsh(): Promise<EnvironmentClient | null> {
+    const ssh = this.routes().find((r) => r.kind === "ssh");
+    if (!ssh || !this.canRepairOverSsh(ssh)) return null;
+    const inv = await this.repairOverSsh("this device only has access to some Spaces there");
+    this.pendingInvite = inv;
+    const old = this.client;
+    old?.close();
+    // The loop reconnects with the invitation; wait for the new session.
+    await new Promise((r) => setTimeout(r, 50));
+    this.start({ manual: true });
+    const c = await this.ready(60_000);
+    return c === old ? null : c;
+  }
+
   private async repairOverSsh(why: string): Promise<{ id: string; secret: Buffer }> {
     this.log("warn", `${why}; enrolling it again over SSH`);
     this.setStep("Pairing this device with the server");

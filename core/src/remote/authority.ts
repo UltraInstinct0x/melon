@@ -245,6 +245,12 @@ export class DeviceAuthority extends EventEmitter {
         known = this.o.db.prepare("SELECT * FROM devices WHERE id=?").get(live.id) as DeviceRow | undefined;
       }
     }
+    // A Space-restricted device that signed in over SSH (a bound, pre-approved invitation): the invitation is honored, so
+    // the SSH login upgrades it to a credential holder instead of leaving it with the few Spaces it was given.
+    if (live && h.invite && live.spaces !== null && basisOf(live) !== "ssh") {
+      const r = this.redeem(client, source);
+      if (r.kind === "welcome") return r;
+    }
     if (known && !known.revoked_at) {
       // Keep what the device says about itself current (name, platform, its keys); never its permissions.
       this.o.db
