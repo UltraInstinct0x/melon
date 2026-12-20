@@ -367,6 +367,15 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       // Taking the size back at once would fight a device that is being typed on right now: follow it until this
       // terminal is used again.
       foreignSize = p.cols !== term.cols || p.rows !== term.rows;
+      // A grid wider (or taller) than this window can show would run off the edge, unreadable: take the size back at
+      // once instead of following it. Only a smaller grid (a phone) is followed.
+      const fits = fit.proposeDimensions();
+      if (foreignSize && fits && (p.cols > fits.cols || p.rows > fits.rows)) {
+        foreignSize = false;
+        fit.fit();
+        sendSize();
+        return;
+      }
       if (foreignSize && p.cols >= 2 && p.rows >= 1) term.resize(p.cols, p.rows);
     });
     // Coming back to this window counts as using it.
@@ -438,7 +447,11 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
 
     // Connect (or reconnect) the PTY. A session can end at any time, and a remote one can drop; either way the card
     // over the output says why and Return (or its button) starts over in place, so a terminal is never silently dead.
+    // Each connect() supersedes the one before it: a slow earlier pty.create that resolves late must not subscribe its
+    // stream a second time (every byte of output would be written twice: "cd" typed, "ccdd" shown).
+    let connectGen = 0;
     const connect = () => {
+      const gen = ++connectGen;
       disconnected = false;
       closedId = null;
       connFailed = undefined;
@@ -450,7 +463,9 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
       void client
         .call("pty.create", { spaceId, cols: term.cols, rows: term.rows, sid, warm: true })
         .then((created) => {
-          if (disposed) return;
+          if (disposed || gen !== connectGen) return;
+          unsub?.();
+          unsubClose?.();
           termId = created.id;
           rootNow = created.cwd;
           remote = created.shell.startsWith("ssh ");
@@ -499,7 +514,7 @@ export function TerminalPane(props: IDockviewPanelProps): ReactNode {
           sendSize();
         })
         .catch((e) => {
-          if (disposed) return;
+          if (disposed || gen !== connectGen) return;
           disconnected = true;
           setPhase({ kind: "error", message: e instanceof Error ? e.message : String(e) });
         });
