@@ -427,13 +427,20 @@ extension WebPage: WKUIDelegate {
         let settings = SiteSettings.shared
         let remember = !ref.isPrivate
         let saved = needed.map { settings.permission($0, for: url) }
-        if saved.contains(false) { return .deny }
+        if saved.contains(false) {
+            // A remembered "Don't Allow" used to refuse in silence, which looks like a missing dialog: say so, and offer to allow.
+            let blocked = zip(needed, saved).filter { $0.1 == false }.map(\.0)
+            guard await JSDialogs.blockedBySite(blocked, host: host) else { return .deny }
+            blocked.forEach { settings.setPermission($0, nil, for: url) }
+            return await decide(needed, origin: origin)
+        }
         if saved.contains(nil) {
             let pending = zip(needed, saved).filter { $0.1 == nil && !onceGrants.contains("\($0.0.rawValue)@\(host)") }.map(\.0)
             if !pending.isEmpty {
                 switch await JSDialogs.sitePermission(pending, host: host) {
                 case .deny:
-                    if remember { pending.forEach { settings.setPermission($0, false, for: url) } }
+                    // Not remembered (an accidental tap would silence the site for ever): the next request asks again.
+                    // Blocking a site for good is the Site Settings picker's job.
                     return .deny
                 case .once: pending.forEach { onceGrants.insert("\($0.rawValue)@\(host)") }
                 case .always:
@@ -547,8 +554,33 @@ enum JSDialogs {
             let always = UIAlertAction(title: "Always Allow", style: .default) { _ in c.resume(returning: .always) }
             a.addAction(always)
             a.preferredAction = always
-            guard present(a) else { c.resume(returning: .deny); return }
+            Task { @MainActor in if await !presentWhenReady(a) { c.resume(returning: .deny) } }
         }
+    }
+
+    /// "Camera is blocked for host": the person said Don't Allow before (Always) and the site is asking again.
+    static func blockedBySite(_ what: [SitePermission], host: String) async -> Bool {
+        let names = what.map(\.title).joined(separator: " and ")
+        return await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
+            let a = UIAlertController(title: "\(names) Is Blocked for \"\(host)\"",
+                                      message: "You chose Don't Allow for this site before. You can change it in the page's Site Settings.",
+                                      preferredStyle: .alert)
+            a.addAction(UIAlertAction(title: "Keep Blocked", style: .cancel) { _ in c.resume(returning: false) })
+            a.addAction(UIAlertAction(title: "Ask Again", style: .default) { _ in c.resume(returning: true) })
+            Task { @MainActor in if await !presentWhenReady(a) { c.resume(returning: false) } }
+        }
+    }
+
+    /// Present on the top view controller, waiting a moment for one that is still dismissing or not up yet.
+    static func presentWhenReady(_ vc: UIViewController) async -> Bool {
+        for _ in 0..<15 {
+            if let top = topViewController(), !top.isBeingDismissed, !top.isBeingPresented {
+                top.present(vc, animated: true)
+                return true
+            }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        return false
     }
 
     static func turnedOffInSettings(_ names: [String], host: String) {
