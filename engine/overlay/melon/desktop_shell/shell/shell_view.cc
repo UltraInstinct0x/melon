@@ -119,6 +119,7 @@
 #include "melon/desktop_shell/shell/settings_prefs.h"
 #include "melon/desktop_shell/shell/google_services.h"
 #include "melon/desktop_shell/shell/page_translate.h"
+#include "melon/desktop_shell/shell/webstore_hook.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "third_party/blink/public/mojom/devtools/console_message.mojom.h"
 #include "melon/embedder/melon_settings_brand.h"
@@ -697,6 +698,47 @@ class Page : public content::WebContentsObserver,
         view_(view) {
     view_->SetWebContents(contents);
     CaptureIndicator()->AddObserver(this);
+    // Chrome Web Store pages: "Add to Chrome" installs into this page's profile (the same install, and the same review
+    // card, as Install from ID / URL…), and reads "Remove extension" for one that is already there.
+    webstore_ = std::make_unique<WebStoreHook>(
+        contents,
+        base::BindRepeating(
+            [](base::WeakPtr<ShellView> self, base::WeakPtr<Profile> profile, const std::string& id) {
+              if (!self || !profile) {
+                return;
+              }
+              InstallFromWebStore(
+                  profile.get(), id,
+                  base::BindOnce(
+                      [](base::WeakPtr<ShellView> self, base::WeakPtr<Profile> profile, std::string id, std::string error) {
+                        if (!self) {
+                          return;
+                        }
+                        base::DictValue event = EventOf("extension.installed");
+                        if (!error.empty()) {
+                          event.Set("error", error);
+                        } else if (profile) {
+                          event.Set("id", id);
+                          event.Set("page", "");
+                          event.Merge(ExtensionReview(profile.get(), id));
+                        }
+                        self->SendEvent(std::move(event));
+                      },
+                      self, profile, id));
+            },
+            shell_->GetWeakPtr(), Profile::FromBrowserContext(contents->GetBrowserContext())->GetWeakPtr()),
+        base::BindRepeating(
+            [](base::WeakPtr<Profile> profile, const std::string& id) {
+              if (profile) {
+                RemoveExtension(profile.get(), id);
+              }
+            },
+            Profile::FromBrowserContext(contents->GetBrowserContext())->GetWeakPtr()),
+        base::BindRepeating(
+            [](base::WeakPtr<Profile> profile, const std::string& id) {
+              return profile && extensions::ExtensionRegistry::Get(profile.get())->GetInstalledExtension(id) != nullptr;
+            },
+            Profile::FromBrowserContext(contents->GetBrowserContext())->GetWeakPtr()));
     hover_ = std::make_unique<HoverBubble>(
         view, base::BindRepeating(
                   [](ShellView* shell, std::string id, const GURL& url) {
@@ -1053,6 +1095,7 @@ class Page : public content::WebContentsObserver,
   bool discarded_ = false;
   raw_ptr<views::WebView> view_;
   std::unique_ptr<HoverBubble> hover_;
+  std::unique_ptr<WebStoreHook> webstore_;
   double progress_ = 1;
   base::WeakPtrFactory<Page> weak_factory_{this};
 };

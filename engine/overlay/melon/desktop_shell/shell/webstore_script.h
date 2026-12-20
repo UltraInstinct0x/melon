@@ -1,0 +1,135 @@
+// The Chrome Web Store page script (a copy of the one in the macOS engine, melon_engine.mm): it renames "Add to Chrome",
+// force-enables it, hides the "Switch to Chrome" upsell and routes the click to the browser through a title sentinel.
+#ifndef MELON_DESKTOP_SHELL_SHELL_WEBSTORE_SCRIPT_H_
+#define MELON_DESKTOP_SHELL_SHELL_WEBSTORE_SCRIPT_H_
+
+namespace melon {
+
+inline constexpr char kWebStoreInjectionJS[] = R"JS(
+(function(){
+  // window.__melonExtInstalled is set by the engine just before this runs: true → the page's extension
+  // is already installed, so the control becomes "Remove extension" (click uninstalls); false → install.
+  function removeMode(){ return window.__melonExtInstalled === true; }
+  function targetLabel(){ return removeMode() ? 'Remove extension' : 'Add to Melon'; }
+  function extId(){
+    var m = location.pathname.match(/\/detail\/[^\/]+\/([a-p]{32})/);
+    if (m) return m[1];
+    var m2 = location.pathname.match(/([a-p]{32})/);
+    return m2 ? m2[1] : null;
+  }
+  function signal(id){
+    if (!id) return;
+    var prev = document.title;
+    document.title = (removeMode() ? "__MELON_REMOVE__" : "__MELON_INSTALL__") + id;
+    setTimeout(function(){ try { document.title = prev; } catch(e){} }, 50);
+  }
+  function looksLikeInstall(el){
+    if (!el) return false;
+    var t = ((el.getAttribute && (el.getAttribute('aria-label')||'')) + ' ' +
+             (el.textContent||'')).toLowerCase();
+    return /add to chrome|add to melon|remove extension|install|añadir|ajouter|hinzufügen|追加|添加|추가/.test(t);
+  }
+  // (1) Rename every "Add to Chrome" -> "Add to Melon" and (2) hide the "Switch to Chrome to install…"
+  // upsell. CWS is a web-components app, so the controls live inside OPEN shadow roots that a plain
+  // document.querySelectorAll can't reach — we walk every element AND descend into element.shadowRoot
+  // (deepEls). Runs on load + every DOM mutation + a short hydration poll (shadow mutations don't fire
+  // the document observer).
+  var pending = false;
+  function deepEls(root, acc){
+    acc = acc || [];
+    var all; try { all = root.querySelectorAll('*'); } catch(e){ return acc; }
+    for (var i=0;i<all.length;i++){ var el = all[i]; acc.push(el); if (el.shadowRoot) deepEls(el.shadowRoot, acc); }
+    return acc;
+  }
+  function rewrite(){
+    pending = false;
+    var els = deepEls(document);
+    for (var i=0;i<els.length;i++){
+      var el = els[i];
+      // Rename: a leaf "Add to Chrome" (or our prior label) → "Add to Melon" / "Remove extension".
+      if (el.children.length === 0) {
+        var tx = (el.textContent||'').trim();
+        if (/^(add to chrome|add to melon|remove extension)$/i.test(tx) && tx.toLowerCase() !== targetLabel().toLowerCase())
+          el.textContent = targetLabel();
+      }
+      var al = el.getAttribute && el.getAttribute('aria-label');
+      if (al && /add to chrome/i.test(al)) el.setAttribute('aria-label', al.replace(/add to chrome/ig, targetLabel()));
+      // Force-ENABLE the install control: CWS renders "Add to Chrome" but disables it for browsers it
+      // can't drive via chrome.webstorePrivate. Melon installs via the engine's keyless CRX path on
+      // click (the capture-phase listener below), so strip the disabled state so the click can fire.
+      var tag0 = (el.tagName||'').toLowerCase();
+      var role0 = el.getAttribute && (el.getAttribute('role')||'');
+      if ((tag0==='button' || tag0==='a' || role0==='button') && looksLikeInstall(el)) {
+        try {
+          el.removeAttribute('disabled');
+          el.removeAttribute('aria-disabled');
+          el.disabled = false;
+          el.style.setProperty('pointer-events','auto','important');
+          el.style.setProperty('opacity','1','important');
+          el.style.setProperty('cursor','pointer','important');
+        } catch(e){}
+      }
+      // Hide the Switch-to-Chrome banner: a short element carrying the phrase; climb to the smallest
+      // still-short container so the whole pill (icon + text) goes, never up to a node wrapping the page.
+      if (!el.__melonHidden) {
+        var t = (el.textContent||'').trim().toLowerCase();
+        if (t.length <= 160 && (/switch to chrome/.test(t) || /install extensions and themes/.test(t))) {
+          var node = el;
+          while (node.parentElement && (node.parentElement.textContent||'').trim().length <= 220) node = node.parentElement;
+          node.style.setProperty('display','none','important');
+          node.__melonHidden = true;
+        }
+      }
+    }
+  }
+  function schedule(){ if (!pending){ pending=true; requestAnimationFrame(rewrite); } }
+  // Always re-scan on (re)injection — DidFinishNavigation re-runs this script on SPA route changes.
+  rewrite();
+  // Restart a fresh hydration poll on EVERY (re)injection. An SPA route change to a new detail page
+  // renders its install button into shadow DOM *after* the navigation commits, and shadow-root
+  // mutations don't fire the document observer — so without a per-navigation poll the button on a
+  // page reached by in-app navigation is never taken over (the user had to refresh). The poll is
+  // stored on window so re-injection cancels the previous one (no pile-up across rapid navigations).
+  (function(){
+    if (window.__melonStorePoll) { clearInterval(window.__melonStorePoll); }
+    var ticks = 0;
+    window.__melonStorePoll = setInterval(function(){
+      rewrite();
+      if (++ticks > 30) { clearInterval(window.__melonStorePoll); window.__melonStorePoll = null; }
+    }, 400);
+  })();
+  if (window.__melonWebStoreHooked) return;   // one-time: observer + click bridge.
+  window.__melonWebStoreHooked = true;
+  try { new MutationObserver(schedule).observe(document.documentElement, {childList:true, subtree:true, characterData:true}); } catch(e){}
+  document.addEventListener('click', function(ev){
+    var el = ev.target;
+    for (var i=0; i<6 && el; i++, el = el.parentElement) {
+      var role = el.getAttribute && (el.getAttribute('role')||'');
+      var tag = (el.tagName||'').toLowerCase();
+      if (tag === 'button' || tag === 'a' || role === 'button') {
+        if (looksLikeInstall(el)) {
+          // We own install/remove — stop CWS's own (broken, webstorePrivate-based) handler so it can't
+          // pop an error, then trigger Melon's keyless CRX install (or uninstall).
+          try { ev.preventDefault(); ev.stopImmediatePropagation(); } catch(e){}
+          var wasRemove = removeMode();
+          signal(extId());
+          // Optimistic feedback: CWS won't update its button, so reflect the new state ourselves.
+          var feedback = wasRemove ? 'Removed' : '✓ Added';
+          try {
+            var leaf = el.querySelectorAll('*');
+            var nodes = leaf.length ? leaf : [el];
+            for (var k=0;k<nodes.length;k++){ if (nodes[k].children.length===0 && /add to (melon|chrome)|remove extension/i.test((nodes[k].textContent||'').trim())) nodes[k].textContent=feedback; }
+            if (/^(add to (melon|chrome)|remove extension)$/i.test((el.textContent||'').trim())) el.textContent=feedback;
+            el.style.setProperty('opacity','0.7','important');
+          } catch(e){}
+          return;
+        }
+      }
+    }
+  }, true);
+})();
+)JS";
+
+}  // namespace melon
+
+#endif  // MELON_DESKTOP_SHELL_SHELL_WEBSTORE_SCRIPT_H_
