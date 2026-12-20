@@ -34,7 +34,7 @@ import type { CoreContext } from "../ctx.js";
 import type { CoreModule, ModuleFactory } from "./module.js";
 import { coalesceFsEvents, isBigTree, removePath } from "./fs-delete.js";
 import { logUnlessMissing } from "../log.js";
-import { freeName, pickFolder } from "./fs-export.js";
+import { freeName, pickFolder, registerDownloadLink } from "./fs-export.js";
 
 /** Folder archives made for a download (fs.archiveStart), by id, until fs.archiveDone or an hour has passed. */
 interface Archive { spaceId: string; ssh?: string; file: string; size: number; at: number }
@@ -239,6 +239,40 @@ export const fsModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
       },
       // Part of a file, for downloads bigger than one session message (the phone fetches 512 KB chunks). At most 4 MB
       // per call; `size` is the whole file's, so the caller knows when it's done.
+      // A file of a Space as an ordinary browser download: a short-lived link the page opens, so Chromium saves it under the
+      // person's own download settings (ask where, or straight to Downloads) and lists it with the other downloads.
+      "fs.downloadLink": async ({ spaceId, path }) => {
+        const space = await ctx.requireSpace(spaceId);
+        const ssh = space.folder?.ssh;
+        const rootPath = space.folder?.path ?? "~";
+        let abs = "";
+        let size = 0;
+        if (ssh) {
+          size = (await remoteReadRange(ssh, rootPath, path, 0, 0)).size;
+        } else {
+          abs = ctx.resolveInSpace(space, path);
+          const st = await stat(abs);
+          if (!st.isFile()) throw new Error("Only a file can be downloaded this way.");
+          size = st.size;
+        }
+        const name = basename(path === "." || !path ? abs || rootPath : path) || "download";
+        const url = registerDownloadLink(ctx, {
+          name,
+          size,
+          read: async (offset, length) => {
+            if (ssh) return Buffer.from((await remoteReadRange(ssh, rootPath, path, offset, length)).dataBase64, "base64");
+            const fh = await open(abs, "r");
+            try {
+              const buf = Buffer.alloc(length);
+              const { bytesRead } = await fh.read(buf, 0, length, offset);
+              return buf.subarray(0, bytesRead);
+            } finally {
+              await fh.close();
+            }
+          },
+        });
+        return { url, name, size };
+      },
       "fs.readRange": async ({ spaceId, path, offset, length }) => {
         const space = await ctx.requireSpace(spaceId);
         const off = Number.isFinite(offset) ? Math.max(0, Math.floor(offset)) : 0;

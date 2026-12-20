@@ -53,6 +53,8 @@ interface RespWriter {
   end(): void;
   /// Invoked when the peer disconnects (so long-lived responses, e.g. the event downlink, clean up).
   onClose(cb: () => void): void;
+  /// Resolves once what was written has been taken by the peer (a big file isn't read ahead of its reader).
+  drained?(): Promise<void>;
 }
 
 /** What the shell says about a page (engine-relayed, so the page can't set it): the Space its tab is in, its theme. */
@@ -598,6 +600,41 @@ export async function startSyncServer(
       return;
     }
 
+    // A Space file as a browser download (fs.downloadLink): streamed in pieces with its name, so Chromium's download
+    // manager (and the person's "ask where to save" setting) handles it like any other download.
+    if (path.startsWith("/__melon/dl/") && method === "GET") {
+      const file = ctx.runtime.fileDownload?.(path.slice("/__melon/dl/".length));
+      if (!file) {
+        w.head(404, { "content-type": "text/plain", ...CORS });
+        w.write(Buffer.from("This download link has expired; start it again."));
+        w.end();
+        return;
+      }
+      const ascii = file.name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+      w.head(200, {
+        "content-type": "application/octet-stream",
+        "content-length": file.size,
+        "content-disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+        "cache-control": "no-store",
+        ...CORS,
+      });
+      let closed = false;
+      w.onClose(() => (closed = true));
+      try {
+        for (let off = 0; off < file.size && !closed; ) {
+          const chunk = await file.read(off, Math.min(1024 * 1024, file.size - off));
+          if (!chunk.length) break;
+          w.write(chunk);
+          off += chunk.length;
+          await w.drained?.();
+        }
+      } catch (e) {
+        logDebug("sync", "file download interrupted", e);
+      }
+      w.end();
+      return;
+    }
+
     if (path === "/__melon/events" && method === "GET") {
       w.head(200, {
         "content-type": "application/x-ndjson; charset=utf-8",
@@ -950,6 +987,7 @@ function makeHttpWriter(res: ServerResponse): RespWriter {
     onClose(cb) {
       res.on("close", cb);
     },
+    drained: () => (res.writableNeedDrain && !res.destroyed ? new Promise<void>((r) => { res.once("drain", r); res.once("close", r); }) : Promise.resolve()),
   };
   return w;
 }
@@ -1003,6 +1041,7 @@ function serveFramedConn(
     onClose(cb) {
       sock.on("close", cb);
     },
+    drained: () => (sock.writableNeedDrain && !sock.destroyed ? new Promise<void>((r) => { sock.once("drain", r); sock.once("close", r); }) : Promise.resolve()),
   };
 
   sock.on("error", (e) => {

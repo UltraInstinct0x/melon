@@ -41,6 +41,11 @@ export interface CoreRuntime {
   /** True when this Core's own thread store has the thread (set by the agents module): calls about it stay local
    *  instead of asking every remote server first. */
   localThread?: (threadId: string) => boolean;
+  /** A file of a Space offered as a browser download (fs.downloadLink): what the HTTP route `/__melon/dl/<token>`
+   *  streams. Set by the fs module. */
+  fileDownload?: (token: string) => { name: string; size: number; read: (offset: number, length: number) => Promise<Buffer> } | undefined;
+  /** The links behind it (see registerDownloadLink in modules/fs-export.ts). */
+  fileDownloads?: Map<string, { name: string; size: number; at: number; read: (offset: number, length: number) => Promise<Buffer> }>;
   /** Melon's MCP server (core/src/agents/mcp/server.ts), set by its module. */
   mcp?: McpHub;
   /** The command channel to the shell for agent browser control (core/src/browser/bridge.ts). */

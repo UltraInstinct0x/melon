@@ -7,6 +7,7 @@
  *   - port forwarding so Chromium can preview remote dev servers without exposing them
  * Per-operation `ssh host cmd` calls are gone: SSH is only ever the TRANSPORT for the tunnel + the one-time bootstrap.
  */
+import { registerDownloadLink } from "../modules/fs-export.js";
 import { CORE_VERSION } from "../version.js";
 import { downloadRuntime, releasedRuntime } from "./releases.js";
 import { createServer, type Server } from "node:net";
@@ -1838,6 +1839,22 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
     let client = await this.link(envId).ready(25_000);
     const args = { ...params };
     if (space) args.spaceId = await this.ensureRemoteSpace(envId, space, client);
+    // A file of a server's Space as a browser download: the link has to be this Core's (the page only reaches this one),
+    // which reads the file from that server in pieces.
+    if (method === "fs.downloadLink" && space) {
+      const path = String(params?.path ?? ".");
+      const size = (await client.call<{ size: number }>("fs.readRange", { spaceId: args.spaceId, path, offset: 0, length: 0 }, { deadlineMs: 30_000 })).size;
+      const url = registerDownloadLink(this.ctx, {
+        name: path.split("/").filter(Boolean).pop() ?? "download",
+        size,
+        read: async (offset, length) => {
+          const c = await this.link(envId).ready(20_000);
+          const r = await c.call<{ dataBase64: string }>("fs.readRange", { spaceId: args.spaceId, path, offset, length }, { deadlineMs: 60_000 });
+          return Buffer.from(r.dataBase64, "base64");
+        },
+      });
+      return { handled: true, result: { url, name: path.split("/").filter(Boolean).pop() ?? "download", size } };
+    }
     // A terminal the server knows by another id now (revived after a server restart).
     if (/^pty\.(attach|resize|kill)$/.test(method) && params?.id && this.terms.has(params.id)) args.id = this.terms.get(params.id)!.remoteId;
     let result: any;

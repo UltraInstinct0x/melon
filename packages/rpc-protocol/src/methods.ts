@@ -128,6 +128,7 @@ export interface RpcMethods {
   /** The system's folder dialog on the machine the Core runs on; `path` is null when cancelled. Rejects when there is no dialog. */
   "fs.pickFolder": { params: { title?: string }; result: { path: string | null } };
   /** One file or folder of a Space saved into a folder chosen with fs.pickFolder, or `dest: "downloads"` for the Downloads folder (never overwriting); the name it got. */
+  "fs.downloadLink": { params: { spaceId: SpaceId; path: string }; result: { url: string; name: string; size: number } };
   "fs.saveToFolder": { params: { spaceId: SpaceId; path: string; dest: string }; result: { name: string; folder: string } };
   "fs.archiveRange": { params: { spaceId: SpaceId; id: string; offset: number; length: number }; result: { dataBase64: string; size: number } };
   "fs.archiveDone": { params: { spaceId: SpaceId; id: string }; result: { ok: boolean } };

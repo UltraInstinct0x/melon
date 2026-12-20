@@ -794,13 +794,25 @@ export function FilesPane(props: IDockviewPanelProps): ReactNode {
             void client.call("fs.archiveDone", { spaceId, id: a.id }).catch(() => {});
           }
         } else {
-          // The Core copies the file into Downloads itself: a big video never passes through the page, and no
-          // click has to still be fresh when the bytes are ready. (A Core without it: the page saves the bytes.)
+          // An ordinary browser download from the Core's own link: a big video never passes through the page, and
+          // Chromium saves it under the person's download settings (asking where, when they chose that) and lists it
+          // with the other downloads. (An older Core: it copies into Downloads itself, or the page saves the bytes.)
           try {
-            const r = await client.call("fs.saveToFolder", { spaceId, path: e.path, dest: "downloads" });
-            setBanner({ text: `Saved ${r.name} to Downloads.`, info: true });
+            const l = await client.call("fs.downloadLink", { spaceId, path: e.path });
+            const a = document.createElement("a");
+            a.href = l.url;
+            a.download = l.name;
+            a.click();
+            setBanner({ text: `Downloading ${l.name}…`, info: true });
           } catch (err) {
             if (!/unknown method|not implemented|no such method/i.test(errorText(err))) throw err;
+            try {
+              const r = await client.call("fs.saveToFolder", { spaceId, path: e.path, dest: "downloads" });
+              setBanner({ text: `Saved ${r.name} to Downloads.`, info: true });
+              return;
+            } catch (err2) {
+              if (!/unknown method|not implemented|no such method/i.test(errorText(err2))) throw err2;
+            }
             const r = await fileStore(client).get(spaceId, e.path, { onProgress: (done, total) => markDownload([e.path], percent(done, total)) });
             deliver(r.blob, e.name);
           }

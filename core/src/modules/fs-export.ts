@@ -3,6 +3,7 @@
  * once, and then writes every chosen file and folder there itself (reading from an SSH Space when it is one), so nothing
  * asks again per file and the web page needs no file-system permission of its own.
  */
+import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -79,4 +80,18 @@ export async function freeName(name: string, exists: (n: string) => Promise<bool
     const candidate = `${stem} (${n})${ext}`;
     if (!(await exists(candidate))) return candidate;
   }
+}
+
+/** Offer a file as a browser download: a link only this Core serves (`GET /__melon/dl/<token>`, half an hour), read in
+ *  pieces by `read` (a local file, an SSH host, or another server's Core). */
+export function registerDownloadLink(
+  ctx: { runtime: { fileDownload?: unknown; fileDownloads?: Map<string, { name: string; size: number; at: number; read: (o: number, l: number) => Promise<Buffer> }> } },
+  file: { name: string; size: number; read: (offset: number, length: number) => Promise<Buffer> },
+): string {
+  const links = (ctx.runtime.fileDownloads ??= new Map());
+  ctx.runtime.fileDownload ??= (token: string) => links.get(token);
+  for (const [k, v] of links) if (Date.now() - v.at > 30 * 60_000) links.delete(k);
+  const token = randomUUID().replace(/-/g, "") + randomUUID().replace(/-/g, "");
+  links.set(token, { ...file, at: Date.now() });
+  return `/__melon/dl/${token}`;
 }
