@@ -2,6 +2,8 @@ import AVFoundation
 import Foundation
 import Observation
 import UIKit
+import CoreLocation
+import UserNotifications
 import WebKit
 import MelonKit
 
@@ -56,6 +58,9 @@ final class WebPage: NSObject {
     /// The page in view was asked for as the desktop site.
     private(set) var desktopSite = false
     @ObservationIgnored private var recentCrashes: [Date] = []
+    @ObservationIgnored private let permissionBridge: SitePermissionBridge
+    /// "Allow Once" answers, kept until the page navigates (permission rawValue + host).
+    @ObservationIgnored private var onceGrants: Set<String> = []
 
     @ObservationIgnored weak var host: WebPageHost?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -77,10 +82,15 @@ final class WebPage: NSObject {
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.dataDetectorTypes = [.phoneNumber, .link, .calendarEvent, .address]
         config.userContentController.addUserScript(PageSwipeController.userScript)
+        permissionBridge = SitePermissionBridge()
+        config.userContentController.addUserScript(SitePermissionBridge.script)
+        config.userContentController.addScriptMessageHandler(permissionBridge, contentWorld: .page, name: SitePermissionBridge.handlerName)
         config.userContentController.addUserScript(DesktopViewport.script(desktop: false, zoom: 1))
         webView = WKWebView(frame: .zero, configuration: config)
         pageSwipe = PageSwipeController(webView: webView)
         super.init()
+        permissionBridge.page = self
+        UNUserNotificationCenter.current().delegate = SiteNotificationPresenter.shared
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsLinkPreview = true
         #if DEBUG
@@ -188,6 +198,7 @@ final class WebPage: NSObject {
         let ucc = webView.configuration.userContentController
         ucc.removeAllUserScripts()
         ucc.addUserScript(PageSwipeController.userScript)
+        ucc.addUserScript(SitePermissionBridge.script)
         ucc.addUserScript(DesktopViewport.script(desktop: desktop, zoom: z))
         let pz = DesktopViewport.pageZoom(desktop: desktop, zoom: z)
         if abs(webView.pageZoom - pz) > 0.001 { webView.pageZoom = pz }
@@ -320,7 +331,12 @@ extension WebPage: WKNavigationDelegate {
         blockedHostLocalURL = nil
         lastError = nil
         upgrade = nil
+        onceGrants = []
         syncFromWebView()
+        // The clipboard check is synchronous in the page (see SitePermissionBridge), so the answer goes in as a flag.
+        if SiteSettings.shared.permission(.clipboard, for: webView.url) == false {
+            webView.evaluateJavaScript("window.__melonClipboardBlocked = true", completionHandler: nil)
+        }
         // The site's zoom and version, as the person left them.
         let z = SiteSettings.shared.zoom(for: webView.url)
         zoom = z
@@ -394,34 +410,63 @@ extension WebPage: WKUIDelegate {
         await decide([.motion], origin: origin)
     }
 
+    /// The address a per-site choice is stored under: the page itself, or the frame's own origin when it's another site's.
+    func siteURL(_ origin: WKSecurityOrigin) -> URL? {
+        if let u = webView.url, SiteSettings.key(u) == SiteSettings.key(URL(string: "\(origin.protocol)://\(origin.host)")) { return u }
+        return URL(string: "\(origin.protocol)://\(origin.host)") ?? webView.url
+    }
+
+    func decideSite(_ needed: [SitePermission], origin: WKSecurityOrigin) async -> WKPermissionDecision {
+        await decide(needed, origin: origin)
+    }
+
     private func decide(_ needed: [SitePermission], origin: WKSecurityOrigin) async -> WKPermissionDecision {
         guard !needed.isEmpty else { return .deny }
-        let url = webView.url ?? URL(string: "\(origin.protocol)://\(origin.host)")
+        let url = siteURL(origin)
         let host = origin.host
         let settings = SiteSettings.shared
         let remember = !ref.isPrivate
         let saved = needed.map { settings.permission($0, for: url) }
         if saved.contains(false) { return .deny }
         if saved.contains(nil) {
-            let pending = zip(needed, saved).filter { $0.1 == nil }.map(\.0)
-            switch await JSDialogs.sitePermission(pending, host: host) {
-            case .deny:
-                if remember { pending.forEach { settings.setPermission($0, false, for: url) } }
-                return .deny
-            case .once: break
-            case .always:
-                if remember { pending.forEach { settings.setPermission($0, true, for: url) } }
+            let pending = zip(needed, saved).filter { $0.1 == nil && !onceGrants.contains("\($0.0.rawValue)@\(host)") }.map(\.0)
+            if !pending.isEmpty {
+                switch await JSDialogs.sitePermission(pending, host: host) {
+                case .deny:
+                    if remember { pending.forEach { settings.setPermission($0, false, for: url) } }
+                    return .deny
+                case .once: pending.forEach { onceGrants.insert("\($0.rawValue)@\(host)") }
+                case .always:
+                    if remember { pending.forEach { settings.setPermission($0, true, for: url) } }
+                    else { pending.forEach { onceGrants.insert("\($0.rawValue)@\(host)") } }
+                }
             }
         }
-        // iOS's own switch (camera/microphone): ask once when undecided, explain when it's off.
+        // iOS's own switch: ask once when undecided, explain when it's off.
         var off: [String] = []
         for p in needed {
-            let media: AVMediaType
-            switch p { case .camera: media = .video; case .microphone: media = .audio; case .motion: continue }
-            switch AVCaptureDevice.authorizationStatus(for: media) {
-            case .authorized: break
-            case .notDetermined: if await AVCaptureDevice.requestAccess(for: media) == false { off.append(p.title) }
-            default: off.append(p.title)
+            switch p {
+            case .camera, .microphone:
+                let media: AVMediaType = p == .camera ? .video : .audio
+                switch AVCaptureDevice.authorizationStatus(for: media) {
+                case .authorized: break
+                case .notDetermined: if await AVCaptureDevice.requestAccess(for: media) == false { off.append(p.title) }
+                default: off.append(p.title)
+                }
+            case .location:
+                switch CLLocationManager().authorizationStatus {
+                case .denied, .restricted: off.append(p.title)
+                default: break  // not decided: the page's own request triggers iOS's prompt
+                }
+            case .notifications:
+                let center = UNUserNotificationCenter.current()
+                switch await center.notificationSettings().authorizationStatus {
+                case .notDetermined:
+                    if (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) != true { off.append(p.title) }
+                case .denied: off.append(p.title)
+                default: break
+                }
+            case .motion, .clipboard: break
             }
         }
         guard off.isEmpty else {

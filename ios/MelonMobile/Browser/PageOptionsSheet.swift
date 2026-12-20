@@ -206,7 +206,7 @@ struct SiteSettingsView: View {
             } header: {
                 Text("Permissions")
             } footer: {
-                Text("Camera, microphone and motion sensors for \(host). Location is asked by iOS itself.")
+                Text("What \(host) may use: Melon asks once and remembers. Allowing location, notifications or the clipboard still goes through iOS's own switches and Paste prompt.")
             }
             Section {
                 Button("Reset to Default") {

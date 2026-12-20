@@ -5,19 +5,25 @@ import Observation
 struct SiteSetting: Codable, Equatable {
     var zoom: Double?
     var desktop: Bool?
-    /// What the person decided for the camera, microphone and motion sensors (`SitePermission.rawValue` → allowed).
+    /// What the person decided for the camera, microphone, motion, location, notifications and clipboard (`SitePermission.rawValue` → allowed).
     var permissions: [String: Bool]?
     var isEmpty: Bool { (zoom == nil || zoom == 1) && desktop != true && (permissions ?? [:]).isEmpty }
 }
 
 /// The sensors a website can ask for. WebKit prompts for each on every visit; Melon asks once and remembers (per site).
 enum SitePermission: String, CaseIterable {
-    case camera, microphone, motion
+    case camera, microphone, motion, location, notifications, clipboard
     var title: String {
-        switch self { case .camera: "Camera"; case .microphone: "Microphone"; case .motion: "Motion & Orientation" }
+        switch self {
+        case .camera: "Camera"; case .microphone: "Microphone"; case .motion: "Motion & Orientation"
+        case .location: "Location"; case .notifications: "Notifications"; case .clipboard: "Clipboard"
+        }
     }
     var symbol: String {
-        switch self { case .camera: "camera"; case .microphone: "mic"; case .motion: "gyroscope" }
+        switch self {
+        case .camera: "camera"; case .microphone: "mic"; case .motion: "gyroscope"
+        case .location: "location"; case .notifications: "bell"; case .clipboard: "doc.on.clipboard"
+        }
     }
 }
 
