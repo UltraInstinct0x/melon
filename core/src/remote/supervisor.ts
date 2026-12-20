@@ -1097,6 +1097,10 @@ export class EnvironmentSupervisor implements RemoteClientHandlers {
   /** Terminal output from the server, re-addressed to the views' terminal id. */
   private onRemoteStream(envId: string, f: StreamFrame): void {
     const localId = this.termByRemote.get(`${envId}:${f.streamId}`);
+    // The same server can be linked twice (two saved connections to it): both sessions get every terminal's output, but
+    // only the connection that owns the terminal may show it, or every typed character appears twice.
+    const owner = this.ptyOwner.get(localId ?? f.streamId);
+    if (owner && owner !== envId) return;
     if (!localId) {
       // A revived shell's first bytes can arrive before its id does: hold them until it's mapped.
       if (f.t !== "stream.open" && [...this.terms.values()].some((t) => t.envId === envId && t.reviving)) {

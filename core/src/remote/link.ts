@@ -689,7 +689,12 @@ export class EnvironmentLink extends EventEmitter<LinkEvents> {
       this.rec.epoch = c.epoch;
       this.emit("event", ev, payload);
     });
-    c.on("stream", (f) => this.emit("stream", f));
+    // Only the session the link uses: a session being retired (a better route took over) is still attached to the same
+    // terminals, and its copy of every frame would show the output twice.
+    c.on("stream", (f) => {
+      if (this.client && !this.client.closed && this.client !== c) return;
+      this.emit("stream", f);
+    });
     c.on("streamGap", (id) => this.emit("streamGap", id));
     this.rec.epoch = c.epoch;
     this.rec.devicePublicKey ??= this.lc.device.publicKey;
