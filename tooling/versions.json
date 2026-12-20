@@ -1,7 +1,7 @@
 {
   "products": {
-    "desktop": { "version": "1.0.11", "inputs": "2a51302522c05c98f3c1e4d5", "channel": "dev" },
-    "server": { "version": "1.0.10", "inputs": "25c4261747634e52d95e4c88", "channel": "dev" },
+    "desktop": { "version": "1.0.12", "inputs": "dff932f4d9521f8267870d5e", "channel": "dev" },
+    "server": { "version": "1.0.12", "inputs": "2f21fcb39e781d117159038d", "channel": "dev" },
     "ios": { "version": "1.0.10", "inputs": "efc049e2c58191721e017660", "channel": "dev" }
   }
 }
