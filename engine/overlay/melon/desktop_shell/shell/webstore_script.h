@@ -35,6 +35,7 @@ inline constexpr char kWebStoreInjectionJS[] = R"JS(
   // (deepEls). Runs on load + every DOM mutation + a short hydration poll (shadow mutations don't fire
   // the document observer).
   var pending = false;
+  function isInstallText(t){ return /add to (chrome|melon)|remove extension|✓ added/.test(t); }
   function deepEls(root, acc){
     acc = acc || [];
     var all; try { all = root.querySelectorAll('*'); } catch(e){ return acc; }
@@ -73,9 +74,14 @@ inline constexpr char kWebStoreInjectionJS[] = R"JS(
       // still-short container so the whole pill (icon + text) goes, never up to a node wrapping the page.
       if (!el.__melonHidden) {
         var t = (el.textContent||'').trim().toLowerCase();
-        if (t.length <= 160 && (/switch to chrome/.test(t) || /install extensions and themes/.test(t))) {
+        if (t.length <= 160 && (/switch to chrome/.test(t) || /install extensions and themes/.test(t)) && !isInstallText(t)) {
           var node = el;
-          while (node.parentElement && (node.parentElement.textContent||'').trim().length <= 220) node = node.parentElement;
+          // Never up to a container that also holds the extension's own header (its name or the install button).
+          while (node.parentElement) {
+            var pt = (node.parentElement.textContent||'').trim().toLowerCase();
+            if (pt.length > 220 || pt.length > t.length + 60 || isInstallText(pt)) break;
+            node = node.parentElement;
+          }
           node.style.setProperty('display','none','important');
           node.__melonHidden = true;
         }
