@@ -52,15 +52,6 @@ inline constexpr char kWebStoreInjectionJS[] = R"JS(
         if (/^(add to chrome|add to melon|remove extension)$/i.test(tx) && tx.toLowerCase() !== targetLabel().toLowerCase())
           el.textContent = targetLabel();
       }
-      // The "Switch to Chrome?" card (Get Chrome / Don't use Chrome) is a Google frame over the top right of the page, on top of
-      // the install control; its text can't be read (another origin), so a small visible frame up there goes.
-      if (el.tagName === 'IFRAME') {
-        try {
-          var fr = el.getBoundingClientRect();
-          if (fr.width > 150 && fr.width < 560 && fr.height > 60 && fr.height < 360 && fr.top < 260 && fr.right > window.innerWidth - 640)
-            el.style.setProperty('display','none','important');
-        } catch(e){}
-      }
       var al = el.getAttribute && el.getAttribute('aria-label');
       if (al && /add to chrome/i.test(al)) el.setAttribute('aria-label', al.replace(/add to chrome/ig, targetLabel()));
       // Force-ENABLE the install control: CWS renders "Add to Chrome" but disables it for browsers it
@@ -91,9 +82,23 @@ inline constexpr char kWebStoreInjectionJS[] = R"JS(
       }
     }
   }
+  // The "Switch to Chrome?" card (Get Chrome / Don't use Chrome) is a Google frame over the top right of the page, on top of
+  // the install control; its text can't be read (another origin), so a small visible frame up there goes. It can arrive
+  // late, so this runs on its own light timer for as long as the page is open.
+  function hideCard(){
+    var fs = document.querySelectorAll('iframe');
+    for (var i=0;i<fs.length;i++){
+      try {
+        var fr = fs[i].getBoundingClientRect();
+        if (fr.width > 150 && fr.width < 560 && fr.height > 60 && fr.height < 360 && fr.top < 260 && fr.right > window.innerWidth - 640)
+          fs[i].style.setProperty('display','none','important');
+      } catch(e){}
+    }
+  }
   function schedule(){ if (!pending){ pending=true; requestAnimationFrame(rewrite); } }
   // Always re-scan on (re)injection — DidFinishNavigation re-runs this script on SPA route changes.
   rewrite();
+  hideCard();
   // Restart a fresh hydration poll on EVERY (re)injection. An SPA route change to a new detail page
   // renders its install button into shadow DOM *after* the navigation commits, and shadow-root
   // mutations don't fire the document observer — so without a per-navigation poll the button on a
@@ -109,6 +114,7 @@ inline constexpr char kWebStoreInjectionJS[] = R"JS(
   })();
   if (window.__melonWebStoreHooked) return;   // one-time: observer + click bridge.
   window.__melonWebStoreHooked = true;
+  setInterval(hideCard, 500);
   try { new MutationObserver(schedule).observe(document.documentElement, {childList:true, subtree:true, characterData:true}); } catch(e){}
   document.addEventListener('click', function(ev){
     var el = ev.target;
