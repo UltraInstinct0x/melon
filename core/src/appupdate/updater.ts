@@ -8,7 +8,7 @@
  */
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -61,6 +61,8 @@ export interface UpdaterOptions {
   /** The process whose exit lets the swap happen. */
   parentPid?: number;
   fetchImpl?: typeof fetch;
+  /** The AppImage file Melon is running from (set by the AppImage runtime): updates replace that file, not a folder. */
+  appImage?: string;
   /** What a package manager install says about updating itself; replaced in tests. */
   packageHint?: (appDir: string) => string | undefined;
   /** Starts the swap helper; replaced in tests. */
@@ -76,11 +78,14 @@ const exeFor = (os: string) => (os === "windows" ? "chrome.exe" : "chrome");
 
 /** For a program a package manager put there (dpkg), the line that says how it updates; otherwise undefined. */
 export function packageManagerHint(appDir: string, run: typeof spawnSync = spawnSync): string | undefined {
-  if (process.env.FLATPAK_ID) return "Melon was installed with Flatpak, so it updates there: flatpak update.";
   if (isWindows() || !/^\/(opt|usr)\//.test(appDir)) return undefined;
   const r = run("dpkg-query", ["-S", join(appDir, "chrome")], { encoding: "utf8" });
   if (r.status === 0 && /^melon[:,]/.test(String(r.stdout))) {
     return "Melon was installed with your package manager, so it updates there: sudo apt update && sudo apt install --only-upgrade melon.";
+  }
+  const q = run("rpm", ["-qf", join(appDir, "chrome")], { encoding: "utf8" });
+  if (q.status === 0 && /^melon-\d/.test(String(q.stdout))) {
+    return "Melon was installed with your package manager, so it updates there: sudo dnf upgrade melon.";
   }
   return undefined;
 }
@@ -130,6 +135,7 @@ export class Updater {
       arch: opts.arch ?? (process.arch === "arm64" ? "arm64" : "x64"),
       pubkey: opts.pubkey ?? RELEASE_PUBKEY,
       fetchImpl: opts.fetchImpl ?? fetch,
+      appImage: opts.appImage ?? (process.env.MELON_PACKAGE === "appimage" && process.env.APPIMAGE ? process.env.APPIMAGE : undefined),
     };
     this.settingsFile = join(opts.home, "update-settings.json");
     const current = readCurrentVersion(opts.appDir);
@@ -191,6 +197,8 @@ export class Updater {
 
   async fetchLatest(): Promise<Release | null> {
     const q = new URLSearchParams({ version: this.status.current, os: this.o.os, arch: this.o.arch, channel: this.o.channel! });
+    // An AppImage updates to the AppImage of the new release (a whole file), not to the tarball's program folder.
+    if (this.o.appImage) q.set("format", "appimage");
     const res = await this.o.fetchImpl(`${this.o.feed}/v1/updates/melon?${q}`, {
       headers: { accept: "application/json", "user-agent": `Melon/${this.status.current} (${this.o.os === "windows" ? "Windows" : "Linux"})` },
       signal: AbortSignal.timeout(20_000),
@@ -228,6 +236,7 @@ export class Updater {
     if (!r.sig || !verifyMessage(this.o.pubkey, releaseMessage(r, this.o.os, this.o.arch), r.sig)) {
       throw new Error(`Melon ${r.version} isn't signed with Melon's release key, so it wasn't downloaded.`);
     }
+    if (this.o.appImage) return this.downloadAppImage(r, this.o.appImage);
     const parent = dirname(this.o.appDir);
     const stage = join(parent, `.Melon-update-${r.version}`);
     const zip = `${stage}.pkg`;
@@ -280,10 +289,46 @@ export class Updater {
     }
   }
 
+  /** An AppImage's update: the new AppImage is downloaded and checked beside the old one, and put in its place when Melon quits. */
+  private async downloadAppImage(r: Release, target: string): Promise<void> {
+    const dir = dirname(target);
+    const part = `${target}.melon-update`;
+    try {
+      writeFileSync(join(dir, ".melon-write-test"), "");
+      rmSync(join(dir, ".melon-write-test"), { force: true });
+    } catch {
+      throw new Error(`Melon can't replace itself in ${dir}. Move the AppImage to a folder you own.`);
+    }
+    this.set({ phase: "downloading", progress: 0, release: r });
+    const res = await this.o.fetchImpl(r.url, { signal: AbortSignal.timeout(30 * 60_000) });
+    if (!res.ok || !res.body) throw new Error(`The download failed (HTTP ${res.status}).`);
+    let got = 0;
+    const total = r.size || Number(res.headers.get("content-length")) || 0;
+    const hash = createHash("sha256");
+    const counted = Readable.fromWeb(res.body as never);
+    counted.on("data", (c: Buffer) => {
+      got += c.length;
+      hash.update(c);
+      if (total) this.set({ progress: Math.min(1, got / total) });
+    });
+    try {
+      await pipeline(counted, createWriteStream(part, { mode: 0o755 }));
+      this.set({ phase: "verifying", progress: undefined });
+      if (r.size && got !== r.size) throw new Error("The download was incomplete. It will be fetched again.");
+      if (hash.digest("hex") !== r.sha256.toLowerCase()) throw new Error(`The download of Melon ${r.version} was damaged. It will be fetched again.`);
+      chmodSync(part, 0o755);
+      this.set({ phase: "ready" });
+      this.armSwap(part, false, target);
+    } catch (e) {
+      rmSync(part, { force: true });
+      throw e;
+    }
+  }
+
   private swapFlag?: string;
 
   /** Starts the helper that waits for Melon to quit and then swaps the folders; `restart` also reopens Melon. */
-  private armSwap(stage: string, restart: boolean): void {
+  private armSwap(stage: string, restart: boolean, appImage?: string): void {
     mkdirSync(this.o.home, { recursive: true });
     this.swapFlag = join(this.o.home, "update-restart.flag");
     rmSync(this.swapFlag, { force: true });
@@ -299,7 +344,7 @@ export class Updater {
       return;
     }
     const script = join(this.o.home, "apply-update.sh");
-    writeFileSync(script, APPLY_SCRIPT_SH, { mode: 0o755 });
+    writeFileSync(script, appImage ? APPLY_APPIMAGE_SH : APPLY_SCRIPT_SH, { mode: 0o755 });
     const job = join(this.o.home, "update-job.sh");
     // The browser's own command line, so a restart opens it the way it was opened (its profile and Core folders included).
     let argv: string[] = [];
@@ -310,7 +355,7 @@ export class Updater {
     } catch {
       /* not readable: it reopens with no arguments */
     }
-    writeFileSync(job, shellJob({ PARENT: String(parent), APP: this.o.appDir, STAGE: stage, FLAG: this.swapFlag, VERSION: version }, argv));
+    writeFileSync(job, shellJob({ PARENT: String(parent), APP: this.o.appDir, STAGE: stage, FLAG: this.swapFlag, VERSION: version, ...(appImage ? { TARGET: appImage } : {}) }, argv));
     (this.o.launch ?? launchDetachedLinux)(script, job);
   }
 
@@ -391,6 +436,33 @@ rm -rf "$OLD"
 if [ -f "$FLAG" ]; then
   rm -f "$FLAG"
   cd "$(dirname "$APP")" && nohup "$APP/chrome" "\${ARGS[@]}" >/dev/null 2>&1 </dev/null &
+fi
+`;
+
+/** The AppImage's version of that: the new AppImage file replaces the old one (renamed over it, so the running copy is unaffected until it quits). */
+export const APPLY_APPIMAGE_SH = `#!/bin/bash
+. "$1"
+LOG="$(dirname "$FLAG")/update.log"
+note() { echo "$(date -Is) $*" >> "$LOG"; }
+note "waiting for $PARENT"
+while true; do
+  alive=0
+  [ -d "/proc/$PARENT" ] && alive=1
+  if [ $alive = 0 ]; then
+    for p in /proc/[0-9]*; do
+      exe=$(readlink "$p/exe" 2>/dev/null) || continue
+      case "$exe" in "$APP"/*) alive=1; break ;; esac
+    done
+  fi
+  [ $alive = 0 ] && break
+  sleep 1
+done
+[ -x "$STAGE" ] || { note "staged update is gone"; exit 1; }
+mv -f "$STAGE" "$TARGET" || { note "could not replace the AppImage"; exit 1; }
+note "installed $VERSION"
+if [ -f "$FLAG" ]; then
+  rm -f "$FLAG"
+  cd "$(dirname "$TARGET")" && nohup "$TARGET" "\${ARGS[@]}" >/dev/null 2>&1 </dev/null &
 fi
 `;
 

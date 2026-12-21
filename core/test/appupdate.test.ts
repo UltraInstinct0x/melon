@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import { Updater, releaseMessage, packageManagerHint, shellJob, APPLY_SCRIPT_SH } from "../src/appupdate/updater.js";
+import { Updater, releaseMessage, packageManagerHint, shellJob, APPLY_SCRIPT_SH, APPLY_APPIMAGE_SH } from "../src/appupdate/updater.js";
 
 const { publicKey, privateKey } = generateKeyPairSync("ed25519");
 const der = publicKey.export({ type: "spki", format: "der" });
@@ -150,6 +150,35 @@ test("Linux: a newer signed tarball is unpacked beside the program and the swap 
   assert.match(job, /^APP='[^']*melon'$/m);
   assert.match(job, /^STAGE='[^']*\.Melon-update-158\.0\.1\.1-0\.9\.50'$/m);
   assert.match(job, /^ARGS=\(/m);
+});
+
+test("Linux: an AppImage is replaced as one file: downloaded beside itself, verified, and swapped by the helper", async () => {
+  const img = Buffer.from("#!/bin/sh\nnew appimage\n");
+  const r = { version: "158.0.1.1-0.9.50", url: `${base}/Melon.tgz`, size: img.length, sha256: createHash("sha256").update(img).digest("hex") };
+  release = { ...r, sig: edSign(null, Buffer.from(releaseMessage(r, "linux", "arm64")), privateKey).toString("base64url") };
+  tarball = img;
+  const root = mkdtempSync(join(work, "lin-ai-"));
+  const app = join(root, "mnt", "opt", "melon");
+  mkdirSync(app, { recursive: true });
+  writeFileSync(join(app, "chrome"), "old");
+  writeFileSync(join(app, "version.txt"), "158.0.1.1-0.9.48");
+  const file = join(root, "Melon.AppImage");
+  writeFileSync(file, "old image");
+  const launched: string[][] = [];
+  const updater = new Updater({ appDir: app, home: join(root, "home"), feed: base, pubkey, arch: "arm64", os: "linux", appImage: file, parentPid: process.pid, packageHint: () => undefined, launch: (s, j) => launched.push([s, j]) });
+  await updater.check();
+  assert.equal(updater.state.phase, "ready");
+  assert.equal(readFileSync(`${file}.melon-update`, "utf8"), img.toString());
+  assert.equal(readFileSync(file, "utf8"), "old image");
+  const job = readFileSync(launched[0]![1], "utf8");
+  assert.match(job, /^TARGET='[^']*Melon\.AppImage'$/m);
+  assert.match(APPLY_APPIMAGE_SH, /mv -f "\$STAGE" "\$TARGET"/);
+});
+
+test("Linux: an rpm-owned install is told to use dnf", () => {
+  if (process.platform === "win32") return;
+  const run = ((cmd: string) => (cmd === "rpm" ? { status: 0, stdout: "melon-159.0.8154.108-1.0.15.aarch64\n" } : { status: 1, stdout: "" })) as never;
+  assert.match(packageManagerHint("/opt/melon", run) ?? "", /dnf/);
 });
 
 test("Linux: an install owned by a package manager is only told about, never downloaded", async () => {
