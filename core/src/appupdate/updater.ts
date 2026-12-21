@@ -81,11 +81,11 @@ export function packageManagerHint(appDir: string, run: typeof spawnSync = spawn
   if (isWindows() || !/^\/(opt|usr)\//.test(appDir)) return undefined;
   const r = run("dpkg-query", ["-S", join(appDir, "chrome")], { encoding: "utf8" });
   if (r.status === 0 && /^melon[:,]/.test(String(r.stdout))) {
-    return "Melon was installed with your package manager, so it updates there: sudo apt update && sudo apt install --only-upgrade melon.";
+    return "Melon was installed with your package manager, so it updates there: sudo apt update && sudo apt install --only-upgrade melon. (If apt finds nothing newer, add Melon's repository first: melon.surf/install-linux.)";
   }
   const q = run("rpm", ["-qf", join(appDir, "chrome")], { encoding: "utf8" });
   if (q.status === 0 && /^melon-\d/.test(String(q.stdout))) {
-    return "Melon was installed with your package manager, so it updates there: sudo dnf upgrade melon.";
+    return "Melon was installed with your package manager, so it updates there: sudo dnf upgrade melon. (If dnf finds nothing newer, add Melon's repository first: melon.surf/install-linux.)";
   }
   return undefined;
 }
