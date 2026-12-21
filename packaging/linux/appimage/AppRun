@@ -1,0 +1,73 @@
+#!/bin/sh
+# Starts Melon from inside the AppImage (the runtime has mounted it at $APPDIR and put the AppImage's own path in $APPIMAGE).
+HERE="$(dirname "$(readlink -f "$0")")"
+APP="$HERE/opt/melon"
+export MELON_PACKAGE=appimage
+
+PROFILE=/etc/apparmor.d/melon-appimage
+STATE="${XDG_STATE_HOME:-$HOME/.local/state}/melon"
+
+case "$1" in
+  --melon-install-sandbox-profile)
+    # Ubuntu 23.10+ stops programs from using user namespaces, which Chromium's sandbox needs, unless a profile allows it.
+    # An AppImage runs from a mount point under /tmp, so the profile names that pattern. Needs administrator rights once.
+    tmp="$(mktemp)"
+    cat > "$tmp" <<'PROFILE_END'
+abi <abi/4.0>,
+include <tunables/global>
+
+profile melon-appimage /tmp/.mount_*/opt/melon/chrome flags=(unconfined) {
+  userns,
+
+  include if exists <local/melon-appimage>
+}
+PROFILE_END
+    if command -v pkexec >/dev/null 2>&1 && [ -n "$DISPLAY$WAYLAND_DISPLAY" ]; then
+      pkexec sh -c "install -m 644 '$tmp' $PROFILE && apparmor_parser -r $PROFILE"
+    else
+      sudo sh -c "install -m 644 '$tmp' $PROFILE && apparmor_parser -r $PROFILE"
+    fi
+    rc=$?; rm -f "$tmp"
+    [ $rc = 0 ] && echo "Done: Melon will now run with its sandbox."
+    exit $rc ;;
+  --melon-install-menu-entry)
+    # Puts Melon in the application menu (an AppImage is just a file; most desktops don't add it themselves).
+    dir="${XDG_DATA_HOME:-$HOME/.local/share}"
+    mkdir -p "$dir/applications" "$dir/icons/hicolor/512x512/apps"
+    cp "$HERE/melon.png" "$dir/icons/hicolor/512x512/apps/melon-appimage.png"
+    cat > "$dir/applications/melon-appimage.desktop" <<DESKTOP_END
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Melon
+GenericName=Web Browser
+Comment=The browser built around your projects, on real Chromium
+Exec="${APPIMAGE:-$0}" %U
+Icon=melon-appimage
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=true
+StartupWMClass=melon
+DESKTOP_END
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$dir/applications" || true
+    echo "Melon is in your application menu."
+    exit 0 ;;
+esac
+
+# The sandbox needs unprivileged user namespaces: some systems switch them off, and Ubuntu 23.10+ allows them only to
+# programs with an AppArmor profile (which an AppImage can't bring along). Without them Melon still runs, unsandboxed,
+# and says so once.
+flags=""
+restricted="$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
+if { [ "$restricted" = 1 ] && [ ! -f "$PROFILE" ]; } || { command -v unshare >/dev/null 2>&1 && ! unshare --user --map-root-user true 2>/dev/null; }; then
+  flags="--no-sandbox"
+  if [ ! -f "$STATE/appimage-sandbox-notified" ]; then
+    mkdir -p "$STATE" && : > "$STATE/appimage-sandbox-notified"
+    msg="Melon is running without Chromium's sandbox because this system doesn't allow it for an AppImage. To turn it on once: \"$APPIMAGE\" --melon-install-sandbox-profile (or install the .deb or .rpm package)."
+    echo "$msg" >&2
+    command -v notify-send >/dev/null 2>&1 && notify-send -a Melon "Melon is running without its sandbox" "$msg" 2>/dev/null
+  fi
+fi
+
+exec "$APP/chrome" $flags "$@"
