@@ -1,0 +1,4 @@
+#!/bin/sh
+# Inside the Flatpak this stands in for a tool the person has on their computer (git, ssh, the agent CLIs…): it runs the real
+# one on the host, in the same folder, with the same arguments and standard streams.
+exec flatpak-spawn --host --watch-bus --directory="$PWD" bash -lc 'exec "$0" "$@"' "$(basename "$0")" "$@"

@@ -1,0 +1,73 @@
+# Melon's Flatpak: the release tarball's program on the Chromium base app (cobalt + zypak run Chromium's sandbox inside Flatpak).
+# Built by tooling/linux/flatpak.sh, which puts the tarball next to this file as melon.tar.gz.
+app-id: surf.melon.Melon
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+base: org.chromium.Chromium.BaseApp
+base-version: '24.08'
+command: melon
+separate-locales: false
+build-options:
+  no-debuginfo: true
+finish-args:
+  - --require-version=1.8.2
+  - --device=all
+  - --share=ipc
+  - --share=network
+  - --socket=cups
+  - --socket=pcsc
+  - --socket=pulseaudio
+  - --socket=x11
+  - --socket=wayland
+  - --allow=bluetooth
+  - --system-talk-name=org.bluez
+  - --system-talk-name=org.freedesktop.Avahi
+  - --system-talk-name=org.freedesktop.UPower
+  - --talk-name=org.freedesktop.FileManager1
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.freedesktop.ScreenSaver
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.kwalletd5
+  - --talk-name=org.kde.kwalletd6
+  - --talk-name=org.gnome.SessionManager
+  - --talk-name=org.gnome.Mutter.IdleMonitor.*
+  # Spaces are folders anywhere on the disk, and the terminal runs on the host (see core hostShellCommand).
+  - --filesystem=host
+  - --talk-name=org.freedesktop.Flatpak
+  - --own-name=org.mpris.MediaPlayer2.melon.*
+  - --filesystem=xdg-run/pipewire-0
+  - --filesystem=xdg-run/speech-dispatcher:ro
+  - --persist=.pki
+modules:
+  - name: zypak
+    sources:
+      - type: git
+        url: https://github.com/refi64/zypak
+        tag: v2025.09
+        commit: 693a71c5ffa80ec9c9ce2ae03b1ccc493c698e53
+  - name: melon
+    buildsystem: simple
+    build-commands:
+      - mkdir -p /app/melon && cp -a melon/. /app/melon/
+      - ln -sf chrome /app/melon/melon
+      # cobalt wants the sandbox file named; zypak stands in for the setuid sandbox, so it is never run.
+      - printf '#!/bin/sh\nexit 1\n' > /app/melon/chrome-sandbox && chmod 755 /app/melon/chrome-sandbox
+      - install -Dm755 melon-launcher /app/bin/melon
+      - install -Dm644 -t /app/etc cobalt.ini
+      # Tools of the person's computer that Melon runs (git, ssh, the agent CLIs) go through the host.
+      - install -Dm755 host-tool /app/libexec/melon/host-tool
+      - for t in git ssh scp sftp ssh-keygen ssh-add gh claude codex; do ln -sf ../libexec/melon/host-tool /app/bin/$t; done
+      - install -Dm644 surf.melon.Melon.desktop /app/share/applications/surf.melon.Melon.desktop
+      - install -Dm644 surf.melon.Melon.metainfo.xml /app/share/metainfo/surf.melon.Melon.metainfo.xml
+      - install -Dm644 melon/shell_ui/appicon.png /app/share/icons/hicolor/512x512/apps/surf.melon.Melon.png
+    sources:
+      - type: archive
+        path: melon.tar.gz
+        strip-components: 0
+        dest: .
+      - {type: file, path: melon-launcher}
+      - {type: file, path: cobalt.ini}
+      - {type: file, path: host-tool}
+      - {type: file, path: surf.melon.Melon.desktop}
+      - {type: file, path: surf.melon.Melon.metainfo.xml}

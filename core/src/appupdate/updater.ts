@@ -76,6 +76,7 @@ const exeFor = (os: string) => (os === "windows" ? "chrome.exe" : "chrome");
 
 /** For a program a package manager put there (dpkg), the line that says how it updates; otherwise undefined. */
 export function packageManagerHint(appDir: string, run: typeof spawnSync = spawnSync): string | undefined {
+  if (process.env.FLATPAK_ID) return "Melon was installed with Flatpak, so it updates there: flatpak update.";
   if (isWindows() || !/^\/(opt|usr)\//.test(appDir)) return undefined;
   const r = run("dpkg-query", ["-S", join(appDir, "chrome")], { encoding: "utf8" });
   if (r.status === 0 && /^melon[:,]/.test(String(r.stdout))) {
