@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds melon_<version>_<arch>.deb and a .tar.gz from the staged program (dev.sh / stage.sh first).
+# Builds melon_<version>_<arch>.deb, melon-<version>.<arch>.rpm and a .tar.gz from the staged program (dev.sh / stage.sh first).
 #   tooling/linux/package.sh [stage dir]      -> engine/build/out/linux-package/
 # The program goes to /opt/melon, with the desktop entry, icons and the AppArmor profile that lets its sandbox run on
 # Ubuntu 23.10+; the postinst loads the profile. The tarball's install.sh does the same for one user. x64: MELON_LINUX_ARCH=x64 with a matching build.
@@ -13,9 +13,11 @@ DEB_ARCH=arm64; [ "$ARCH" = x64 ] && DEB_ARCH=amd64
 [ "${MELON_OFFICIAL:-0}" != "1" ] || [ -f "$STAGE/cloud.json" ] || [ "${MELON_SELF_BUILD:-0}" = "1" ] || die "official package: the staged program has no cloud.json"
 DEST="${MELON_PACKAGE_OUT:-$REPO/engine/build/out/linux-package}"; mkdir -p "$DEST"
 PKG="$REPO/packaging/linux"
-python3 -I - "$STAGE" "$PKG" "$DEST" "$VERSION" "$DEB_ARCH" <<'PY'
+python3 -I - "$STAGE" "$PKG" "$DEST" "$VERSION" "$DEB_ARCH" "$(dirname "$0")" <<'PY'
 import io, os, sys, tarfile, gzip, time
-stage, pkg, dest, version, arch = sys.argv[1:6]
+stage, pkg, dest, version, arch, tools = sys.argv[1:7]
+sys.path.insert(0, tools)
+from rpmpack import build_rpm, RpmFile
 now = int(time.time())
 
 def addfile(t, name, data=None, path=None, mode=0o644):
@@ -104,5 +106,50 @@ def ar(entries):
         out += f"{name:<16}{now:<12}{0:<6}{0:<6}{'100644':<8}{len(body):<10}`\n".encode() + body + (b"\n" if len(body) % 2 else b"")
     return out
 open(os.path.join(dest, f"melon_{version}_{arch}.deb"), "wb").write(ar([("debian-binary", b"2.0\n"), ("control.tar.gz", control_tar), ("data.tar.gz", data)]))
+
+# rpm (the same program under /opt/melon; Requires are sonames, so they resolve on Fedora, RHEL and openSUSE alike)
+import stat as _stat
+rpm_arch = {"arm64": "aarch64", "amd64": "x86_64"}[arch]
+rversion, _, rrelease = version.partition("-")
+rrelease = rrelease or "1"
+rfiles, rdirs = [], set()
+def rdir(path):
+    # Only /opt/melon is the package's own folder; system folders (/usr/share/applications, /etc …) belong to the system and
+    # are created by rpm as needed.
+    if not path.startswith("/opt/melon"): return
+    parts = path.strip("/").split("/")
+    for i in range(2, len(parts) + 1):
+        d = "/" + "/".join(parts[:i])
+        if d not in rdirs: rdirs.add(d); rfiles.append(RpmFile(d, _stat.S_IFDIR | 0o755))
+rdir("/opt/melon")
+for root, ds, fs in os.walk(stage):
+    rel = os.path.relpath(root, stage)
+    for d in sorted(ds):
+        r = d if rel == "." else rel + "/" + d
+        full = os.path.join(root, d)
+        if os.path.islink(full): rfiles.append(RpmFile("/opt/melon/" + r, _stat.S_IFLNK | 0o777, link=os.readlink(full)))
+        else: rdir("/opt/melon/" + r)
+    for f in sorted(fs):
+        p = os.path.join(root, f); r = f if rel == "." else rel + "/" + f
+        if f in ('libVkICD_mock_icd.so', 'libVkLayer_khronos_validation.so'): continue
+        if os.path.islink(p): rfiles.append(RpmFile("/opt/melon/" + r, _stat.S_IFLNK | 0o777, link=os.readlink(p))); continue
+        rfiles.append(RpmFile("/opt/melon/" + r, _stat.S_IFREG | (0o755 if os.access(p, os.X_OK) else 0o644), src=p))
+for src, dst, cfg in [("melon.desktop", "/usr/share/applications/melon.desktop", False), ("apparmor-melon", "/etc/apparmor.d/melon", True)]:
+    rdir(os.path.dirname(dst)); rfiles.append(RpmFile(dst, _stat.S_IFREG | 0o644, src=os.path.join(pkg, src), config=cfg))
+icon = os.path.join(stage, "shell_ui", "appicon.png")
+if os.path.exists(icon):
+    rdir("/usr/share/icons/hicolor/512x512/apps"); rfiles.append(RpmFile("/usr/share/icons/hicolor/512x512/apps/melon.png", _stat.S_IFREG | 0o644, src=icon))
+rdir("/usr/bin"); rfiles.append(RpmFile("/usr/bin/melon", _stat.S_IFLNK | 0o777, link="/opt/melon/chrome"))
+sonames = ["libasound.so.2", "libatk-1.0.so.0", "libatk-bridge-2.0.so.0", "libcairo.so.2", "libcups.so.2", "libdbus-1.so.3", "libdrm.so.2",
+           "libgbm.so.1", "libglib-2.0.so.0", "libnspr4.so", "libnss3.so", "libpango-1.0.so.0", "libX11.so.6", "libxcb.so.1",
+           "libXcomposite.so.1", "libXdamage.so.1", "libXext.so.6", "libXfixes.so.3", "libxkbcommon.so.0", "libXrandr.so.2"]
+build_rpm(os.path.join(dest, f"melon-{rversion}-{rrelease}.{rpm_arch}.rpm"),
+          name="melon", version=rversion, release=rrelease, arch=rpm_arch,
+          summary="Melon, the browser built around your projects",
+          description="An Arc-style browser on real Chromium with Spaces, tools and agents.",
+          license="Apache-2.0", url="https://melon.surf", files=rfiles,
+          post=open(os.path.join(pkg, "postinst")).read(), postun=open(os.path.join(pkg, "postrm")).read().replace('"$1" = remove ] || [ "$1" = purge ]', '"$1" = 0 ]'),
+          requires=[f"{s}()(64bit)" for s in sonames])
+
 PY
 ls -la "$DEST"
