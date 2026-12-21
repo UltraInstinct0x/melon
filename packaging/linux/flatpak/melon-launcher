@@ -1,4 +1,0 @@
-#!/bin/sh
-# Starts Melon in the Flatpak sandbox: cobalt (from the Chromium base app) runs it through zypak so Chromium's own sandbox works.
-export TMPDIR="${XDG_CACHE_HOME:-$HOME/.cache}"
-exec cobalt "$@"

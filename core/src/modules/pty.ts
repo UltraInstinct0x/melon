@@ -18,25 +18,6 @@ import { isSafeSshHost, sshBin } from "../remote/ssh.js";
 import { sshEnv } from "../remote/sshAuth.js";
 
 /**
- * In a Flatpak the shell would be the sandbox's own (no git, node or the person's tools), so a local terminal is started on
- * the host through flatpak-spawn instead (the app holds the org.freedesktop.Flatpak talk permission for it). On the host,
- * `script` gives the shell a terminal of its own on the host (job control, Ctrl-C), and because
- * flatpak-spawn doesn't pass window-size changes on, the wrapper watches the size of the terminal it was given and tells
- * `script` (SIGWINCH) when it changes.
- */
-const HOST_SHELL_WRAPPER = [
-  "exec 3<&0",
-  '( l=; while kill -0 $$ 2>/dev/null; do n=$(stty size <&3 2>/dev/null); [ "$n" != "$l" ] && pkill -WINCH -P $$ -x script 2>/dev/null && l=$n; sleep 0.3; done ) & w=$!',
-  'script -qfec "exec ${SHELL:-$1}" /dev/null <&3',
-  "kill $w 2>/dev/null",
-].join("\n");
-
-export function hostShellCommand(shell: string, cwd: string, env: NodeJS.ProcessEnv = processEnv): { file: string; args: string[] } {
-  if (!env.FLATPAK_ID) return { file: shell, args: [] };
-  return { file: "flatpak-spawn", args: ["--host", "--watch-bus", `--directory=${cwd}`, "--env=TERM=xterm-256color", "sh", "-c", HOST_SHELL_WRAPPER, "sh", shell] };
-}
-
-/**
  * A shell's environment with a UTF-8 locale. An app opened from the Finder or the Dock gets no LANG (Terminal.app sets
  * its own), and without one zsh treats every non-ASCII byte as unprintable: typed accents, emoji and pasted text break.
  */
@@ -201,8 +182,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
     const shell = defaultShell(process.platform, processEnv, existsSync);
     let pty: IPtyLike;
     try {
-      const h = hostShellCommand(shell, cwd);
-      pty = lib.spawn(h.file, h.args, { name: "xterm-color", cols: 80, rows: 24, cwd, env: withUtf8Locale(processEnv) });
+      pty = lib.spawn(shell, [], { name: "xterm-color", cols: 80, rows: 24, cwd, env: withUtf8Locale(processEnv) });
     } catch (e) {
       logDebug("pty", `couldn't start a warm shell for ${spaceId}`, e);
       return false;
@@ -332,8 +312,7 @@ export const ptyModule: ModuleFactory = (ctx: CoreContext): CoreModule => {
               kill: () => spare.pty.kill(),
             };
           } else {
-            const h = hostShellCommand(sh, dir);
-            p = lib.spawn(h.file, h.args, { name: "xterm-color", cols, rows, cwd: dir, env: withUtf8Locale(processEnv) });
+            p = lib.spawn(sh, [], { name: "xterm-color", cols, rows, cwd: dir, env: withUtf8Locale(processEnv) });
           }
           sessionCwd = dir;
           sessionShell = sh;
