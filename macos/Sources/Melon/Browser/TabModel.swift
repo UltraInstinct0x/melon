@@ -2697,6 +2697,15 @@ final class BrowserModel: ObservableObject {
         placeEverywhere()
         healSplitGroups()   // drop any split-group id whose partner tab is gone before saving
         keepPinnedURLs()
+        guard let session, let state = windowSnapshot() else { return }
+        session.save(state.tabs)
+        session.saveFolders(state.folders)
+        session.savePinnedOrder(state.pinnedOrder)
+        session.saveSplits(state.splits)
+    }
+
+    func windowSnapshot(frame: CGRect? = nil) -> SavedWindow? {
+        guard !isPrivateWindow else { return nil }
         let fronts = activeTabsBySpace()
         let saved = tabs.compactMap { t -> SavedTab? in
             guard !t.incognito, let u = URL(string: t.url) else { return nil }   // private tabs never persist
@@ -2721,16 +2730,16 @@ final class BrowserModel: ObservableObject {
                             sharedProfile: t.sharedProfile, homeSpaceId: t.homeSpaceId,
                             faviconCandidates: SavedTab.keptCandidates(t.faviconCandidates))
         }
-        session?.save(saved)
-        session?.saveFolders(folders.map {
+        let savedFolders = folders.map {
             SavedFolder(id: $0.id.uuidString, name: $0.name, spaceId: $0.spaceId, collapsed: $0.collapsed, parentId: $0.parentId?.uuidString)
-        })
+        }
         let live = Set(tabs.map(\.id)).union(folders.map(\.id))
-        session?.savePinnedOrder(pinnedOrder.filter(live.contains))
         // Persist split layouts only for groups that still have a live partner (healSplitGroups ran above).
         let liveGids = Set(tabs.compactMap { $0.splitId })
-        session?.saveSplits(Dictionary(uniqueKeysWithValues:
-            splitLayouts.filter { liveGids.contains($0.key) }.map { ($0.key.uuidString, $0.value) }))
+        let splits = Dictionary(uniqueKeysWithValues:
+            splitLayouts.filter { liveGids.contains($0.key) }.map { ($0.key.uuidString, $0.value) })
+        return SavedWindow(spaceId: currentSpaceId, tabs: saved, folders: savedFolders,
+                           pinnedOrder: pinnedOrder.filter(live.contains), splits: splits, frame: frame)
     }
 
     /// The tab in front in each Space: the active one in the current Space, the remembered one in the others.
@@ -2782,29 +2791,30 @@ final class BrowserModel: ObservableObject {
         pinnedOrder = other.pinnedOrder.compactMap { ids[$0] }
     }
 
-    /// Restore the previous session's tabs + folders. Returns true if any tabs were reopened. `activeSpace`: the Space to
-    /// open on (default: the last one, as AppModel saved it).
+    /// Restore tabs and folders. False asks the caller to open a new tab, including on a fresh start
+    /// where saved sidebar items return asleep.
     @discardableResult
-    func restoreSession(activeSpace: String? = nil) -> Bool {
-        startAutoArchive()
+    func restoreSession(activeSpace: String? = nil, startFresh: Bool = false, window: SavedWindow? = nil) -> Bool {
+        guard !isPrivateWindow else { return false }
+        if window == nil { startAutoArchive() }
         restoring = true                      // suppress per-tab persistence until every splitId is restored
-        let lastSpace = activeSpace ?? AppDefaults.store.string(forKey: "melon.lastActiveSpaceId")
+        let lastSpace = activeSpace ?? window?.spaceId ?? AppDefaults.store.string(forKey: "melon.lastActiveSpaceId")
         // Set the active Space UP FRONT (from the cached last space) so the sidebar partitions tabs from the
         // very first render. Otherwise currentSpaceId is nil while tabs are recreated, and visibleTabs
         // briefly returns EVERY Space's tabs → all tabs flash in the sidebar before snapping to their Space.
         if let lastSpace { currentSpaceId = lastSpace }
         // Folders first, so restored tabs can be re-assigned into them.
-        folders = (session?.loadFolders() ?? []).compactMap { sf in
+        folders = (window?.folders ?? session?.loadFolders() ?? []).compactMap { sf in
             guard let id = UUID(uuidString: sf.id) else { return nil }
             return TabFolder(id: id, name: sf.name, spaceId: sf.spaceId, collapsed: sf.collapsed,
                              parentId: sf.parentId.flatMap(UUID.init(uuidString:)))
         }
-        pinnedOrder = session?.loadPinnedOrder() ?? []
+        pinnedOrder = window?.pinnedOrder ?? session?.loadPinnedOrder() ?? []
         // Saved split layouts (sizes + axis), keyed by splitId — applied when a split is re-shown.
-        splitLayouts = Dictionary(uniqueKeysWithValues: (session?.loadSplits() ?? [:]).compactMap { k, v in
+        splitLayouts = Dictionary(uniqueKeysWithValues: (window?.splits ?? session?.loadSplits() ?? [:]).compactMap { k, v in
             UUID(uuidString: k).map { ($0, v) }
         })
-        let saved = session?.load() ?? []
+        let saved = window?.tabs ?? session?.load() ?? []
         guard !saved.isEmpty else { restoring = false; return false }
         // Fallback when there's no cached active Space (first run / cleared prefs): adopt the first restored
         // tab's Space up front, so visibleTabs partitions from the first render instead of showing all Spaces.
@@ -2812,6 +2822,7 @@ final class BrowserModel: ObservableObject {
         var firstId: UUID?
         var restored: [(id: UUID, spaceId: String?, active: Bool, lastActive: Double?)] = []
         for s in saved {
+            if startFresh && !s.pinned && s.listPinned != true && s.folderId == nil && s.everywhere != true { continue }
             guard let u = URL(string: s.url) else { continue }
             // A TOOL tab is recreated as a native tool tab (NOT a regular web tab) — restore its kind
             // explicitly from the saved toolKind, parsing the URL's params (sid/path/dir/command/…).
@@ -2878,7 +2889,7 @@ final class BrowserModel: ObservableObject {
         for sid in Set(restored.compactMap(\.spaceId)) where sid != currentSpaceId {
             if let id = Self.launchTab(in: sid, saved: restored) { lastActiveTabBySpace[sid] = id }
         }
-        let pick = Self.launchTab(in: currentSpaceId, saved: restored) ?? firstId
+        let pick = startFresh ? nil : (Self.launchTab(in: currentSpaceId, saved: restored) ?? firstId)
         // Quitting unloaded every page: Favorites and Pinned tabs that had browsed away come back on their own page, as
         // in Arc. The tab the window opens on stays where it was, as it's on screen again right away.
         for r in restored where r.id != pick { resetToHomePage(r.id) }
@@ -2886,7 +2897,7 @@ final class BrowserModel: ObservableObject {
         placeEverywhere()
         if let pick { select(pick) }          // reforms the active split (all members kept their splitId)
         persistSession()                      // save the fully-restored state once
-        return firstId != nil
+        return pick != nil
     }
 
     // MARK: - Extended browser actions

@@ -27,7 +27,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private var splitVC: NSSplitViewController!
     private(set) var chromeBackground: ChromeBackgroundView!
     private var cancellables: Set<AnyCancellable> = []
-    /// The first window owns session restore; other windows start with one tab; private windows also record nothing.
+    /// Only the primary window writes the live session. Private windows never participate in restore.
     enum Role { case primary, secondary, privateBrowsing }
     private(set) var role: Role = .primary
     var isPrivate: Bool { role == .privateBrowsing }
@@ -51,7 +51,7 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
     private static var devToolsObserverInstalled = false
     static var all: [MainWindowController] { NSApp.windows.compactMap { $0.windowController as? MainWindowController } }
 
-    convenience init(role: Role = .primary) {
+    convenience init(role: Role = .primary, restoring snapshot: SavedWindow? = nil) {
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1340, height: 860),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -105,6 +105,18 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         bind()
         placeTrafficLights()
         guard role == .primary else {
+            if role == .secondary, let snapshot {
+                if let frame = snapshot.frame, let fitted = Self.fittedFrame(frame, minSize: window.minSize,
+                                                                           screens: NSScreen.screens.map(\.visibleFrame)) {
+                    window.setFrame(fitted, display: false)
+                } else {
+                    window.setContentSize(NSSize(width: 1380, height: 900))
+                    window.center()
+                }
+                if let space = snapshot.spaceId { model.activeSpaceId = space }
+                if !browser.restoreSession(window: snapshot) { browser.newTab() }
+                return
+            }
             // A new window opens beside the one in front, at the same size.
             let from = Self.frontmost?.window?.frame
             let size = from?.size ?? NSSize(width: 1380, height: 900)
@@ -119,10 +131,9 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
             return
         }
         // Restore last session, else open one tab. Dev override: --melon-open <url> or MELON_OPEN_URL.
-        let overrideURL = Self.argValue("--melon-open") ?? ProcessInfo.processInfo.environment["MELON_OPEN_URL"]
-        if let s = overrideURL, !s.isEmpty, let u = URL(string: s) {
+        if let u = Self.launchOverride {
             browser.newTab(url: u)
-        } else if !browser.restoreSession() {
+        } else if !browser.restoreSession(startFresh: Prefs.shared.startupMode == .newTab) {
             browser.newTab()
         }
         browser.startAutoArchive()
@@ -1200,6 +1211,12 @@ final class MainWindowController: NSWindowController, NSWindowDelegate {
         f.origin.x = min(max(f.minX, screen.minX), screen.maxX - f.width)
         f.origin.y = min(max(f.minY, screen.minY), screen.maxY - f.height)
         return f
+    }
+
+    static var launchOverride: URL? {
+        guard let s = argValue("--melon-open") ?? ProcessInfo.processInfo.environment["MELON_OPEN_URL"],
+              !s.isEmpty else { return nil }
+        return URL(string: s)
     }
 
     static func argValue(_ flag: String) -> String? {
@@ -4299,4 +4316,3 @@ enum UNUserNotificationCenterShim {
         }
     }
 }
-
