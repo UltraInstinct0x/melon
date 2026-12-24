@@ -122,6 +122,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         wc.showWindow(nil)
         wc.window?.makeKeyAndOrderFront(nil)
         wc.applyInitialLayout()
+        if Prefs.shared.startupMode == .allWindows, MainWindowController.launchOverride == nil {
+            for snapshot in wc.session.takeAdditionalWindows() {
+                let other = MainWindowController(role: .secondary, restoring: snapshot)
+                Self.extraWindows.append(other)
+                other.showWindow(nil)
+                other.applyWindowLayout()
+            }
+            wc.window?.makeKeyAndOrderFront(nil)
+        }
         NSApp.activate(ignoringOtherApps: true)
         if fadeIn, let w = wc.window {
             NSAnimationContext.runAnimationGroup { ctx in
@@ -141,6 +150,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let main = windowController, Prefs.shared.startupMode == .allWindows, MainWindowController.launchOverride == nil {
+            // The shared last-Space preference may belong to a different window.
+            if let space = main.browser.currentSpaceId { AppDefaults.store.set(space, forKey: "melon.lastActiveSpaceId") }
+            let windows = Self.extraWindows.compactMap { controller -> SavedWindow? in
+                guard controller.role == .secondary, !controller.pagesAgreedToClose,
+                      let window = controller.window else { return nil }
+                return controller.browser.windowSnapshot(frame: window.frame)
+            }
+            main.session.saveAdditionalWindows(windows)
+        }
         Telemetry.shared.flush()
         OmniIntentStore.shared.flush()
         Diagnostics.shared.markCleanExit()

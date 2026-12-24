@@ -8,12 +8,26 @@ extension Notification.Name {
     static let melonChromeLayoutChanged = Notification.Name("melonChromeLayoutChanged")
 }
 
+enum StartupMode: String, CaseIterable {
+    case mainWindow, allWindows, newTab
+
+    var title: String {
+        switch self {
+        case .mainWindow: return "Restore main window"
+        case .allWindows: return "Restore all windows"
+        case .newTab: return "Open a new tab"
+        }
+    }
+}
+
 /// Lightweight preferences. Persists to UserDefaults; read by the
 /// command bar / new-tab routing. Minimal but real — not a placeholder.
 @MainActor
 final class Prefs: ObservableObject {
     static let shared = Prefs()
     private let d = UserDefaults.standard
+
+    @Published var startupMode: StartupMode { didSet { d.set(startupMode.rawValue, forKey: "startupMode") } }
 
     @Published var searchEngine: String { didSet { d.set(searchEngine, forKey: "searchEngine"); changed("search_engine", searchEngine) } }
     @Published var homepage: String { didSet { d.set(homepage, forKey: "homepage"); changed("homepage", homepage == "melon://start" ? "start" : "custom") } }
@@ -59,6 +73,7 @@ final class Prefs: ObservableObject {
     private init() {
         searchEngine = d.string(forKey: "searchEngine") ?? "Google"
         homepage = d.string(forKey: "homepage") ?? "melon://start"
+        startupMode = StartupMode(rawValue: d.string(forKey: "startupMode") ?? "") ?? .mainWindow
         askProvider = ProcessInfo.processInfo.environment["MELON_UI_askProvider"] ?? d.string(forKey: "askProvider") ?? "ChatGPT"
         autoArchiveHours = d.object(forKey: "autoArchiveHours") as? Int ?? 168
         func flag(_ key: String, _ def: Bool) -> Bool {
@@ -166,4 +181,3 @@ final class Prefs: ObservableObject {
         }
     }
 }
-

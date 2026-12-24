@@ -209,6 +209,17 @@ private struct GeneralPane: View {
                     }
                 }
             }
+            DialogSection(title: "On startup", footer: "Opening a new tab keeps the main window’s tabs and tools in the background across all Spaces. Private windows never reopen.") {
+                DialogCard {
+                    DialogRow(icon: "macwindow", title: "When Melon opens", reset: { prefs.startupMode = .mainWindow }) {
+                        DialogMenu(title: prefs.startupMode.title) {
+                            ForEach(StartupMode.allCases, id: \.self) { mode in
+                                Button(mode.title) { prefs.startupMode = mode }
+                            }
+                        }
+                    }
+                }
+            }
             DialogSection(title: "New tabs") {
                 DialogCard {
                     DialogRow(icon: "house", title: "Homepage", detail: "melon://start is Melon's start page.",

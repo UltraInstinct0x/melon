@@ -121,6 +121,15 @@ struct SavedTab: Codable {
 /// A persisted tab folder (Arc-style sidebar grouping).
 struct SavedFolder: Codable { var id: String; var name: String; var spaceId: String?; var collapsed: Bool; var parentId: String? = nil }
 
+struct SavedWindow: Codable {
+    var spaceId: String?
+    var tabs: [SavedTab]
+    var folders: [SavedFolder]
+    var pinnedOrder: [UUID]
+    var splits: [String: SavedSplitLayout]
+    var frame: CGRect?
+}
+
 /// Session restore: remembers the open tabs + folders so relaunching
 /// reopens exactly where you left off, like a real browser.
 @MainActor
@@ -129,6 +138,7 @@ final class SessionStore: ObservableObject {
     private let foldersFile: URL
     private let splitsFile: URL
     private let pinnedOrderFile: URL
+    private let windowsFile: URL
 
     /// `directory`: where the files live (the app's support folder; a test passes its own).
     init(directory: URL = AppPaths.support) {
@@ -136,6 +146,20 @@ final class SessionStore: ObservableObject {
         foldersFile = directory.appendingPathComponent("folders.json")
         splitsFile = directory.appendingPathComponent("splits.json")
         pinnedOrderFile = directory.appendingPathComponent("pinned-order.json")
+        windowsFile = directory.appendingPathComponent("additional-windows.json")
+    }
+
+    func saveAdditionalWindows(_ windows: [SavedWindow]) {
+        Log.attempt("save additional windows") {
+            try JSONEncoder().encode(windows).write(to: windowsFile, options: .atomic)
+        }
+    }
+
+    /// A clean quit writes a new snapshot. Don't replay old windows after a later crash.
+    func takeAdditionalWindows() -> [SavedWindow] {
+        guard let data = try? Data(contentsOf: windowsFile) else { return [] }
+        Log.attempt("consume additional windows") { try FileManager.default.removeItem(at: windowsFile) }
+        return Log.attempt("decode additional windows") { try JSONDecoder().decode([SavedWindow].self, from: data) } ?? []
     }
 
     func save(_ tabs: [SavedTab]) {
