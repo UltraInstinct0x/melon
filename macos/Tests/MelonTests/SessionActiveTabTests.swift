@@ -37,6 +37,50 @@ final class SessionActiveTabTests: XCTestCase {
         return b
     }
 
+    func testFreshStartKeepsOnlySavedSidebarItemsAndRequestsANewTab() {
+        let (m, t) = model()
+        m.currentSpaceId = "a"
+        m.select(t["a-t1"]!)
+        let folder = UUID()
+        m.upsertSyncedFolder(id: folder, name: "Reading", spaceId: "a", collapsed: true, parentId: nil)
+        let item = UUID()
+        m.insertSyncedTab(id: item, url: "https://reading.test/", title: "Reading", spaceId: "a",
+                          pinned: false, folderId: folder)
+        m.persistSession()
+        let b = BrowserModel()
+        b.session = SessionStore(directory: dir)
+        XCTAssertFalse(b.restoreSession(activeSpace: "a", startFresh: true))
+        XCTAssertNil(b.activeTabId)
+        XCTAssertEqual(Set(b.tabs.map(\.id)), [item, t["a-fav"]!, t["a-pin"]!, t["b-fav"]!, t["b-pin"]!])
+        XCTAssertEqual(b.info(item)?.folderId, folder)
+        XCTAssertNil(relaunch(on: "a").info(t["a-t1"]!))
+    }
+
+    func testSecondaryWindowsRoundTripSeparatelyFromTheMainSession() throws {
+        let (m, t) = model()
+        m.currentSpaceId = "b"
+        m.select(t["b-t2"]!)
+        let store = SessionStore(directory: dir)
+        let original = store.load().map(\.id)
+        let frame = CGRect(x: 80, y: 70, width: 1000, height: 700)
+        let snapshot = try XCTUnwrap(m.windowSnapshot(frame: frame))
+        store.saveAdditionalWindows([snapshot, snapshot])
+        let windows = store.takeAdditionalWindows()
+        XCTAssertEqual(windows.count, 2)
+        XCTAssertTrue(store.takeAdditionalWindows().isEmpty)
+        let saved = try XCTUnwrap(windows.first)
+        XCTAssertEqual(saved.frame, frame)
+        let other = BrowserModel()
+        XCTAssertTrue(other.restoreSession(window: saved))
+        XCTAssertEqual(other.currentSpaceId, "b")
+        XCTAssertEqual(other.activeTabId, t["b-t2"]!)
+        XCTAssertEqual(store.load().map(\.id), original)
+        let privateWindow = BrowserModel()
+        privateWindow.isPrivateWindow = true
+        XCTAssertNil(privateWindow.windowSnapshot())
+        XCTAssertFalse(privateWindow.restoreSession(window: saved))
+    }
+
     func testReopensOnTheTabThatWasInFront() {
         let (m, t) = model()
         m.currentSpaceId = "b"
