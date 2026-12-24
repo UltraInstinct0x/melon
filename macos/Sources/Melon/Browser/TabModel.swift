@@ -2791,8 +2791,7 @@ final class BrowserModel: ObservableObject {
         pinnedOrder = other.pinnedOrder.compactMap { ids[$0] }
     }
 
-    /// Restore tabs and folders. False asks the caller to open a new tab, including on a fresh start
-    /// where saved sidebar items return asleep.
+    /// False asks the caller to open a new tab. In that mode restore the full session asleep.
     @discardableResult
     func restoreSession(activeSpace: String? = nil, startFresh: Bool = false, window: SavedWindow? = nil) -> Bool {
         guard !isPrivateWindow else { return false }
@@ -2822,7 +2821,6 @@ final class BrowserModel: ObservableObject {
         var firstId: UUID?
         var restored: [(id: UUID, spaceId: String?, active: Bool, lastActive: Double?)] = []
         for s in saved {
-            if startFresh && !s.pinned && s.listPinned != true && s.folderId == nil && s.everywhere != true { continue }
             guard let u = URL(string: s.url) else { continue }
             // A TOOL tab is recreated as a native tool tab (NOT a regular web tab) — restore its kind
             // explicitly from the saved toolKind, parsing the URL's params (sid/path/dir/command/…).
@@ -2889,15 +2887,15 @@ final class BrowserModel: ObservableObject {
         for sid in Set(restored.compactMap(\.spaceId)) where sid != currentSpaceId {
             if let id = Self.launchTab(in: sid, saved: restored) { lastActiveTabBySpace[sid] = id }
         }
-        let pick = startFresh ? nil : (Self.launchTab(in: currentSpaceId, saved: restored) ?? firstId)
+        let pick = Self.launchTab(in: currentSpaceId, saved: restored) ?? firstId
         // Quitting unloaded every page: Favorites and Pinned tabs that had browsed away come back on their own page, as
         // in Arc. The tab the window opens on stays where it was, as it's on screen again right away.
         for r in restored where r.id != pick { resetToHomePage(r.id) }
         restoring = false                     // re-enable persistence; the split groups are now complete
         placeEverywhere()
-        if let pick { select(pick) }          // reforms the active split (all members kept their splitId)
+        if !startFresh, let pick { select(pick) }  // reforms the active split (all members kept their splitId)
         persistSession()                      // save the fully-restored state once
-        return pick != nil
+        return !startFresh && pick != nil
     }
 
     // MARK: - Extended browser actions

@@ -209,7 +209,7 @@ private struct GeneralPane: View {
                     }
                 }
             }
-            DialogSection(title: "On startup", footer: "Private windows never reopen. Starting with a new tab closes Today tabs and tools across Spaces, but keeps Favorites, pinned tabs and folders.") {
+            DialogSection(title: "On startup", footer: "Opening a new tab keeps the main window’s tabs and tools in the background across all Spaces. Private windows never reopen.") {
                 DialogCard {
                     DialogRow(icon: "macwindow", title: "When Melon opens", reset: { prefs.startupMode = .mainWindow }) {
                         DialogMenu(title: prefs.startupMode.title) {

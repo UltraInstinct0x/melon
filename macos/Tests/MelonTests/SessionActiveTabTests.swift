@@ -37,7 +37,7 @@ final class SessionActiveTabTests: XCTestCase {
         return b
     }
 
-    func testFreshStartKeepsOnlySavedSidebarItemsAndRequestsANewTab() {
+    func testNewTabStartupPreservesTodayTabsAndToolsAcrossSpaces() {
         let (m, t) = model()
         m.currentSpaceId = "a"
         m.select(t["a-t1"]!)
@@ -46,14 +46,27 @@ final class SessionActiveTabTests: XCTestCase {
         let item = UUID()
         m.insertSyncedTab(id: item, url: "https://reading.test/", title: "Reading", spaceId: "a",
                           pinned: false, folderId: folder)
+        let terminal = UUID(), files = UUID()
+        m.insertSyncedToolTab(id: terminal, kind: "terminal", params: ["sid": "t1"], title: "zsh", spaceId: "a", folderId: nil)
+        m.insertSyncedToolTab(id: files, kind: "files", params: ["dir": "src"], title: "src", spaceId: "b", folderId: nil)
+        let expected = Set(m.tabs.map(\.id))
         m.persistSession()
         let b = BrowserModel()
         b.session = SessionStore(directory: dir)
         XCTAssertFalse(b.restoreSession(activeSpace: "a", startFresh: true))
         XCTAssertNil(b.activeTabId)
-        XCTAssertEqual(Set(b.tabs.map(\.id)), [item, t["a-fav"]!, t["a-pin"]!, t["b-fav"]!, t["b-pin"]!])
+        XCTAssertTrue(b.awakeTabs.isEmpty)
+        XCTAssertEqual(Set(b.tabs.map(\.id)), expected)
         XCTAssertEqual(b.info(item)?.folderId, folder)
-        XCTAssertNil(relaunch(on: "a").info(t["a-t1"]!))
+        let fresh = b.newTab()
+        XCTAssertEqual(b.activeTabId, fresh)
+        b.persistSession()
+        let next = relaunch(on: "a")
+        XCTAssertEqual(Set(next.tabs.map(\.id)), expected)
+        XCTAssertEqual(next.info(terminal)?.toolKind, "terminal")
+        XCTAssertEqual(next.info(files)?.spaceId, "b")
+        XCTAssertEqual(next.info(t["a-t1"]!)?.spaceId, "a")
+        XCTAssertEqual(next.info(t["b-t1"]!)?.spaceId, "b")
     }
 
     func testSecondaryWindowsRoundTripSeparatelyFromTheMainSession() throws {
